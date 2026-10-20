@@ -1167,28 +1167,25 @@ function winWarm(cu, cv){ const h = winHash(cu, cv); return h > 0.85 ? '#cfe0ff'
 let CUR = null;                                      // {wall,trim,roof,door} mats for the house being drawn
 let WEAR = 0;                                        // 0..1 seeded weathering amount for the house being drawn (item 20)
 let SEASON = 'summer';                               // one season for the whole page (spring|summer|autumn|winter)
-/* ---------- season + weather + animation clock (shared foundation, round 10) ----------
-   One SEASON and one WEATHER per page, both seeded from all the lot seeds so ground,
-   foliage, roofs and sky move together. ?season= / ?weather= override them for screenshots
-   only (never a page control). CLOCK is the single animation clock (seconds); every bit of
-   motion derives from CLOCK + seed, and anything that moves is re-sorted each frame because
-   the whole scene is rebuilt (drawHouse sorts byDepth). */
+/* ---------- season + weather + animation clock (shared foundation; round 11) ----------
+   SEASON is a page CONTROL (round 11): a stepped slider cycling spring|summer|autumn|winter,
+   global like the time-of-day slider. WEATHER is NOT a control — it follows the season
+   naturally, seeded from all the lot seeds (so a given page+season always gets the same sky).
+   ?season= only sets the control's initial state. CLOCK is the single animation clock (seconds);
+   every bit of motion derives from CLOCK + seed, and the whole scene is re-sorted each frame. */
+const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
+let SEASON_SET = 'summer';                           // the season-control value (global)
 let PAGE_SEASON = 'summer', PAGE_WEATHER = 'clear';
-let SEASON_OVR = null, WEATHER_OVR = null;           // from URL (screenshots)
 let SHADOW_WX = 1, WARM_WX = 1, HAZE_WX = 0;         // weather multipliers, set by computeAtmo()
 let CLOCK = 0;                                        // animation seconds; all motion derives from this + seed
 let PLAYING = false;                                 // time-lapse play state
-const SEASON_POOL = ['spring', 'summer', 'summer', 'autumn', 'autumn', 'winter'];
-function pickSeason(seeds){
-  let h = 2166136261;
-  for (const s of seeds) h = Math.imul(h ^ (s >>> 0), 16777619);
-  return SEASON_POOL[(h >>> 0) % SEASON_POOL.length];
-}
-// only weather that belongs to the season (snow in winter, fall leaves in autumn, rain in the warm seasons)
+// weather belongs to the season: winter snow/overcast/clear/fog; autumn leaves/overcast/fog/rain;
+// spring rain/clear/overcast; summer mostly clear, rain rarely.
 function weatherPool(season){
-  if (season === 'winter') return ['clear', 'overcast', 'fog', 'snow', 'snow', 'overcast'];
-  if (season === 'autumn') return ['clear', 'overcast', 'fog', 'rain', 'leaves', 'leaves'];
-  return ['clear', 'clear', 'overcast', 'fog', 'rain'];     // spring / summer
+  if (season === 'winter') return ['snow', 'snow', 'snow', 'snow', 'overcast', 'fog'];   // winter mostly reads snowy
+  if (season === 'autumn') return ['leaves', 'leaves', 'overcast', 'fog', 'rain'];
+  if (season === 'spring') return ['rain', 'clear', 'overcast', 'rain'];
+  return ['clear', 'clear', 'clear', 'rain'];               // summer
 }
 function pickWeather(seeds, season){
   let h = 0x811c9dc5;
@@ -1201,8 +1198,8 @@ function pickWeather(seeds, season){
 const WX = {
   clear:    { grey: '#c3c6cc', skyGrey: 0,    skyLift: 0,     ground: null,      groundMix: 0,    shadow: 1,    warm: 1,   haze: 0    },
   overcast: { grey: '#c3c6cc', skyGrey: 0.55, skyLift: 0.10,  ground: '#8f9488', groundMix: 0.24, shadow: 0.34, warm: 0,   haze: 0    },
-  fog:      { grey: '#cfd2d4', skyGrey: 0.72, skyLift: 0.30,  ground: '#bcbeb4', groundMix: 0.34, shadow: 0.18, warm: 0,   haze: 0.52 },
-  rain:     { grey: '#6f757e', skyGrey: 0.52, skyLift: -0.08, ground: '#59655a', groundMix: 0.34, shadow: 0.22, warm: 0,   haze: 0.16 },
+  fog:      { grey: '#cfd2d4', skyGrey: 0.78, skyLift: 0.34,  ground: '#bcbeb4', groundMix: 0.40, shadow: 0.16, warm: 0,   haze: 0.34 },
+  rain:     { grey: '#6f757e', skyGrey: 0.52, skyLift: -0.08, ground: '#59655a', groundMix: 0.30, shadow: 0.22, warm: 0,   haze: 0.10 },
   snow:     { grey: '#c9ced4', skyGrey: 0.42, skyLift: 0.16,  ground: '#e9eef2', groundMix: 0.80, shadow: 0.32, warm: 0.2, haze: 0.12 },
   leaves:   { grey: '#c3c6cc', skyGrey: 0.08, skyLift: 0.02,  ground: '#b08a4a', groundMix: 0.20, shadow: 0.9,  warm: 1,   haze: 0    },
 };
@@ -1210,12 +1207,14 @@ function wxOf(){ return WX[PAGE_WEATHER] || WX.clear; }
 // direct-sun cloud-shadow strength per weather (drifting puddles of shade); diffuse skies have none
 const CLOUD_BY_WX = { clear: 1, leaves: 0.9, overcast: 0.3, fog: 0.15, rain: 0, snow: 0.18 };
 let WIND = [1, 0.35], CLOUD_STR = 1;                 // gentle page wind (drives clouds, smoke, sway bias)
-let SNOWING = false, RAINING = false, LEAVESW = false;   // weather-geometry flags
+let SNOWING = false, RAINING = false, LEAVESW = false;   // weather flags: SNOWING = snow actively falling
+let WINTER = false, SNOW_ON = false;                 // WINTER = winter season; SNOW_ON = snow lies on the ground/roofs
 const SNOWMAT = { l: '#f3f7fb', m: '#e4ebf1', d: '#ccd6de' };   // fallen-snow material (shaded like any face)
 function computeAtmo(seeds){
-  PAGE_SEASON = SEASON_OVR || pickSeason(seeds);
-  PAGE_WEATHER = WEATHER_OVR || pickWeather(seeds, PAGE_SEASON);
+  PAGE_SEASON = SEASON_SET;                           // from the season control
+  PAGE_WEATHER = pickWeather(seeds, PAGE_SEASON);     // seeded within the season's legal pool
   SNOWING = PAGE_WEATHER === 'snow'; RAINING = PAGE_WEATHER === 'rain'; LEAVESW = PAGE_WEATHER === 'leaves';
+  WINTER = PAGE_SEASON === 'winter'; SNOW_ON = WINTER || SNOWING;   // winter always lies snow; snow weather also falls
   const p = wxOf(); SHADOW_WX = p.shadow; WARM_WX = p.warm; HAZE_WX = p.haze;
   CLOUD_STR = CLOUD_BY_WX[PAGE_WEATHER] != null ? CLOUD_BY_WX[PAGE_WEATHER] : 1;
   // one seeded wind direction per page so clouds, smoke and sway all agree
@@ -1234,11 +1233,19 @@ function wxSky(top, bot){
   return [adj(top), adj(bot)];
 }
 // ground under weather: snow whitens, rain darkens/cools, overcast/fog dull it, leaves warm the lawn
-function wxGround(hex){ const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
+function wxGround(hex){ if (SNOW_ON) return mix(hex, '#e9eef2', 0.80); const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
+// season sets the base lawn before weather: winter grass is dormant (never bright green), autumn goldens,
+// spring is fresh, summer is full green.
+function seasonLawn(hex){
+  if (SEASON === 'winter') return mix(hex, '#8f9070', 0.5);
+  if (SEASON === 'autumn') return mix(hex, '#9c8e52', 0.3);
+  if (SEASON === 'spring') return mix(hex, '#8fce6e', 0.16);
+  return hex;
+}
 // roofs move with the weather too (foundation tint; fallen-snow / wet-sheen geometry is a later chunk)
 function wxRoof(m){
   const w = PAGE_WEATHER, t = (c, to, k) => mix(c, to, k);
-  if (w === 'snow') return { l: t(m.l, '#e4eaee', 0.42), m: t(m.m, '#d8dfe4', 0.38), d: t(m.d, '#cdd4da', 0.30) };   // snow-dusted
+  if (SNOW_ON) return { l: t(m.l, '#e4eaee', 0.42), m: t(m.m, '#d8dfe4', 0.38), d: t(m.d, '#cdd4da', 0.30) };   // snow-dusted
   if (w === 'rain') return { l: t(m.l, '#2b3038', 0.22), m: t(m.m, '#2b3038', 0.20), d: t(m.d, '#20252c', 0.20) };   // wet/darkened
   if (w === 'overcast' || w === 'fog') return { l: t(m.l, '#9a9d9a', 0.18), m: t(m.m, '#9a9d9a', 0.16), d: t(m.d, '#8f928f', 0.14) };   // dulled
   return m;
@@ -1627,7 +1634,7 @@ function drawCornice(b, model){
 // fallen snow on one roof slope: a snow blanket shaded by the slope normal, a wavy lip at the eave,
 // and short icicles hanging below. Only on visible, not-too-steep slopes. Follows the roof plane.
 function snowFace(c, ref){
-  if (!SNOWING || !c || c.length < 3) return '';
+  if (!SNOW_ON || !c || c.length < 3) return '';
   let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
   if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
   if (n[2] < 0.1) return '';                                   // steep faces shed snow
@@ -1683,7 +1690,7 @@ function roofOf(b, model){
   const slate = kind === 'slate';
   const cedar = kind === 'cedar';
   const roofTex = (eA, eB, rA, rB) => {
-    if (SNOWING) return '';                              // snow blanket hides the shingle courses
+    if (SNOW_ON) return '';                              // snow blanket hides the shingle courses
     const col = seam ? mix(m.m, '#ffffff', .16)
       : slate ? mix(m.d, '#24303c', .55)
       : tile ? mix(m.d, '#4a2018', .35)
@@ -1774,7 +1781,7 @@ function roofOf(b, model){
   };
   // weathering: moss patches low on the SHADED roof slopes (day only, seeded by wear)
   const moss = (eA, eB, rA, rB, nrm) => {
-    if (NIGHT || SNOWING || model.wear < 0.4 || tone(nrm, m) === m.l) return '';
+    if (NIGHT || SNOW_ON || model.wear < 0.4 || tone(nrm, m) === m.l) return '';
     const wr = mulberry32((model.seed ^ 0x3055 ^ Math.round(eA[0] + eB[1] + rA[2])) >>> 0), nb = Math.round(model.wear * 6);
     const eLen = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]), sLen = Math.hypot(rA[0] - eA[0], rA[1] - eA[1], rA[2] - eA[2]);
     const dA = [(eB[0] - eA[0]) / eLen, (eB[1] - eA[1]) / eLen, (eB[2] - eA[2]) / eLen], dU = [(rA[0] - eA[0]) / sLen, (rA[1] - eA[1]) / sLen, (rA[2] - eA[2]) / sLen];
@@ -1829,7 +1836,7 @@ function roofOf(b, model){
     // recessed roof deck: a mid-tone membrane/gravel grey (darker than the coping, not black), lightly flecked
     const deckCol = nightHex(mix('#6e706c', m.d, .22), NT * 0.75);
     s += fill(pd([[X0, Y0, z],[X1, Y0, z],[X1, Y1, z],[X0, Y1, z]]), deckCol);
-    if (SNOWING) s += fill(pd([[X0 + t, Y0 + t, z + .04],[X1 - t, Y0 + t, z + .04],[X1 - t, Y1 - t, z + .04],[X0 + t, Y1 - t, z + .04]]), tone([0, 0, 1], SNOWMAT));   // snow on the flat deck
+    if (SNOW_ON) s += fill(pd([[X0 + t, Y0 + t, z + .04],[X1 - t, Y0 + t, z + .04],[X1 - t, Y1 - t, z + .04],[X0 + t, Y1 - t, z + .04]]), tone([0, 0, 1], SNOWMAT));   // snow on the flat deck
     { let g = ''; for (let gx = X0 + 3; gx < X1 - 2; gx += 5) for (let gy = Y0 + 3; gy < Y1 - 2; gy += 5) g += pd(on(PZ(z + .02), ellUV(gx + (gy % 7) * .3, gy, .5, .5, 6))); s += `<path d="${g}" fill="${mix(deckCol, '#000000', .25)}" opacity=".35"/>`; }
     { let sm = ''; for (let sy = Y0 + M(0.9); sy < Y1 - M(0.5); sy += M(0.9)) sm += pd([[X0 + t, sy, z + .03],[X1 - t, sy, z + .03]], false); s += `<path d="${sm}" fill="none" stroke="${mix(deckCol, '#ffffff', .12)}" stroke-width=".45" opacity=".5"/>`; }   // membrane seams
     // far inner faces (recess walls that face the viewer): -x inner at x=X0+t (+x normal), -y inner at y=Y0+t (+y normal)
@@ -2947,8 +2954,8 @@ function hedgeParts(model){
     const y0 = alongX ? g.y - w : g.y0, y1 = alongX ? g.y + w : g.y1;
     const A = on(PZ(GZ), rrUV(x0, y0, x1, y1, M(0.2)));
     const B = on(PZ(GZ + h), rrUV(x0, y0, x1, y1, M(0.2)));
-    let svg = loft(A, B, nr => tone(nr, m)) + fill(pd(B), SNOWING ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk([...A, ...B], 1.0);
-    if (SNOWING) svg += fill(pd(on(PZ(GZ + h - M(0.11)), rrUV(x0 - M(0.04), y0 - M(0.04), x1 + M(0.04), y1 + M(0.04), M(0.22)))), SNOWMAT.m, 'opacity="0.6"');
+    let svg = loft(A, B, nr => tone(nr, m)) + fill(pd(B), SNOW_ON ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk([...A, ...B], 1.0);
+    if (SNOW_ON) svg += fill(pd(on(PZ(GZ + h - M(0.11)), rrUV(x0 - M(0.04), y0 - M(0.04), x1 + M(0.04), y1 + M(0.04), M(0.22)))), SNOWMAT.m, 'opacity="0.6"');
     parts.push({ at: [Math.min(x0, x1), Math.min(y0, y1), GZ], svg });
   }
   return parts;
@@ -2983,8 +2990,8 @@ function shrubParts(model){
     const A = on(PZ(GZ), ellUV(x, y, rr * 0.7, rr * 0.6, 12));
     const B = on(PZ(GZ + h * 0.55), ellUV(x, y, rr, rr * 0.86, 12));
     const C = on(PZ(GZ + h), ellUV(x, y, rr * 0.28, rr * 0.24, 12));
-    let svg = loft(A, B, nr => tone(nr, m)) + loft(B, C, nr => tone(nr, m)) + fill(pd(C), SNOWING ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk([...A, ...B, ...C], 0.9);
-    if (SNOWING) svg += fill(pd(on(PZ(GZ + h * 0.72), ellUV(x, y, rr * 0.68, rr * 0.56, 12))), SNOWMAT.m, 'opacity="0.6"');
+    let svg = loft(A, B, nr => tone(nr, m)) + loft(B, C, nr => tone(nr, m)) + fill(pd(C), SNOW_ON ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk([...A, ...B, ...C], 0.9);
+    if (SNOW_ON) svg += fill(pd(on(PZ(GZ + h * 0.72), ellUV(x, y, rr * 0.68, rr * 0.56, 12))), SNOWMAT.m, 'opacity="0.6"');
     parts.push({ at: [x - rr, y - rr, GZ], svg });
   }
   return parts;
@@ -3138,12 +3145,12 @@ function weatherOverlay(vbW, vbH, seed){
       s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#f4f8fc" opacity="${(0.5 + 0.4 * hs(i, 5)).toFixed(2)}"/>`;
     }
   } else if (RAINING){
-    const n = Math.round(vbW * vbH / 2000), drift = CLOCK * vbH * 1.5;
-    const sx = WIND[0] * 7 * sc, len = vbH * 0.05;
+    const n = Math.round(vbW * vbH / 3200), drift = CLOCK * vbH * 1.5;   // lighter: fewer, fainter streaks
+    const sx = WIND[0] * 7 * sc, len = vbH * 0.045;
     for (let i = 0; i < n; i++){
       const sp = 0.8 + 0.5 * hs(i, 2), x = hs(i, 1) * vbW;
       const y = (hs(i, 3) * (vbH + len) + drift * sp) % (vbH + len);
-      s += `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x - sx).toFixed(1)}" y2="${(y - len).toFixed(1)}" stroke="#bcc9d6" stroke-width="${(0.7 * sc).toFixed(2)}" opacity="0.38" stroke-linecap="round"/>`;
+      s += `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x - sx).toFixed(1)}" y2="${(y - len).toFixed(1)}" stroke="#bcc9d6" stroke-width="${(0.6 * sc).toFixed(2)}" opacity="0.22" stroke-linecap="round"/>`;
     }
   } else if (LEAVESW){
     const n = Math.max(3, Math.round(vbW * vbH / 16000)), drift = CLOCK * vbH * 0.05;
@@ -3158,6 +3165,17 @@ function weatherOverlay(vbW, vbH, seed){
     }
   }
   return s;
+}
+
+// screen-space hull of the whole scene (lot diamond + building massing + tree tops), for clipping the
+// weather veil/rain so the card's rectangular edge never shows. Uses the card's live projection.
+function sceneClipPath(model){
+  const pts = [];
+  for (const x of [0, model.lotD]) for (const y of [0, model.lotW]) pts.push(P(x, y, GZ));
+  const bb = model.blocks.reduce((a, b) => ({ x0: Math.min(a.x0, b.x0), x1: Math.max(a.x1, b.x1), y0: Math.min(a.y0, b.y0), y1: Math.max(a.y1, b.y1) }), { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9 });
+  for (const x of [bb.x0, bb.x1 + M(2)]) for (const y of [bb.y0, bb.y1]) pts.push(P(x, y, model.maxZ));
+  for (const t of model.treeSpots || []) pts.push(P(t.x, t.y, GZ + M(t.h)));
+  return sp(hull(pts));
 }
 
 /* ---------- assemble one house ---------- */
@@ -3177,7 +3195,7 @@ function drawHouse(model){
   // lawn, then the flat driveway/path, THEN the shadows (so they multiply-darken grass AND driveway)
   // lawn cools/darkens into night like the walls (item 22)
   const coastalLot = model.styleKey === 'coastal';
-  const dayGround = coastalLot ? '#e0cfa6' : '#8bbf63';
+  const dayGround = coastalLot ? '#e0cfa6' : seasonLawn('#8bbf63');   // season sets the base lawn (dormant in winter)
   const nightGround = coastalLot ? '#3a3224' : '#24361c';
   const lawn = matOf(wxGround(mix(dayGround, nightGround, clamp01(NT * 0.58))));
   s += board(0, 0, model.lotD, model.lotW, GZ, 6, lawn);
@@ -3420,7 +3438,11 @@ function drawCard(i){
     fogRect = `<rect x="0" y="0" width="${f(F.vbW)}" height="${f(F.vbH)}" fill="url(#fog${i})"/>`;
   }
   const wxLayer = weatherOverlay(F.vbW, F.vbH, houses[i]);      // falling snow / rain / leaves (on top)
-  const svg = `<svg viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" role="img" aria-label="house ${i + 1}"><defs>${hand}${hink}${warm}${fogDefs}</defs><g filter="url(#hand${i})">${body}</g>${fogRect}${wxLayer}</svg>`;
+  // clip the haze veil (and rain) to the scene silhouette so the card's rectangle edges never show
+  const scn = `<clipPath id="scn${i}"><path d="${sceneClipPath(model)}"/></clipPath>`;
+  const clipW = inner => inner ? `<g clip-path="url(#scn${i})">${inner}</g>` : '';
+  const veil = clipW(fogRect), wxl = RAINING ? clipW(wxLayer) : wxLayer;
+  const svg = `<svg viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" role="img" aria-label="house ${i + 1}"><defs>${hand}${hink}${warm}${fogDefs}${scn}</defs><g filter="url(#hand${i})">${body}</g>${veil}${wxl}</svg>`;
   (WRAPS[i] || document.getElementById('h' + i).querySelector('.wrap')).innerHTML = svg;
   const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
 }
@@ -3435,6 +3457,7 @@ function boot(){
     <header><h1>House grammar — seeded lots</h1><span>reroll a lot or all; scrub the time of day</span></header>
     <div class="controls">
       <div class="ctl"><label for="time">Time of day — <span id="timelbl"></span></label><div class="timerow"><input id="time" type="range" min="5" max="23" step="0.25" value="${TIME}"><button id="play" class="play" aria-pressed="false" title="Play the day through">▶ Play</button></div></div>
+      <div class="ctl"><label for="season">Season — <span id="seasonlbl"></span></label><input id="season" type="range" min="0" max="3" step="1" value="1"></div>
       <div class="ctl"><label for="wb">Hand-drawn wobble</label><input id="wb" type="range" min="0" max="7" step="0.1" value="2.4"></div>
       <div class="ctl"><label>&nbsp;</label><div><button id="all">Reroll all</button></div></div>
     </div>
@@ -3459,16 +3482,19 @@ function boot(){
   playEl.onclick = () => setPlay(!PLAYING);
   timeEl.addEventListener('pointerdown', stopPlay);
   timeEl.oninput = e => { stopPlay(); TIME = +e.target.value; frameAll(); };
+  // season control — stepped slider spring→summer→autumn→winter, global like the time slider
+  const seasonEl = document.getElementById('season'), seasonLbl = document.getElementById('seasonlbl');
+  const setSeason = idx => { SEASON_SET = SEASONS[((idx % 4) + 4) % 4]; seasonEl.value = SEASONS.indexOf(SEASON_SET); seasonLbl.textContent = SEASON_SET; };
+  seasonEl.oninput = e => { setSeason(+e.target.value); frameAll(); };
   document.getElementById('wb').oninput = e => { wobVal = +e.target.value; for (let n = 0; n < cardN; n++){ const w = document.getElementById('wob' + n); if (w) w.setAttribute('scale', (wobVal * (FRAME_K[n] || 1)).toFixed(2)); } };
 
-  // URL params for screenshots: ?seeds=a,b,c,d&time=19.5&wb=0&style=cape&season=winter&weather=snow  (?sun= and ?night=1 kept as aliases)
+  // URL params for screenshots: ?seeds=a,b,c,d&time=19.5&wb=0&style=cape&season=winter  (?sun= and ?night=1 kept as aliases)
   const q = new URLSearchParams(location.search);
   if (q.get('style') && STYLE_RULES[q.get('style')]) FORCE_STYLE = q.get('style');   // force all 4 to one style
   if (q.has('time')) TIME = Math.max(5, Math.min(23, +q.get('time') || 14));          // continuous time of day
   else if (q.get('night') === '1') TIME = 21;                                         // alias: jump to night
   if (q.has('sun')) AZ_OVERRIDE = +q.get('sun');                                       // alias: pin the sun azimuth
-  if (q.has('season')){ let s = q.get('season').toLowerCase(); if (s === 'bare') s = 'winter'; if (['spring', 'summer', 'autumn', 'winter'].includes(s)) SEASON_OVR = s; }
-  if (q.has('weather')){ const w = q.get('weather').toLowerCase(); if (WX[w]) WEATHER_OVR = w; }
+  { let s = (q.get('season') || 'summer').toLowerCase(); if (s === 'bare') s = 'winter'; setSeason(SEASONS.indexOf(SEASONS.includes(s) ? s : 'summer')); }   // ?season sets the control's initial state
   timeEl.value = TIME;
   if (q.has('wb')){ wobVal = Math.max(0, +q.get('wb') || 0); document.getElementById('wb').value = wobVal; }
   if (!houses.length) rerollAll();

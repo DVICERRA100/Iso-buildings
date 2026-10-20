@@ -561,26 +561,21 @@ const nightHex = hex => NIGHTAMT <= 0 ? hex : mix(mix(hex, '#000000', 0.46 * NIG
 function amb(m){ if (NIGHTAMT <= 0) return m; return { l: nightHex(m.l), m: nightHex(m.m), d: nightHex(m.d) }; }
 const cmat = hex => amb(matOf(hex));
 
-/* ---------- season + weather + animation clock (shared foundation, round 10) ----------
-   One SEASON and one WEATHER per page, both seeded from all the lot seeds so ground,
-   foliage, roofs and sky move together. ?season= / ?weather= override them for screenshots
-   only. CLOCK is the single animation clock (seconds); every bit of motion derives from
-   CLOCK + seed, and anything that moves is re-sorted each frame (drawCivic rebuilds + sorts). */
+/* ---------- season + weather + animation clock (shared foundation; round 11) ----------
+   SEASON is a page CONTROL (round 11): a stepped slider cycling spring|summer|autumn|winter,
+   global like the time-of-day slider. WEATHER is NOT a control — it follows the season,
+   seeded from all the lot seeds. ?season= only sets the control's initial state. */
+const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
+let SEASON_SET = 'summer';                           // the season-control value (global)
 let PAGE_SEASON = 'summer', PAGE_WEATHER = 'clear';
-let SEASON_OVR = null, WEATHER_OVR = null;
 let SHADOW_WX = 1, WARM_WX = 1, HAZE_WX = 0;
 let CLOCK = 0;
 let PLAYING = false;                                 // time-lapse play state
-const SEASON_POOL = ['spring', 'summer', 'summer', 'autumn', 'autumn', 'winter'];
-function pickSeason(seeds){
-  let h = 2166136261;
-  for (const s of seeds) h = Math.imul(h ^ (s >>> 0), 16777619);
-  return SEASON_POOL[(h >>> 0) % SEASON_POOL.length];
-}
 function weatherPool(season){
-  if (season === 'winter') return ['clear', 'overcast', 'fog', 'snow', 'snow', 'overcast'];
-  if (season === 'autumn') return ['clear', 'overcast', 'fog', 'rain', 'leaves', 'leaves'];
-  return ['clear', 'clear', 'overcast', 'fog', 'rain'];
+  if (season === 'winter') return ['snow', 'snow', 'snow', 'snow', 'overcast', 'fog'];   // winter mostly reads snowy
+  if (season === 'autumn') return ['leaves', 'leaves', 'overcast', 'fog', 'rain'];
+  if (season === 'spring') return ['rain', 'clear', 'overcast', 'rain'];
+  return ['clear', 'clear', 'clear', 'rain'];               // summer
 }
 function pickWeather(seeds, season){
   let h = 0x811c9dc5;
@@ -592,8 +587,8 @@ function pickWeather(seeds, season){
 const WX = {
   clear:    { grey: '#c3c6cc', skyGrey: 0,    skyLift: 0,     ground: null,      groundMix: 0,    shadow: 1,    warm: 1,   haze: 0    },
   overcast: { grey: '#c3c6cc', skyGrey: 0.55, skyLift: 0.10,  ground: '#8f9488', groundMix: 0.24, shadow: 0.34, warm: 0,   haze: 0    },
-  fog:      { grey: '#cfd2d4', skyGrey: 0.72, skyLift: 0.30,  ground: '#bcbeb4', groundMix: 0.34, shadow: 0.18, warm: 0,   haze: 0.52 },
-  rain:     { grey: '#6f757e', skyGrey: 0.52, skyLift: -0.08, ground: '#59655a', groundMix: 0.34, shadow: 0.22, warm: 0,   haze: 0.16 },
+  fog:      { grey: '#cfd2d4', skyGrey: 0.78, skyLift: 0.34,  ground: '#bcbeb4', groundMix: 0.40, shadow: 0.16, warm: 0,   haze: 0.34 },
+  rain:     { grey: '#6f757e', skyGrey: 0.52, skyLift: -0.08, ground: '#59655a', groundMix: 0.30, shadow: 0.22, warm: 0,   haze: 0.10 },
   snow:     { grey: '#c9ced4', skyGrey: 0.42, skyLift: 0.16,  ground: '#e9eef2', groundMix: 0.80, shadow: 0.32, warm: 0.2, haze: 0.12 },
   leaves:   { grey: '#c3c6cc', skyGrey: 0.08, skyLift: 0.02,  ground: '#b08a4a', groundMix: 0.20, shadow: 0.9,  warm: 1,   haze: 0    },
 };
@@ -601,12 +596,14 @@ function wxOf(){ return WX[PAGE_WEATHER] || WX.clear; }
 // direct-sun cloud-shadow strength per weather (drifting puddles of shade); diffuse skies have none
 const CLOUD_BY_WX = { clear: 1, leaves: 0.9, overcast: 0.3, fog: 0.15, rain: 0, snow: 0.18 };
 let WIND = [1, 0.35], CLOUD_STR = 1;                 // gentle page wind (drives clouds, smoke, sway bias)
-let SNOWING = false, RAINING = false, LEAVESW = false;
+let SNOWING = false, RAINING = false, LEAVESW = false;   // SNOWING = snow actively falling
+let WINTER = false, SNOW_ON = false;                 // WINTER = winter season; SNOW_ON = snow lies on ground/roofs
 const SNOWMAT = { l: '#f3f7fb', m: '#e4ebf1', d: '#ccd6de' };   // fallen-snow material (shaded like any face)
 function computeAtmo(seeds){
-  PAGE_SEASON = SEASON_OVR || pickSeason(seeds);
-  PAGE_WEATHER = WEATHER_OVR || pickWeather(seeds, PAGE_SEASON);
+  PAGE_SEASON = SEASON_SET;                           // from the season control
+  PAGE_WEATHER = pickWeather(seeds, PAGE_SEASON);     // seeded within the season's legal pool
   SNOWING = PAGE_WEATHER === 'snow'; RAINING = PAGE_WEATHER === 'rain'; LEAVESW = PAGE_WEATHER === 'leaves';
+  WINTER = PAGE_SEASON === 'winter'; SNOW_ON = WINTER || SNOWING;   // winter always lies snow; snow weather also falls
   const p = wxOf(); SHADOW_WX = p.shadow; WARM_WX = p.warm; HAZE_WX = p.haze;
   CLOUD_STR = CLOUD_BY_WX[PAGE_WEATHER] != null ? CLOUD_BY_WX[PAGE_WEATHER] : 1;
   let h = 2166136261; for (const s of seeds) h = Math.imul(h ^ (s >>> 0), 16777619);
@@ -622,11 +619,18 @@ function wxSky(top, bot){
     return c; };
   return [adj(top), adj(bot)];
 }
-function wxGround(hex){ const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
+function wxGround(hex){ if (SNOW_ON) return mix(hex, '#e9eef2', 0.80); const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
+// season sets the base lawn before weather: winter grass is dormant (never bright green), autumn goldens.
+function seasonLawn(hex){
+  if (PAGE_SEASON === 'winter') return mix(hex, '#8f9070', 0.5);
+  if (PAGE_SEASON === 'autumn') return mix(hex, '#9c8e52', 0.3);
+  if (PAGE_SEASON === 'spring') return mix(hex, '#8fce6e', 0.16);
+  return hex;
+}
 // roofs move with the weather too (foundation tint; fallen-snow / wet-sheen geometry is a later chunk)
 function wxRoof(m){
   const w = PAGE_WEATHER, t = (c, to, k) => mix(c, to, k);
-  if (w === 'snow') return { l: t(m.l, '#e4eaee', 0.42), m: t(m.m, '#d8dfe4', 0.38), d: t(m.d, '#cdd4da', 0.30) };
+  if (SNOW_ON) return { l: t(m.l, '#e4eaee', 0.42), m: t(m.m, '#d8dfe4', 0.38), d: t(m.d, '#cdd4da', 0.30) };
   if (w === 'rain') return { l: t(m.l, '#2b3038', 0.22), m: t(m.m, '#2b3038', 0.20), d: t(m.d, '#20252c', 0.20) };
   if (w === 'overcast' || w === 'fog') return { l: t(m.l, '#9a9d9a', 0.18), m: t(m.m, '#9a9d9a', 0.16), d: t(m.d, '#8f928f', 0.14) };
   return m;
@@ -850,7 +854,7 @@ function valleyStrips(pts, cuts){
 // fallen snow on one roof slope: a snow blanket shaded by the slope normal, a wavy eave lip and short
 // icicles. Only on visible, not-too-steep slopes. Follows the roof plane (engine primitive).
 function snowFace(c, ref){
-  if (!SNOWING || !c || c.length < 3) return '';
+  if (!SNOW_ON || !c || c.length < 3) return '';
   let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
   if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
   if (n[2] < 0.1) return '';
@@ -878,6 +882,10 @@ function snowFace(c, ref){
   }
   return s;
 }
+// roof slope with snow cap (for every wing/feature roof, so snow covers more than the main roof)
+function roofP(pts, w, ref){ return poly3(pts, CUR.roof, w, ref) + snowFace(pts, ref); }
+// snow blanket on a flat roof-cap top (cupola/tower/arcade/pediment caps)
+function snowTop(x0, y0, x1, y1, z){ return SNOW_ON ? fill(pd([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]), tone([0, 0, 1], SNOWMAT)) : ''; }
 function drawRoof(b, model){
   const m = CUR.roof, z = b.z1, ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, z];
   let s = '';
@@ -886,7 +894,7 @@ function drawRoof(b, model){
     const cWall = CUR.wall, cTop = tone([0, 0, 1], CUR.trim);
     const deckCol = nightHex(mix('#6b6c68', m.d, 0.3));
     s += fill(pd([[b.x0, b.y0, z], [b.x1, b.y0, z], [b.x1, b.y1, z], [b.x0, b.y1, z]]), deckCol);   // clean membrane deck (no smudge blobs)
-    if (SNOWING) s += fill(pd([[b.x0 + t, b.y0 + t, z + .04], [b.x1 - t, b.y0 + t, z + .04], [b.x1 - t, b.y1 - t, z + .04], [b.x0 + t, b.y1 - t, z + .04]]), tone([0, 0, 1], SNOWMAT));   // snow on the flat deck
+    if (SNOW_ON) s += fill(pd([[b.x0 + t, b.y0 + t, z + .04], [b.x1 - t, b.y0 + t, z + .04], [b.x1 - t, b.y1 - t, z + .04], [b.x0 + t, b.y1 - t, z + .04]]), tone([0, 0, 1], SNOWMAT));   // snow on the flat deck
     s += rooftopUnits(b);                                              // mechanical units + vent, inside the parapet
     if (facing([1, 0, 0])) s += fill(pd([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x1, b.y0, cz]]), tone([1, 0, 0], cWall));
     if (facing([0, 1, 0])) s += fill(pd([[b.x0, b.y1, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x0, b.y1, cz]]), tone([0, 1, 0], cWall));
@@ -920,7 +928,7 @@ function drawRoof(b, model){
   const lerp3 = (a, bb, fr) => [a[0] + (bb[0] - a[0]) * fr, a[1] + (bb[1] - a[1]) * fr, a[2] + (bb[2] - a[2]) * fr];
   const rmat = model.roofMat || 'shingle', seam = rmat === 'seam';
   const rtx = (eA, eB, rA, rB) => {
-    if (SNOWING) return '';                              // snow blanket hides the coursing
+    if (SNOW_ON) return '';                              // snow blanket hides the coursing
     const col = seam ? mix(m.m, '#ffffff', 0.1) : mix(m.d, '#000000', rmat === 'slate' ? 0.5 : 0.38), w = seam ? 0.5 : 0.4; let t = '';
     if (seam){ const el = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]), n = Math.max(3, Math.min(28, Math.round(el / M(0.55))));
       for (let i = 1; i < n; i++){ const fr = i / n; t += `<path d="${pd([lerp3(eA, eB, fr), lerp3(rA, rB, fr)], false)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`; } }
@@ -931,7 +939,7 @@ function drawRoof(b, model){
   // soffit/eave shadow band on the wall just under the overhang — kills the bright rake triangle (item 6)
   const eaveShadow = (plane, u0, u1) => fill(pd(on(plane, rectUV(u0, z - over - M(0.05), u1, z))), '#000000', `opacity="${Math.min(0.2, 0.07 + U(over) * 0.12).toFixed(2)}"`);
   // north-slope moss: faint green weathering bands high on the shaded slope (day only, seeded) (item 20)
-  const mossBand = (eA, eB, rA, rB) => { if (NIGHTAMT > 0.3 || SNOWING || CWEAR < 0.45) return ''; let t = '';
+  const mossBand = (eA, eB, rA, rB) => { if (NIGHTAMT > 0.3 || SNOW_ON || CWEAR < 0.45) return ''; let t = '';
     for (const fu of [0.6, 0.78]){ const a = lerp3(eA, rA, fu), bq = lerp3(eB, rB, fu);
       t += `<path d="${pd([a, bq], false)}" fill="none" stroke="#5e7348" stroke-width="${(2.4 * CWEAR).toFixed(1)}" stroke-linecap="round" opacity="${(0.1 + 0.12 * CWEAR).toFixed(2)}"/>`; }
     return t; };
@@ -1167,6 +1175,7 @@ function portico(F){
     F.topZ = apex;
   } else {
     s += box(px0, F.cy - F.half, ez1, px1 + M(0.15), F.cy + F.half, ez1 + M(0.3), CUR.roof, tone, 1.0);  // flat cap
+    s += snowTop(px0, F.cy - F.half, px1 + M(0.15), F.cy + F.half, ez1 + M(0.3));
     F.topZ = ez1 + M(0.3);
   }
   return s;
@@ -1186,6 +1195,7 @@ function drawModernEntry(E){
     s += ink(pd(on(plane, [[u0, gz0 + (gz1 - gz0) * 0.55], [u1, gz0 + (gz1 - gz0) * 0.55]]), false), 0.5);
   }
   s += box(x0 - M(0.2), E.cy - half - M(0.25), E.z1, x1 + M(0.4), E.cy + half + M(0.25), E.z1 + M(0.35), CUR.roof, tone, 1.0);  // flat canopy
+  s += snowTop(x0 - M(0.2), E.cy - half - M(0.25), x1 + M(0.4), E.cy + half + M(0.25), E.z1 + M(0.35));
   s += entryDoor(E.cy, GZ + M(0.35), x1, false);
   s += sconce(E.cy - half + M(0.3), GZ + M(2.6), x1) + sconce(E.cy + half - M(0.3), GZ + M(2.6), x1);
   return s;
@@ -1237,7 +1247,8 @@ function towerSpire(T){
     const faces = [];
     for (let i = 0; i < 4; i++) faces.push([[bc[i], bc[(i + 1) % 4], apex], (bc[i][0] + bc[(i + 1) % 4][0]) / 2 + (bc[i][1] + bc[(i + 1) % 4][1]) / 2]);
     faces.sort((a, b) => a[1] - b[1]);
-    for (const [pts] of faces) s += poly3(pts, CUR.roof, 1.1, [cx, cy, capZ]);
+    for (const [pts] of faces) s += roofP(pts, 1.1, [cx, cy, capZ]);   // spire faces take snow if shallow enough
+    s += snowTop(sx0, sy0, sx1, sy1, capZ + M(0.5));                   // snow on the broach base shoulder
     // crisp hip edges on the two viewer-facing arrises
     s += ink(pd([bc[1], apex], false), 0.7) + ink(pd([bc[2], apex], false), 0.7) + ink(pd([bc[0], apex], false), 0.7);
     // corner pinnacles at the belfry cornice
@@ -1251,6 +1262,7 @@ function towerSpire(T){
     else { s += fill(pd(on(PZ(apex[2] + 0.02), ellUV(cx, cy, M(0.12), M(0.12), 8))), '#d8c06a'); }
   } else {   // flat bell-tower cap with corner pinnacles
     s += box(T.x0, T.y0, capZ, T.x1, T.y1, capZ + M(0.5), CUR.roof, tone, 1.0);
+    s += snowTop(T.x0, T.y0, T.x1, T.y1, capZ + M(0.5));
     for (const [ux, uy] of [[T.x0, T.y0], [T.x1, T.y0], [T.x1, T.y1], [T.x0, T.y1]]){
       s += cyl(ux, uy, capZ + M(0.5), capZ + M(1.6), M(0.16), cmat(CUR.trimHex), tone, 0.7, 8);
       s += rod([ux, uy, capZ + M(1.6)], [ux, uy, capZ + M(2.3)], M(0.16), cmat(CUR.trimHex), tone, 0.6, M(0.01));
@@ -1276,6 +1288,7 @@ function drawArcade(A){
   }
   s += box(px0, cy - half, archTop, px1 + M(0.15), cy + half, A.top, cmat(CUR.trimHex), tone, 1.1);   // entablature
   s += box(px0, cy - half, A.top, px1 + M(0.15), cy + half, A.top + M(0.3), CUR.roof, tone, 1.0);       // cap
+  s += snowTop(px0, cy - half, px1 + M(0.15), cy + half, A.top + M(0.3));
   A.topZ = A.top + M(0.3);
   return s;
 }
@@ -1290,6 +1303,7 @@ function drawReadingBay(B, model){
     for (let i = 0; i < nW; i++){ const u = B.y0 + span * (i + 0.5) / nW; s += civWin(plane, n, u, cv, M(0.58), hh, 'arched', litNow({ onAt: 0.4 })); }
   }
   s += box(B.x0 - M(0.1), B.y0 - M(0.1), B.z1, B.x1 + M(0.1), B.y1 + M(0.1), B.z1 + M(0.35), cmat(CUR.trimHex), tone, 1.0);   // cornice cap
+  s += snowTop(B.x0 - M(0.1), B.y0 - M(0.1), B.x1 + M(0.1), B.y1 + M(0.1), B.z1 + M(0.35));
   return s;
 }
 
@@ -1306,7 +1320,7 @@ function cupola(C){
     const capZ = cz1 + M(0.3), apex = [C.cx, C.cy, capZ + M(2.6)], bc = [[C.cx - hw, C.cy - hw, capZ], [C.cx + hw, C.cy - hw, capZ], [C.cx + hw, C.cy + hw, capZ], [C.cx - hw, C.cy + hw, capZ]];
     s += box(C.cx - hw, C.cy - hw, cz1, C.cx + hw, C.cy + hw, capZ, cmat(CUR.trimHex), tone, 0.9);
     const faces = []; for (let i = 0; i < 4; i++) faces.push([[bc[i], bc[(i + 1) % 4], apex], (bc[i][0] + bc[(i + 1) % 4][0]) / 2 + (bc[i][1] + bc[(i + 1) % 4][1]) / 2]);
-    faces.sort((a, b) => a[1] - b[1]); for (const [pts] of faces) s += poly3(pts, CUR.roof, 1.0, [C.cx, C.cy, capZ]);
+    faces.sort((a, b) => a[1] - b[1]); for (const [pts] of faces) s += roofP(pts, 1.0, [C.cx, C.cy, capZ]);   // clock-tower cap takes snow
     s += ink(pd([bc[1], apex], false), 0.7) + ink(pd([bc[2], apex], false), 0.7);
     s += fill(pd(on(PZ(apex[2] + 0.02), ellUV(C.cx, C.cy, M(0.14), M(0.14), 8))), '#d8c06a');
     C.topZ = apex[2];
@@ -1321,6 +1335,7 @@ function cupola(C){
   for (const [dz, rr] of [[0, r], [h * 0.35, r * 0.92], [h * 0.7, r * 0.6], [h, r * 0.18]]) rings.push(on(PZ(drumZ + dz), ellUV(C.cx, C.cy, rr, rr, 16)));
   for (let i = 0; i < rings.length - 1; i++) s += loft(rings[i], rings[i + 1], nr => tone(nr, CUR.roof));
   s += fill(pd(rings[rings.length - 1]), tone([0, 0, 1], CUR.roof));
+  if (SNOW_ON){ s += loft(rings[2], rings[3], nr => tone(nr, SNOWMAT)) + fill(pd(rings[rings.length - 1]), tone([0, 0, 1], SNOWMAT)); }   // snow crown on the dome
   const domeTop = drumZ + h;
   s += rod([C.cx, C.cy, domeTop], [C.cx, C.cy, domeTop + M(1.0)], M(0.07), cmat('#d8c06a'), tone, 0.8);
   s += fill(pd(on(PZ(domeTop + M(1.0)), ellUV(C.cx, C.cy, M(0.16), M(0.16), 10))), tone([0, 0, 1], cmat('#d8c06a')));
@@ -1362,7 +1377,7 @@ function loadingDock(D){
   }
   // lean-to canopy: high against the wall, sloping down to the platform edge
   const czHigh = D.doorZ1 + M(0.6), czLow = D.doorZ1 + M(0.05), ox0 = D.x0 - M(0.3), ox1 = D.x1 + M(0.3), oy = D.outY + M(0.4);
-  s += poly3([[ox0, D.wallY, czHigh], [ox1, D.wallY, czHigh], [ox1, oy, czLow], [ox0, oy, czLow]], CUR.roof, 1.1, ref);
+  s += roofP([[ox0, D.wallY, czHigh], [ox1, D.wallY, czHigh], [ox1, oy, czLow], [ox0, oy, czLow]], 1.1, ref);
   s += poly3([[ox0, oy, czLow], [ox1, oy, czLow], [ox1, oy, czLow - M(0.3)], [ox0, oy, czLow - M(0.3)]], cmat(mix(CUR.roof.d, '#000000', 0.12)), 0.9, ref);   // fascia, same sun
   s += rod([D.x0 + M(0.2), D.outY, D.deckZ], [D.x0 + M(0.2), D.outY, czLow], M(0.1), cmat(CUR.trimHex), tone, 0.9);   // posts
   s += rod([D.x1 - M(0.2), D.outY, D.deckZ], [D.x1 - M(0.2), D.outY, czLow], M(0.1), cmat(CUR.trimHex), tone, 0.9);
@@ -1381,7 +1396,7 @@ function drawButtresses(model){
   let s = '';
   for (const xc of pos){ if (xc < b.x0 + M(0.4) || xc > b.x1 - M(0.4)) continue;
     s += box(xc - bw / 2, b.y1, GZ, xc + bw / 2, b.y1 + proj, topZ, CUR.wall, tone, 1.0);
-    s += poly3([[xc - bw / 2, b.y1, topZ], [xc + bw / 2, b.y1, topZ], [xc + bw / 2, b.y1 + proj, topZ - M(0.5)], [xc - bw / 2, b.y1 + proj, topZ - M(0.5)]], CUR.roof, 0.9, [xc, b.y1, topZ]);
+    s += roofP([[xc - bw / 2, b.y1, topZ], [xc + bw / 2, b.y1, topZ], [xc + bw / 2, b.y1 + proj, topZ - M(0.5)], [xc - bw / 2, b.y1 + proj, topZ - M(0.5)]], 0.9, [xc, b.y1, topZ]);
   }
   return s;
 }
@@ -1398,7 +1413,7 @@ function drawAisleSide(model, sideY){
   const foundM = cmat('#8f877c'), oPlane = PY(outer + (sideY > 0 ? 0.01 : -0.01)), oN = sideY > 0 ? [0, 1, 0] : [0, -1, 0];
   if (facing(oN)) s += shape(on(oPlane, rectUV(b.x0, z0, b.x1, z0 + found)), tone(oN, foundM), 0.8);
   // shed roof: high at the nave wall (inner), low at the outer eave
-  s += poly3([[b.x0, inner, roofHi], [b.x1, inner, roofHi], [b.x1, outer, aTop], [b.x0, outer, aTop]], CUR.roof, 1.0, ref);
+  s += roofP([[b.x0, inner, roofHi], [b.x1, inner, roofHi], [b.x1, outer, aTop], [b.x0, outer, aTop]], 1.0, ref);
   s += poly3([[b.x0, outer, aTop], [b.x1, outer, aTop], [b.x1, outer, aTop - M(0.18)], [b.x0, outer, aTop - M(0.18)]], cmat(mix(CUR.roof.d, '#000000', 0.12)), 0.7, ref);   // fascia
   // aisle windows on the outer wall
   if (facing(oN)){
@@ -1508,8 +1523,8 @@ function shrubPart(p){
   let svg = fill(pd(bed), nightHex('#5a4532')) + ink(pd(bed, false), 0.4);
   const rings = [[0, 0.7], [0.5, 1], [1, 0.22]].map(([fz, fr]) => on(PZ(GZ + h * fz), ellUV(p.x, p.y, M(p.r) * fr, M(p.r) * fr, 12)));
   for (let i = 0; i < rings.length - 1; i++) svg += loft(rings[i], rings[i + 1], nr => tone(nr, m));
-  svg += fill(pd(rings[rings.length - 1]), SNOWING ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk(rings.flat(), 1.1);
-  if (SNOWING) svg += fill(pd(on(PZ(GZ + h * 0.72), ellUV(p.x, p.y, M(p.r) * 0.72, M(p.r) * 0.6, 12))), SNOWMAT.m, 'opacity="0.6"');
+  svg += fill(pd(rings[rings.length - 1]), SNOW_ON ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk(rings.flat(), 1.1);
+  if (SNOW_ON) svg += fill(pd(on(PZ(GZ + h * 0.72), ellUV(p.x, p.y, M(p.r) * 0.72, M(p.r) * 0.6, 12))), SNOWMAT.m, 'opacity="0.6"');
   return { at: [p.x, p.y, GZ + h], svg };
 }
 
@@ -1519,8 +1534,8 @@ function hedgePart(F){
   let svg = '';
   for (const [yA, yB] of F.segs){
     const A = on(PZ(GZ), rrUV(F.x - w, yA, F.x + w, yB, M(0.3))), B = on(PZ(GZ + h), rrUV(F.x - w, yA, F.x + w, yB, M(0.3)));
-    svg += loft(A, B, nr => tone(nr, m)) + fill(pd(B), SNOWING ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk([...A, ...B], 1.4);
-    if (SNOWING) svg += fill(pd(on(PZ(GZ + h - M(0.11)), rrUV(F.x - w - M(0.04), yA - M(0.04), F.x + w + M(0.04), yB + M(0.04), M(0.3)))), SNOWMAT.m, 'opacity="0.6"');
+    svg += loft(A, B, nr => tone(nr, m)) + fill(pd(B), SNOW_ON ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk([...A, ...B], 1.4);
+    if (SNOW_ON) svg += fill(pd(on(PZ(GZ + h - M(0.11)), rrUV(F.x - w - M(0.04), yA - M(0.04), F.x + w + M(0.04), yB + M(0.04), M(0.3)))), SNOWMAT.m, 'opacity="0.6"');
   }
   return { at: [F.x, F.gapCy, GZ + h], svg };
 }
@@ -1641,11 +1656,16 @@ function apparatusBays(B){
     // apparatus-floor glow leaking under the door at night (ISO-GLOW bloom)
     if (night){ const spill = on(plane, rectUV(u0 - M(0.2), B.z0 - M(0.1), u1 + M(0.2), B.z0 + (B.z1 - B.z0) * 0.3));
       s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffce73', `opacity="${(0.42 * g).toFixed(2)}"`)}</g>`; }
-    // red alarm lamp on a bracket above each bay (ISO-GLOW when on at night)
+    // red alarm lamp on a bracket above each bay — crisp ISO-GLOW halo + bright lens so it reads clearly at night
     const lampZ = B.z1 + M(0.55);
-    if (night){ const halo = on(plane, ellUV(cu, lampZ, M(0.6), M(0.6), 14));
-      s += `<g filter="url(#${WARM_ID})">${fill(pd(halo), '#ff5a3c', `opacity="${(0.6 * g).toFixed(2)}"`)}</g>`; }
-    s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.17), M(0.17), 10))), night ? '#ff6a44' : tone(n, cmat('#8a2b22'))) + ink(pd(on(plane, ellUV(cu, lampZ, M(0.17), M(0.17), 10)), false), 0.4);
+    if (night){
+      const bloom = on(plane, ellUV(cu, lampZ, M(0.72), M(0.72), 16));
+      s += `<g filter="url(#${WARM_ID})">${fill(pd(bloom), '#ff5030', `opacity="${(0.55 * g).toFixed(2)}"`)}</g>`;   // soft bloom behind
+      s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.44), M(0.44), 16))), '#ff5a3c', `opacity="${(0.4 * g).toFixed(2)}"`);    // crisp outer halo ring
+      s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.29), M(0.29), 14))), '#ff7a4a', `opacity="${(0.7 * g).toFixed(2)}"`);    // crisp inner halo
+    }
+    s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.17), M(0.17), 10))), night ? '#ffcf9c' : tone(n, cmat('#8a2b22'))) + ink(pd(on(plane, ellUV(cu, lampZ, M(0.17), M(0.17), 10)), false), 0.4);
+    if (night) s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.085), M(0.085), 10))), '#fff2e6');   // hot centre reads as "on"
   }
   return s;
 }
@@ -2138,7 +2158,7 @@ function drawNarthex(N){
   const zLow = N.zWall, zHigh = N.zWall + Math.min(N.rise, M(1.5));   // shallow lean-to rise, NOT a gable
   let s = box(N.x0, N.y0, GZ, N.x1, N.y1, zLow, CUR.wall, tone, 1.15);
   // single sloped roof plane: high at the nave wall (x0), low at the front edge (x1)
-  s += poly3([[N.x0, N.y0, zHigh], [N.x0, N.y1, zHigh], [N.x1, N.y1, zLow], [N.x1, N.y0, zLow]], CUR.roof, 1.1, ref);
+  s += roofP([[N.x0, N.y0, zHigh], [N.x0, N.y1, zHigh], [N.x1, N.y1, zLow], [N.x1, N.y0, zLow]], 1.1, ref);
   // front fascia strip under the low eave (flat, reads as a cornice — no triangle)
   s += poly3([[N.x1, N.y0, zLow], [N.x1, N.y1, zLow], [N.x1, N.y1, zLow - M(0.18)], [N.x1, N.y0, zLow - M(0.18)]], cmat(mix(CUR.roof.d, '#000000', 0.12)), 0.8, ref);
   // side-wall infill triangles up to the slope (on the +y / -y faces only, never the west front)
@@ -2212,10 +2232,10 @@ function weatherOverlay(vbW, vbH, seed){
       s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#f4f8fc" opacity="${(0.5 + 0.4 * hs(i, 5)).toFixed(2)}"/>`;
     }
   } else if (RAINING){
-    const n = Math.round(vbW * vbH / 2000), drift = CLOCK * vbH * 1.5, sx = WIND[0] * 7 * sc, len = vbH * 0.05;
+    const n = Math.round(vbW * vbH / 3200), drift = CLOCK * vbH * 1.5, sx = WIND[0] * 7 * sc, len = vbH * 0.045;   // lighter rain
     for (let i = 0; i < n; i++){
       const sp = 0.8 + 0.5 * hs(i, 2), x = hs(i, 1) * vbW, y = (hs(i, 3) * (vbH + len) + drift * sp) % (vbH + len);
-      s += `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x - sx).toFixed(1)}" y2="${(y - len).toFixed(1)}" stroke="#bcc9d6" stroke-width="${(0.7 * sc).toFixed(2)}" opacity="0.38" stroke-linecap="round"/>`;
+      s += `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x - sx).toFixed(1)}" y2="${(y - len).toFixed(1)}" stroke="#bcc9d6" stroke-width="${(0.6 * sc).toFixed(2)}" opacity="0.22" stroke-linecap="round"/>`;
     }
   } else if (LEAVESW){
     const n = Math.max(3, Math.round(vbW * vbH / 16000)), drift = CLOCK * vbH * 0.05, cols = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
@@ -2257,6 +2277,16 @@ function smokePart(src){
   return { at: [src.x, src.y, src.z + rise], svg: s };
 }
 
+// screen-space hull of the whole scene (lot diamond + building massing + tree tops), for clipping the
+// weather veil/rain so the card's rectangular edge never shows. Uses the card's live projection.
+function sceneClipPath(model){
+  const pts = [];
+  for (const x of [0, model.lotD]) for (const y of [0, model.lotW]) pts.push(P(x, y, GZ));
+  for (const x of [0, model.lotD]) for (const y of [0, model.lotW]) pts.push(P(x, y, model.maxZ));
+  for (const t of model.treeSpots || []) pts.push(P(t.x, t.y, GZ + M(t.h)));
+  return sp(hull(pts));
+}
+
 /* ============================================================
    DRAW the whole building (one civicink group) + lot + shadows + trees.
    ============================================================ */
@@ -2270,7 +2300,7 @@ function drawCivic(model){
   const feat = model.feat, b0 = model.mainBox;
   let s = '';
   // lawn + front plaza paving, then shadows multiply over both
-  const lawn = matOf(wxGround(mix('#8bbf63', '#24361c', NIGHTAMT * 0.55)));
+  const lawn = matOf(wxGround(mix(seasonLawn('#8bbf63'), '#24361c', NIGHTAMT * 0.55)));   // season sets base lawn
   s += board(0, 0, model.lotD, model.lotW, GZ, 6, lawn);
   // cut-earth lot edge: soil strata on the two exposed slab faces (item 15)
   const soil = ['#8a6f4e', '#796044', '#6a5339', '#5a4631'], nb = soil.length;
@@ -2342,6 +2372,7 @@ function drawCivic(model){
   if (feat.tower) bparts.push({ at: [(feat.tower.x0 + feat.tower.x1) / 2, (feat.tower.y0 + feat.tower.y1) / 2, feat.tower.baseZ || GZ], svg: towerSpire(feat.tower), phase: 'roof' });
   if (feat.hoseTower){ const t = feat.hoseTower; let hv = box(t.x0, t.y0, GZ, t.x1, t.y1, t.top, CUR.wall, tone, 1.2);
     hv += box(t.x0 - M(0.15), t.y0 - M(0.15), t.top, t.x1 + M(0.15), t.y1 + M(0.15), t.top + M(0.4), CUR.roof, tone, 1.0);
+    hv += snowTop(t.x0 - M(0.15), t.y0 - M(0.15), t.x1 + M(0.15), t.y1 + M(0.15), t.top + M(0.4));
     // small windows near the top on the viewer faces
     if (facing([1, 0, 0])) hv += civWin(PX(t.x1 + 0.02), [1, 0, 0], (t.y0 + t.y1) / 2, t.top - M(1.3), M(0.4), M(0.6), 'tall', GLOW > 0.3);
     bparts.push({ at: [(t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2, GZ], svg: hv }); }
@@ -2511,7 +2542,11 @@ function drawCard(i){
     fogRect = `<rect x="0" y="0" width="${f(F.vbW)}" height="${f(F.vbH)}" fill="url(#fog${i})"/>`;
   }
   const wxLayer = weatherOverlay(F.vbW, F.vbH, seeds[i]);      // falling snow / rain / leaves (on top)
-  const svg = `<svg viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" role="img" aria-label="${TYPE_LABEL[types[i]]}"><defs>${hand}${cink}${warm}${fogDefs}</defs><g filter="url(#hand${i})">${body}</g>${fogRect}${wxLayer}</svg>`;
+  // clip the haze veil (and rain) to the scene silhouette so the card's rectangle edges never show
+  const scn = `<clipPath id="scn${i}"><path d="${sceneClipPath(model)}"/></clipPath>`;
+  const clipW = inner => inner ? `<g clip-path="url(#scn${i})">${inner}</g>` : '';
+  const veil = clipW(fogRect), wxl = RAINING ? clipW(wxLayer) : wxLayer;
+  const svg = `<svg viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" role="img" aria-label="${TYPE_LABEL[types[i]]}"><defs>${hand}${cink}${warm}${fogDefs}${scn}</defs><g filter="url(#hand${i})">${body}</g>${veil}${wxl}</svg>`;
   (CWRAPS[i] || document.getElementById('h' + i).querySelector('.wrap')).innerHTML = svg;
   const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
 }
@@ -2534,6 +2569,7 @@ function boot(){
     <header><h1>Civic grammar — six seeded lots</h1><span>reroll a lot; drag the sun through the day</span></header>
     <div class="controls">
       <div class="ctl"><label for="time">Time of day — <span class="val" id="timev"></span></label><div class="timerow"><input id="time" type="range" min="5" max="23" step="0.25" value="${TIMEH}"><button id="play" class="play" aria-pressed="false" title="Play the day through">▶ Play</button></div></div>
+      <div class="ctl"><label for="season">Season — <span class="val" id="seasonlbl"></span></label><input id="season" type="range" min="0" max="3" step="1" value="1"></div>
       <div class="ctl"><label for="wb">Hand-drawn wobble</label><input id="wb" type="range" min="0" max="7" step="0.1" value="2.4"></div>
       <div class="ctl"><label>&nbsp;</label><div><button id="all">Reroll all</button></div></div>
     </div>
@@ -2549,8 +2585,6 @@ function boot(){
   if (q.has('seeds')){ seeds = q.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); cardN = Math.max(1, seeds.length); }
   if (q.has('type')){ let tk = q.get('type').toLowerCase(); tk = typeAlias[tk] || tk; if (CIVIC_RULES[tk]) types = Array.from({ length: cardN }, () => tk); }
   else if (cardN !== 6){ types = Array.from({ length: cardN }, (_, i) => TYPES[i % TYPES.length]); }
-  if (q.has('season')){ let s = q.get('season').toLowerCase(); if (s === 'bare') s = 'winter'; if (['spring', 'summer', 'autumn', 'winter'].includes(s)) SEASON_OVR = s; }
-  if (q.has('weather')){ const w = q.get('weather').toLowerCase(); if (WX[w]) WEATHER_OVR = w; }
   while (seeds.length < cardN) seeds.push(randSeed());
   for (let i = 0; i < cardN; i++){
     const d = document.createElement('div'); d.className = 'card'; d.id = 'h' + i;
@@ -2566,6 +2600,11 @@ function boot(){
   playEl.onclick = () => setPlay(!PLAYING);
   timeEl.addEventListener('pointerdown', stopPlay);
   timeEl.oninput = e => { stopPlay(); TIMEH = +e.target.value; tv.textContent = fmtTime(TIMEH); frameAll(); };
+  // season control — stepped slider spring→summer→autumn→winter, global like the time slider
+  const seasonEl = document.getElementById('season'), seasonLbl = document.getElementById('seasonlbl');
+  const setSeason = idx => { SEASON_SET = SEASONS[((idx % 4) + 4) % 4]; seasonEl.value = SEASONS.indexOf(SEASON_SET); seasonLbl.textContent = SEASON_SET; };
+  seasonEl.oninput = e => { setSeason(+e.target.value); frameAll(); };
+  { let s = (q.get('season') || 'summer').toLowerCase(); if (s === 'bare') s = 'winter'; setSeason(SEASONS.indexOf(SEASONS.includes(s) ? s : 'summer')); }   // ?season sets the control's initial state
   document.getElementById('wb').oninput = e => { wobVal = +e.target.value; for (let n = 0; n < cardN; n++){ const w = document.getElementById('wob' + n); if (w) w.setAttribute('scale', (wobVal * FRAME_K[n]).toFixed(2)); } };
   tv.textContent = fmtTime(TIMEH);
   renderAll();
