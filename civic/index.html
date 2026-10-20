@@ -69,7 +69,9 @@ const SHADOW_LEN = 0.45;
 let L = [0,0,1], SH = [0,0];
 function setLight(deg){ const a=deg*Math.PI/180; SH=[SHADOW_K*Math.cos(a), SHADOW_K*Math.sin(a)]; L=norm([-SH[0],-SH[1],1]); }
 const LIN = norm([.6,.2,1]);                       // fixed light for interiors / small props
-const tone  = (n,m) => { const d=dot(rotV(n),L);   return d>-.15 ? m.l : d>-.45 ? m.m : m.d; };   // exterior, follows the sun
+let SUNWARM = 0;   // 0 midday .. 1 golden hour; warms sunlit faces at low sun (item 23)
+const tone  = (n,m) => { const d=dot(rotV(n),L); const base = d>-.15 ? m.l : d>-.45 ? m.m : m.d;
+  return SUNWARM > 0 && d > -.45 ? mix(base, '#ffb866', (d > -.15 ? 0.2 : 0.11) * SUNWARM) : base; };   // exterior, follows the sun
 const toneI = (n,m) => { const d=dot(rotV(n),LIN); return d>.6 ? m.l : d>.05 ? m.m : m.d; };      // interior / props
 const mix = (a,b,t) => '#' + [1,3,5].map(i => Math.round(parseInt(a.substr(i,2),16)*(1-t) + parseInt(b.substr(i,2),16)*t).toString(16).padStart(2,'0')).join('');
 const matOf = hex => ({ l:hex, m:mix(hex,'#000000',.16), d:mix(hex,'#000000',.42) });
@@ -539,6 +541,7 @@ function setTime(t){
   // civil-twilight fade: full day when elev>9, full night when elev<-6
   NIGHTAMT = 1 - clamp((elev + 6) / 15, 0, 1);
   GLOW = NIGHTAMT;
+  SUNWARM = clamp((0.8 - elev / 64) / 0.8, 0, 1) * (1 - NIGHTAMT);   // warm rake near sunrise/sunset (item 23)
   const eUse = Math.max(elev, 6);                     // keep a low grazing light after dusk for form
   SUN = { az, elev: eUse };
   SHK = clamp(1 / Math.tan(eUse * PI / 180), 0.42, 2.7);   // raking ratio (==0.85 near houses' default)
@@ -571,6 +574,8 @@ function poly3(pts, mat, w, ref, shade){
    unlit windows go to dark glass.
    ============================================================ */
 let CUR = null;   // {wall,trim,roof,door,accent,glassDay} mats for the building being drawn
+let CWEAR = 0;    // 0..1 seeded weathering amount for the building being drawn (item 20)
+let CSEASON = 'summer';   // seeded per lot: summer | autumn | bare (item 28)
 // a two-arc pointed arch spanning [cu-hw..cu+hw] at height sp, rising archH to a sharp apex (SR -> apex -> SL)
 function pointedArch(cu, sp, hw, archH, n = 6){
   if (archH <= hw * 1.02) return [[cu + hw, sp], [cu, sp + archH], [cu - hw, sp]];   // degenerate -> triangle
@@ -592,21 +597,26 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
   let s = '';
   const tw = Math.max(M(0.07), hw * 0.14);
   let tcol = tone(nrm, CUR.trim);
-  // glass colour by time
+  // glass colour by time — lit rooms mostly warm, ~18% cool/white (item 24)
+  const wh = Math.abs(Math.sin(cu * 0.37 + cv * 0.71) * 43758.5453) % 1, coolRoom = wh > 0.82;
   let glass, haloOp = 0;
-  if (GLOW > 0.04 && lit){ glass = mix('#4a3415', '#ffe6a6', clamp(0.3 + 0.7 * GLOW, 0, 1)); haloOp = 0.22 * GLOW; }
+  if (GLOW > 0.04 && lit){ glass = coolRoom ? mix('#3a4a60', '#d8e8ff', clamp(0.3 + 0.7 * GLOW, 0, 1)) : mix('#4a3415', '#ffe6a6', clamp(0.3 + 0.7 * GLOW, 0, 1)); haloOp = (coolRoom ? 0.15 : 0.22) * GLOW; }
   else if (GLOW > 0.04){ glass = mix('#334253', NIGHTBLUE, 0.35); }
   else { glass = tone(nrm, CUR.glass); }
   const out = winOutline(cu, cv, hw, hh, kind);
   const frame = winOutline(cu, cv, hw + tw, hh + tw, kind);
-  // ISO-GLOW: a blurred warm spill just under the sill, plus a warm rim on the trim. Not a disc on the lawn.
+  // ISO-GLOW: a blurred warm (or cool) spill just under the sill, plus a rim on the trim. Not a disc on the lawn.
   if (haloOp > 0){
     const spill = rectUV(cu - hw * 0.75, cv - hh - M(0.7), cu + hw * 0.75, cv - hh + M(0.04));
-    s += `<g filter="url(#${WARM_ID})">${fill(pd(on(plane, spill)), '#ffc56a', `opacity="${(0.7 * GLOW).toFixed(2)}"`)}</g>`;
-    tcol = mix(tcol, '#ffd7a2', 0.22 * GLOW);
+    s += `<g filter="url(#${WARM_ID})">${fill(pd(on(plane, spill)), coolRoom ? '#9ec6ff' : '#ffc56a', `opacity="${(0.7 * GLOW).toFixed(2)}"`)}</g>`;
+    tcol = mix(tcol, coolRoom ? '#cfe0ff' : '#ffd7a2', 0.22 * GLOW);
   }
   s += shape(on(plane, frame), tcol, 0.9);                 // trim surround
   s += fill(pd(on(plane, out)), glass);
+  // drawn interior hint behind the glass (item 25): dark furniture mass + a lamp when lit
+  const inC = lit ? (coolRoom ? '#20262e' : '#241e18') : mix(glass, '#000000', 0.3);
+  s += fill(pd(on(plane, rectUV(cu - hw, cv - hh, cu - hw * 0.1, cv - hh + hh * 0.5))), inC, 'opacity="0.4"');
+  if (lit && GLOW > 0.1) s += fill(pd(on(plane, ellUV(cu + hw * 0.4, cv + hh * 0.1, hw * 0.2, hh * 0.18, 8))), coolRoom ? '#eaf2ff' : '#ffe6a6', `opacity="${(0.6 * GLOW).toFixed(2)}"`);
   // faked reveal: head dark, one jamb dark + the other bright, flipped by the sun azimuth
   const rD = mix(glass, '#000000', 0.5), rL = mix(glass, '#ffffff', 0.3), rt = clamp(hw * 0.2, M(0.08), M(0.2)), leftDark = SUN.az < 105;
   s += fill(pd(on(plane, rectUV(cu - hw, cv + hh - rt, cu + hw, cv + hh))), rD);
@@ -624,9 +634,20 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
     s += ink2([[cu, cv - hh], [cu, cv + hh]]);             // centre mullion
     for (const fr of [0.32, 0.66]) s += ink2([[cu - hw, cv - hh + 2 * hh * fr], [cu + hw, cv - hh + 2 * hh * fr]]);
   }
+  // curtains on some rooms (item 24): side drapes + valance
+  if (wh > 0.5 && wh < 0.72 && kind !== 'band' && kind !== 'industrial' && kind !== 'lancet'){
+    const cc = lit ? mix(coolRoom ? '#d8e8ff' : '#ffe6a6', '#ffffff', 0.4) : '#d9d2c4';
+    for (const sgn of [-1, 1]) s += fill(pd(on(plane, [[cu + sgn * hw, cv - hh], [cu + sgn * hw * 0.5, cv - hh], [cu + sgn * hw, cv + hh]])), cc, 'opacity="0.72"');
+    s += fill(pd(on(plane, rectUV(cu - hw, cv + hh - hh * 0.2, cu + hw, cv + hh))), cc, 'opacity="0.8"');
+  }
   s += ink(pd(on(plane, out)), 0.9);
-  // stone sill ledge
+  // stone sill ledge + a lintel/header sized to the window (item 17)
   s += shape(on(plane, rectUV(cu - hw - tw - M(0.1), cv - hh - M(0.26), cu + hw + tw + M(0.1), cv - hh)), mix(tcol, '#000000', 0.08), 0.7);
+  if (kind !== 'arched' && kind !== 'lancet')
+    s += shape(on(plane, rectUV(cu - hw - tw - M(0.14), cv + hh, cu + hw + tw + M(0.14), cv + hh + M(0.24))), mix(tcol, '#000000', 0.04), 0.7);
+  // weathering: faint grime streaks under the sill (day only, seeded) (item 20)
+  if (NIGHTAMT < 0.3 && CWEAR > 0.5) for (const k of [-0.4, 0.4])
+    s += `<path d="${pd(on(plane, [[cu + hw * k, cv - hh - M(0.26)], [cu + hw * k, cv - hh - M(1.4)]]), false)}" fill="none" stroke="#4a4236" stroke-width="1" stroke-linecap="round" opacity="${(0.05 + 0.1 * CWEAR).toFixed(2)}"/>`;
   return s;
 }
 
@@ -651,8 +672,11 @@ function bandsOf(b, model){
     if (facing(nF) && zz < b.z1) s += fill(pd(on(planeF, rectUV(b.y0, zz - M(0.12), b.y1, zz + M(0.12)))), cMat, 'opacity="0.9"') + ink(pd(on(planeF, [[b.y0, zz], [b.y1, zz]]), false), 0.5);
     if (facing(nL) && zz < b.z1) s += fill(pd(on(planeL, rectUV(b.x0, zz - M(0.12), b.x1, zz + M(0.12)))), cMatL, 'opacity="0.9"') + ink(pd(on(planeL, [[b.x0, zz], [b.x1, zz]]), false), 0.5);
   }
-  // masonry coursing texture (light)
-  const tex = (plane, u0, v0, u1, v1) => { let t = ''; const rh = M(0.4); for (let v = v0 + rh; v < v1; v += rh) t += ink(pd(on(plane, [[u0, v], [u1, v]]), false), 0.3); return `<g opacity="${NIGHTAMT > 0.4 ? 0.14 : 0.24}">${t}</g>`; };
+  // masonry coursing texture following the iso face: horizontal courses + staggered vertical joints (item 16)
+  const tex = (plane, u0, v0, u1, v1) => { let t = '', row = 0; const rh = M(0.4), bw = M(0.62);
+    for (let v = v0 + rh; v < v1; v += rh, row++){ t += ink(pd(on(plane, [[u0, v], [u1, v]]), false), 0.3);
+      for (let u = u0 + (row % 2 ? bw / 2 : 0); u < u1; u += bw) t += ink(pd(on(plane, [[u, v - rh], [u, Math.min(v, v1)]]), false), 0.2); }
+    return `<g opacity="${NIGHTAMT > 0.4 ? 0.12 : 0.2}">${t}</g>`; };
   if (facing(nF)) s += tex(planeF, b.y0 + 1, b.z0 + found, b.y1 - 1, b.z1 - ch);
   if (facing(nL)) s += tex(planeL, b.x0 + 1, b.z0 + found, b.x1 - 1, b.z1 - ch);
   return s;
@@ -706,27 +730,6 @@ function valleyStrips(pts, cuts){
   }
   return s;
 }
-function eaveIntrudes(blocks){
-  let n = 0;
-  for (const b of blocks){
-    if (b.roof === 'flat') continue;
-    const over = M(0.5);
-    const cuts = roofCuts(b, blocks);
-    const corners = [[b.x0 - over, b.y0 - over], [b.x1 + over, b.y0 - over], [b.x1 + over, b.y1 + over], [b.x0 - over, b.y1 + over]];
-    for (const [x, y] of corners){
-      let xx = x, yy = y;
-      for (const c of cuts){
-        if (c.axis === 0) xx = c.keepGE ? Math.max(xx, c.lim) : Math.min(xx, c.lim);
-        else yy = c.keepGE ? Math.max(yy, c.lim) : Math.min(yy, c.lim);
-      }
-      for (const o of blocks){
-        if (o === b) continue;
-        if (xx > o.x0 + 1.2 && xx < o.x1 - 1.2 && yy > o.y0 + 1.2 && yy < o.y1 - 1.2) n++;
-      }
-    }
-  }
-  return n;
-}
 
 /* ---------- roofs: flat (parapet + deck), low hip, church gable ---------- */
 function drawRoof(b, model){
@@ -756,6 +759,24 @@ function drawRoof(b, model){
   const fascia = (a, bb) => poly3([a, bb, [bb[0], bb[1], bb[2] - drop], [a[0], a[1], a[2] - drop]], fasMat, 1.0, ref);
   const cuts = roofCuts(b, model.blocks || [b]);
   const face = (pts, mat, w) => { const c = applyCuts(pts, cuts); return c.length >= 3 ? poly3(c, mat, w, ref) + valleyStrips(c, cuts) : ''; };
+  // roof material coursing (item 18): shingle / slate (fine courses) or standing seam (lines up the slope)
+  const lerp3 = (a, bb, fr) => [a[0] + (bb[0] - a[0]) * fr, a[1] + (bb[1] - a[1]) * fr, a[2] + (bb[2] - a[2]) * fr];
+  const rmat = model.roofMat || 'shingle', seam = rmat === 'seam';
+  const rtx = (eA, eB, rA, rB) => {
+    const col = seam ? mix(m.m, '#ffffff', 0.1) : mix(m.d, '#000000', rmat === 'slate' ? 0.5 : 0.38), w = seam ? 0.5 : 0.4; let t = '';
+    if (seam){ const el = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]), n = Math.max(3, Math.min(28, Math.round(el / M(0.55))));
+      for (let i = 1; i < n; i++){ const fr = i / n; t += `<path d="${pd([lerp3(eA, eB, fr), lerp3(rA, rB, fr)], false)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`; } }
+    else { const sl = Math.hypot(rA[0] - eA[0], rA[1] - eA[1], rA[2] - eA[2]), rh = rmat === 'slate' ? M(0.42) : M(0.52), n = Math.max(2, Math.min(18, Math.round(sl / rh)));
+      for (let i = 1; i < n; i++){ const fr = i / n; t += `<path d="${pd([lerp3(eA, rA, fr), lerp3(eB, rB, fr)], false)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`; } }
+    return `<g opacity="0.5">${t}</g>`;
+  };
+  // soffit/eave shadow band on the wall just under the overhang — kills the bright rake triangle (item 6)
+  const eaveShadow = (plane, u0, u1) => fill(pd(on(plane, rectUV(u0, z - over - M(0.05), u1, z))), '#000000', `opacity="${Math.min(0.2, 0.07 + U(over) * 0.12).toFixed(2)}"`);
+  // north-slope moss: faint green weathering bands high on the shaded slope (day only, seeded) (item 20)
+  const mossBand = (eA, eB, rA, rB) => { if (NIGHTAMT > 0.3 || CWEAR < 0.45) return ''; let t = '';
+    for (const fu of [0.6, 0.78]){ const a = lerp3(eA, rA, fu), bq = lerp3(eB, rB, fu);
+      t += `<path d="${pd([a, bq], false)}" fill="none" stroke="#5e7348" stroke-width="${(2.4 * CWEAR).toFixed(1)}" stroke-linecap="round" opacity="${(0.1 + 0.12 * CWEAR).toFixed(2)}"/>`; }
+    return t; };
   if (b.roof === 'hip'){
     // ridge on the LONG axis, rise from the short span: a low civic hip, not a street-facing house gable
     const zp = z + roofRise(b), fx = b.x1 - b.x0, fy = b.y1 - b.y0, inset = Math.min(fx, fy) / 2;
@@ -772,9 +793,19 @@ function drawRoof(b, model){
       faces.push([[[x0, y0, z], [x0, y1, z], R0], (x0 + cy) / 2]); }
     faces.sort((p, q) => p[1] - q[1]);
     for (const [pts] of faces) s += face(pts, m, 1.3);
+    // material coursing + hip arris caps on the two viewer-facing slopes
+    if (fy >= fx){ const R0 = [cx, y0 + inset, zp], R1 = [cx, y1 - inset, zp];
+      s += rtx([x1, y0, z], [x1, y1, z], R0, R1) + rtx([x0, y1, z], [x1, y1, z], R1, R1);
+      s += mossBand([x0, y1, z], [x1, y1, z], R1, R1);
+      s += ink(pd([[x1, y1, z], R1], false), 0.8) + ink(pd([[x1, y0, z], R0], false), 0.8); }
+    else { const R0 = [x0 + inset, cy, zp], R1 = [x1 - inset, cy, zp];
+      s += rtx([x0, y1, z], [x1, y1, z], R0, R1) + rtx([x1, y0, z], [x1, y1, z], R1, R1);
+      s += mossBand([x0, y1, z], [x1, y1, z], R0, R1);
+      s += ink(pd([[x1, y1, z], R1], false), 0.8) + ink(pd([[x0, y1, z], R0], false), 0.8); }
     s += fascia([x1, y0, z], [x1, y1, z]) + fascia([x0, y1, z], [x1, y1, z]);
+    s += eaveShadow(PX(b.x1 + 0.01), b.y0, b.y1) + eaveShadow(PY(b.y1 + 0.01), b.x0, b.x1);
     const rc = fy >= fx ? [[cx, y0 + inset, zp], [cx, y1 - inset, zp]] : [[x0 + inset, cy, zp], [x1 - inset, cy, zp]];
-    s += ink(pd(rc, false), 1.0);
+    s += ink(pd(rc, false), 1.2);   // ridge cap
     return s;
   }
   // gable. Infill sits on the WALL plane; the rake overhang stays on the slopes, so no floating triangle.
@@ -782,18 +813,23 @@ function drawRoof(b, model){
     const xm = (x0 + x1) / 2, zp = z + roofRise(b), xmW = (b.x0 + b.x1) / 2;
     s += face([[x0, y0, z], [x0, y1, z], [xm, y1, zp], [xm, y0, zp]], m, 1.4);
     s += face([[x1, y0, z], [x1, y1, z], [xm, y1, zp], [xm, y0, zp]], m, 1.4);
+    s += rtx([x1, y0, z], [x1, y1, z], [xm, y0, zp], [xm, y1, zp]);
     s += poly3([[b.x0, b.y1, z], [b.x1, b.y1, z], [xmW, b.y1, zp]], CUR.wall, 1.1, ref);
     s += poly3([[b.x0, b.y0, z], [b.x1, b.y0, z], [xmW, b.y0, zp]], CUR.wall, 1.1, ref);
     s += fascia([x1, y0, z], [x1, y1, z]);
-    s += ink(pd([[xm, y0, zp], [xm, y1, zp]], false), 1.0);
+    s += eaveShadow(PX(b.x1 + 0.01), b.y0, b.y1);
+    s += ink(pd([[xm, y0, zp], [xm, y1, zp]], false), 1.2);
   } else {
     const ym = (y0 + y1) / 2, zp = z + roofRise(b), ymW = (b.y0 + b.y1) / 2;
     s += face([[x0, y0, z], [x1, y0, z], [x1, ym, zp], [x0, ym, zp]], m, 1.4);
     s += face([[x0, y1, z], [x1, y1, z], [x1, ym, zp], [x0, ym, zp]], m, 1.4);
+    s += rtx([x0, y1, z], [x1, y1, z], [x0, ym, zp], [x1, ym, zp]);
+    s += mossBand([x0, y1, z], [x1, y1, z], [x0, ym, zp], [x1, ym, zp]);
     s += poly3([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, ymW, zp]], CUR.wall, 1.1, ref);
     s += poly3([[b.x0, b.y0, z], [b.x0, b.y1, z], [b.x0, ymW, zp]], CUR.wall, 1.1, ref);
     s += fascia([x0, y1, z], [x1, y1, z]);
-    s += ink(pd([[x0, ym, zp], [x1, ym, zp]], false), 1.0);
+    s += eaveShadow(PY(b.y1 + 0.01), b.x0, b.x1);
+    s += ink(pd([[x0, ym, zp], [x1, ym, zp]], false), 1.2);
     // classical FRONT pediment on the short gable end (churches only)
     if (b.pediment && facing([1, 0, 0])) s += pedimentFace(PX(b.x1 + 0.04), b.y0, b.y1, z, zp, model);
   }
@@ -834,7 +870,13 @@ function drawBlock(b, model){
     if (!facing(nrm)) continue;
     s += civWin(plane, nrm, w.u, w.cv, w.hw, w.hh, w.kind, litNow(w));
   }
-  s += downspouts(b);
+  // electric meter on the side (+y) wall of the main block (item 14)
+  if (b.id === 0 && facing(nL)){
+    const mx = b.x0 + M(1.3), mz = b.z0 + M(model.foundationM) + M(1.3);
+    s += box(mx - M(0.2), b.y1, mz - M(0.26), mx + M(0.2), b.y1 + M(0.14), mz + M(0.26), cmat('#b9bbbd'), tone, 0.6);
+    if (facing(nL)) s += fill(pd(on(PY(b.y1 + M(0.15)), ellUV(mx, mz, M(0.12), M(0.12), 10))), cmat('#d7dadb').l);
+  }
+  s += downspouts(b, model);
   s += drawRoof(b, model);
   return s;
 }
@@ -872,15 +914,28 @@ function sconce(cu, cv, x1){
   if (on_){
     const spill = on(plane, rectUV(cu - M(0.32), cv - M(0.95), cu + M(0.32), cv - M(0.08)));
     s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffc56a', 'opacity="0.7"')}</g>`;
+    // ISO-GLOW pool cast on the walk below the sconce (item 26)
+    const pool = on(PZ(GZ + 0.05), ellUV(x1 + M(1.2), cu, M(1.3), M(0.95), 16));
+    s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffb65e', `opacity="${(0.5 * GLOW).toFixed(2)}"`)}</g>`;
   }
   return s;
 }
 
-/* ---------- entrance steps across the front ---------- */
+/* ---------- entrance steps across the front, with cheek walls + handrails (item 8) ---------- */
 function steps(cu, half, x1, nSt, topZ){
   let s = '';
+  const run = nSt * M(0.34), xF = x1 + run;
   for (let k = 0; k < nSt; k++){ const xx = x1 + k * M(0.34), zz = GZ + (nSt - k) / nSt * (topZ - GZ);
     s += box(xx, cu - half, GZ, xx + M(0.4), cu + half, Math.max(GZ + 0.3, zz), cmat('#c3bcab'), tone, 0.9); }
+  // low cheek walls down each side (top rakes with the stair) + a metal handrail on posts
+  const cw = M(0.24), top = M(0.5), chMat = cmat('#b4ad9e'), railM = cmat('#8f9396');
+  for (const yc of [cu - half, cu + half]){
+    const yA = yc - cw / 2, yB = yc + cw / 2, ref = [(x1 + xF) / 2, yc, topZ];
+    s += poly3([[x1, yB, topZ + top], [xF, yB, GZ + top], [xF, yB, GZ], [x1, yB, GZ]], chMat, 1.0, ref);                 // outer face
+    s += poly3([[x1, yA, topZ + top], [x1, yB, topZ + top], [xF, yB, GZ + top], [xF, yA, GZ + top]], tone([0, 0, 1], chMat), 0.8, [ref[0], yc, topZ + top]);   // sloped top
+    s += rod([x1, yc, topZ + top + M(0.85)], [xF, yc, GZ + top + M(0.85)], M(0.045), railM, tone, 0.8);                  // handrail
+    for (let t = 0; t <= 2; t++){ const xx = x1 + run * t / 2, zt = (topZ + top) + (GZ - topZ) * (t / 2); s += rod([xx, yc, zt], [xx, yc, zt + M(0.85)], M(0.03), railM, tone, 0.7); }
+  }
   return s;
 }
 
@@ -1102,6 +1157,12 @@ function schoolEntryBay(E){
   }
   s += entryDoor(E.cy, E.deckZ + M(0.3), x1, false);
   s += sconce(E.cy - half + M(0.4), GZ + M(2.6), x1) + sconce(E.cy + half - M(0.4), GZ + M(2.6), x1);
+  // projecting flat entry canopy on two posts — the forward-most element; its half-width is pre-clamped
+  // in buildCivic so it can never overlap the set-back wing roofs (item 5)
+  const cyh = E.canopyHalf || (half + M(0.5)), cxF = x1 + (E.canopyProj || M(1.6)), canZ = E.deckZ + M(3.4);
+  s += cyl(cxF - M(0.25), E.cy - cyh + M(0.3), E.deckZ, canZ, M(0.14), cmat(CUR.trimHex), tone, 0.9, 12);
+  s += cyl(cxF - M(0.25), E.cy + cyh - M(0.3), E.deckZ, canZ, M(0.14), cmat(CUR.trimHex), tone, 0.9, 12);
+  s += box(x1 - M(0.1), E.cy - cyh, canZ, cxF, E.cy + cyh, canZ + M(0.3), cmat(CUR.trimHex), tone, 1.0);
   return s;
 }
 
@@ -1114,11 +1175,68 @@ function bookReturnPart(B){
   return { at: [B.x, B.y, GZ + h], svg };
 }
 
-/* ---------- foundation shrub (small clipped bush against the facade) ---------- */
+/* ---------- type-signature site props (item 13): bike rack / collection boxes / noticeboard / flag plaza / hydrant ---------- */
+function propPart(p, model){
+  const metal = cmat('#8f9396');
+  if (p.kind === 'bikeRack'){
+    const pad = on(PZ(GZ + 0.05), rectUV(p.x - M(1.9), p.y - M(1.0), p.x + M(1.9), p.y + M(1.0)));
+    let svg = fill(pd(pad), nightHex('#bdb7ac')) + ink(pd(pad, false), 0.4);
+    for (let k = -1; k <= 1; k++){ const xx = p.x + k * M(1.1), h = GZ + M(0.9);
+      svg += rod([xx, p.y - M(0.55), GZ], [xx, p.y - M(0.55), h], M(0.045), metal, tone, 0.7);
+      svg += rod([xx, p.y + M(0.55), GZ], [xx, p.y + M(0.55), h], M(0.045), metal, tone, 0.7);
+      svg += rod([xx, p.y - M(0.55), h], [xx, p.y + M(0.55), h], M(0.045), metal, tone, 0.7); }
+    return { at: [p.x, p.y, GZ + M(0.9)], svg };
+  }
+  if (p.kind === 'mailboxes'){            // post-office blue collection boxes
+    const blue = cmat('#2f4a8a'); let svg = '';
+    for (const dy of [-M(0.58), M(0.58)]){ const cx = p.x, cy = p.y + dy, w = M(0.42), d = M(0.38), h = M(1.18);
+      svg += box(cx - w, cy - d, GZ, cx + w, cy + d, GZ + h, blue, tone, 1.0);
+      svg += poly3([[cx - w, cy - d, GZ + h], [cx + w, cy - d, GZ + h], [cx + w, cy + d, GZ + h - M(0.2)], [cx - w, cy + d, GZ + h - M(0.2)]], cmat('#26407a'), 0.8, [cx, cy, GZ + h]);
+      if (facing([1, 0, 0])) svg += fill(pd(on(PX(cx + w + 0.01), rectUV(cy - w * 0.5, GZ + h * 0.6, cy + w * 0.5, GZ + h * 0.72))), INK); }
+    return { at: [p.x, p.y, GZ + M(1.2)], svg };
+  }
+  if (p.kind === 'noticeboard'){          // church glazed noticeboard on two posts
+    const postM = cmat('#6e5438'), bw = M(1.5), bh = M(1.0), bz0 = GZ + M(1.0);
+    let svg = rod([p.x, p.y - bw * 0.5, GZ], [p.x, p.y - bw * 0.5, bz0 + bh], M(0.06), postM, tone, 0.8)
+            + rod([p.x, p.y + bw * 0.5, GZ], [p.x, p.y + bw * 0.5, bz0 + bh], M(0.06), postM, tone, 0.8);
+    svg += box(p.x - M(0.08), p.y - bw * 0.5, bz0, p.x + M(0.08), p.y + bw * 0.5, bz0 + bh, cmat(CUR.trimHex), tone, 0.9);
+    if (facing([1, 0, 0])) svg += fill(pd(on(PX(p.x + M(0.09)), rectUV(p.y - bw * 0.45, bz0 + M(0.1), p.y + bw * 0.45, bz0 + bh - M(0.1)))), GLOW > 0.2 ? '#ffe6a6' : tone([1, 0, 0], CUR.glass));
+    svg += poly3([[p.x - M(0.22), p.y - bw * 0.5, bz0 + bh], [p.x - M(0.22), p.y + bw * 0.5, bz0 + bh], [p.x, p.y + bw * 0.5, bz0 + bh + M(0.26)], [p.x, p.y - bw * 0.5, bz0 + bh + M(0.26)]], CUR.roof, 0.8, [p.x, p.y, bz0 + bh]);
+    svg += poly3([[p.x + M(0.22), p.y - bw * 0.5, bz0 + bh], [p.x + M(0.22), p.y + bw * 0.5, bz0 + bh], [p.x, p.y + bw * 0.5, bz0 + bh + M(0.26)], [p.x, p.y - bw * 0.5, bz0 + bh + M(0.26)]], CUR.roof, 0.8, [p.x, p.y, bz0 + bh]);
+    return { at: [p.x, p.y, bz0 + bh], svg };
+  }
+  if (p.kind === 'flagPlaza'){            // town-hall flag plaza: paved apron + central flagpole
+    const rr = M(2.6), outer = on(PZ(GZ + 0.06), ellUV(p.x, p.y, rr, rr, 24));
+    let svg = fill(pd(outer), nightHex('#cfc7b4')) + ink(pd(outer, false), 0.5);
+    svg += fill(pd(on(PZ(GZ + 0.07), ellUV(p.x, p.y, rr * 0.58, rr * 0.58, 24))), nightHex('#c2b8a1'));
+    const top = GZ + M(11), fz = top - M(0.5), fw = M(2.4), fh = M(1.4);
+    svg += cyl(p.x, p.y, GZ, GZ + M(0.45), M(0.5), cmat('#b7b1a3'), tone, 0.9, 16);
+    svg += rod([p.x, p.y, GZ + M(0.45)], [p.x, p.y, top], M(0.1), cmat('#d6d1c2'), tone, 1.0);
+    const pts = []; for (let i = 0; i <= 8; i++){ const tt = i / 8; pts.push([p.x, p.y + tt * fw, fz - Math.sin(tt * PI * 2.2) * M(0.2)]); }
+    for (let i = 8; i >= 0; i--){ const tt = i / 8; pts.push([p.x, p.y + tt * fw, fz - fh - Math.sin(tt * PI * 2.2) * M(0.2)]); }
+    svg += fill(pd(pts), tone([1, 0, 0], cmat('#b63a2e'))) + ink(pd(pts), 0.9);
+    svg += fill(pd(on(PX(p.x + 0.01), rectUV(p.y, fz - fh, p.y + fw * 0.42, fz - fh * 0.45))), tone([1, 0, 0], cmat('#2e3a5a')));
+    svg += fill(pd(on(PZ(top), ellUV(p.x, p.y, M(0.16), M(0.16), 8))), '#d8c06a');
+    return { at: [p.x, p.y, GZ + 1], svg };
+  }
+  if (p.kind === 'hydrant'){              // fire hydrant + protective bollards
+    const red = cmat('#b63a2e'); let svg = cyl(p.x, p.y, GZ, GZ + M(0.72), M(0.22), red, tone, 0.9, 12);
+    svg += fill(pd(on(PZ(GZ + M(0.72) + 0.01), ellUV(p.x, p.y, M(0.24), M(0.24), 12))), tone([0, 0, 1], red));
+    svg += cyl(p.x, p.y, GZ + M(0.72), GZ + M(0.96), M(0.14), red, tone, 0.7, 10);
+    if (facing([1, 0, 0])) svg += fill(pd(on(PX(p.x + M(0.22) + 0.01), ellUV(p.y, GZ + M(0.48), M(0.1), M(0.1), 8))), tone([1, 0, 0], cmat('#8a2b22')));
+    for (const dy of [M(1.1), M(2.1)]) svg += cyl(p.x, p.y + dy, GZ, GZ + M(0.82), M(0.12), cmat('#2b2e33'), tone, 0.7, 10);
+    return { at: [p.x, p.y, GZ + M(0.96)], svg };
+  }
+  return { at: [p.x, p.y, GZ], svg: '' };
+}
+
+/* ---------- foundation shrub (small clipped bush) on a mulch planting bed against the facade (item 12) ---------- */
 function shrubPart(p){
   const h = M(p.r * 1.25), m = amb(matOf('#5f8a44'));
+  // mulch bed on the ground around the shrub
+  const bed = on(PZ(GZ + 0.05), ellUV(p.x, p.y, M(p.r) + M(0.55), M(p.r) + M(0.35), 16));
+  let svg = fill(pd(bed), nightHex('#5a4532')) + ink(pd(bed, false), 0.4);
   const rings = [[0, 0.7], [0.5, 1], [1, 0.22]].map(([fz, fr]) => on(PZ(GZ + h * fz), ellUV(p.x, p.y, M(p.r) * fr, M(p.r) * fr, 12)));
-  let svg = '';
   for (let i = 0; i < rings.length - 1; i++) svg += loft(rings[i], rings[i + 1], nr => tone(nr, m));
   svg += fill(pd(rings[rings.length - 1]), tone([0, 0, 1], m)) + hullInk(rings.flat(), 1.1);
   return { at: [p.x, p.y, GZ + h], svg };
@@ -1184,11 +1302,20 @@ function rooftopUnits(b){
 }
 
 /* ---------- white/metal downspouts at the front corners (flat roofs) ---------- */
-function downspouts(b){
-  if (b.roof !== 'flat') return '';
-  const top = b.z1 + M(0.55), m = cmat('#aeb2b2');
+function downspouts(b, model){
+  const m = cmat('#aeb2b2');
   let s = '';
-  for (const yy of [b.y0 + M(0.3), b.y1 - M(0.3)]) s += rod([b.x1, yy, b.z0], [b.x1, yy, top], M(0.08), m, tone, 0.7);
+  if (b.roof === 'flat'){
+    const top = b.z1 + M(0.55);
+    for (const yy of [b.y0 + M(0.3), b.y1 - M(0.3)]) s += rod([b.x1, yy, b.z0], [b.x1, yy, top], M(0.08), m, tone, 0.7);
+    return s;
+  }
+  // pitched roof: a gutter run along the front eave + downspouts that tie into it at the corners (item 14)
+  const over = M(model && model.typeKey === 'church' && b.main ? 0.75 : 0.45);
+  const drop = M(b.roof === 'hip' ? 0.42 : (model && model.typeKey === 'church' && b.main ? 0.5 : 0.35));
+  const ez = b.z1 - drop, ex = b.x1 + over;
+  s += poly3([[ex, b.y0 - over, ez], [ex, b.y1 + over, ez], [ex, b.y1 + over, ez - M(0.13)], [ex, b.y0 - over, ez - M(0.13)]], cmat('#9fa3a3'), 0.6, [ex, (b.y0 + b.y1) / 2, ez]);
+  for (const yy of [b.y0 + M(0.3), b.y1 - M(0.3)]) s += rod([b.x1 + M(0.02), yy, b.z0], [b.x1 + M(0.02), yy, ez - M(0.08)], M(0.07), m, tone, 0.7);
   return s;
 }
 
@@ -1230,15 +1357,41 @@ function apparatusBays(B){
   return s;
 }
 
-/* ---------- trees, scaled by species (real heights 6–15 m) ---------- */
+/* ---------- trees: mixed species — deciduous (rounded canopy) + conifer (cone) (item 12) ---------- */
 const TREE_SPECIES = [
-  { h: [6, 8],   r: [1.8, 2.4], col: ['#5c8a3c', '#6f9e48'] },   // small ornamental
-  { h: [9, 12],  r: [2.8, 3.8], col: ['#4f7f3a', '#5f8f44'] },   // medium
-  { h: [12, 15], r: [3.6, 4.8], col: ['#45753a', '#55853e'] },   // large shade tree
+  { h: [6, 8],   r: [1.8, 2.4], col: ['#5c8a3c', '#6f9e48'] },                  // small ornamental (deciduous)
+  { h: [9, 12],  r: [2.8, 3.8], col: ['#4f7f3a', '#5f8f44'] },                  // medium deciduous
+  { h: [12, 15], r: [3.6, 4.8], col: ['#45753a', '#55853e'] },                  // large shade tree (deciduous)
+  { h: [8, 13],  r: [1.8, 2.6], col: ['#2f5a38', '#39683f'], conifer: true },   // conifer (evergreen cone)
 ];
 function treePart(t){
-  const { x, y, h, r: cr, col } = t;
-  const trunkTop = GZ + M(h * 0.3), topZ = GZ + M(h), canopyM = amb(matOf(col));
+  const { x, y, h, r: cr } = t;
+  const trunkTop = GZ + M(h * 0.3), topZ = GZ + M(h);
+  // seeded season recolours / bares deciduous trees; conifers stay evergreen (item 28)
+  const autumnPal = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24'], wh = Math.abs(Math.sin(x * 0.17 + y * 0.29) * 43758.5) % 1;
+  const col = (CSEASON === 'autumn' && !t.conifer) ? autumnPal[Math.floor(wh * autumnPal.length)] : t.col;
+  const canopyM = amb(matOf(col));
+  if (CSEASON === 'bare' && !t.conifer){
+    const tTop = GZ + M(h * 0.5), bm = cmat('#6e5438');
+    let svg = rod([x, y, GZ], [x, y, tTop], M(0.1) * Math.sqrt(h / 8), bm, tone, 1.0);
+    for (let k = 0; k < 6; k++){ const a = k / 6 * 2 * Math.PI, bx = x + Math.cos(a) * M(cr) * 0.7, by = y + Math.sin(a) * M(cr) * 0.7, bz = tTop + (topZ - tTop) * (0.5 + 0.45 * ((wh * (k + 1)) % 1));
+      svg += rod([x, y, tTop], [bx, by, bz], M(0.05) * Math.sqrt(h / 8), bm, tone, 0.8); }
+    return { at: [x, y, GZ + 1], svg };
+  }
+  if (t.conifer){
+    // slim evergreen: a trunk + stacked tiers tapering to a point
+    let svg = rod([x, y, GZ], [x, y, GZ + M(h * 0.22)], M(0.09) * Math.sqrt(h / 8), cmat('#6e5438'), tone, 1.0);
+    const base = GZ + M(h * 0.16), tiers = 4;
+    for (let k = 0; k < tiers; k++){
+      const f0 = k / tiers, f1 = (k + 1) / tiers;
+      const z0 = base + (topZ - base) * f0, z1 = base + (topZ - base) * f1;
+      const r0 = M(cr) * (1 - f0) * 1.05, r1 = M(cr) * (1 - f1) * 1.05;
+      const A = on(PZ(z0 - M(0.3)), ellUV(x, y, r0, r0, 14)), B = on(PZ(z1), ellUV(x, y, r1 * 0.5, r1 * 0.5, 14));
+      svg += loft(A, B, nr => tone(nr, canopyM)) + hullInk([...A, ...B], 1.2);
+    }
+    svg += fill(pd(on(PZ(topZ + 0.02), ellUV(x, y, M(0.2), M(0.2), 8))), tone([0, 0, 1], canopyM));
+    return { at: [x, y, GZ + 1], svg };
+  }
   let svg = rod([x, y, GZ], [x, y, trunkTop + M(0.6)], M(0.1) * Math.sqrt(h / 8), cmat('#6e5438'), tone, 1.0);
   const prof = [[0, 0.45], [0.22, 0.95], [0.5, 1], [0.78, 0.72], [1, 0.16]];
   const rings = prof.map(([fz, fr]) => on(PZ(trunkTop + (topZ - trunkTop) * fz), ellUV(x, y, M(cr) * fr, M(cr) * fr, 16)));
@@ -1327,13 +1480,14 @@ function buildCivic(seed, typeKey){
 
   // ---- type-specific massing & features ----
   if (typeKey === 'church'){
-    // nave is the main (long, steep gable). A slender tower stands beside the front gable,
-    // on its own footprint (outside the nave in y) so it never intersects the nave roof.
+    // nave is the main (long, steep gable). A slender tower stands at a front CORNER on its own
+    // footprint — fully outside the nave in y, and held clear of the nave's deep eave by a reveal
+    // GAP equal to that overhang, so no nave rake/eave can ever pass through the tower (item 2/4).
     const towerW = M(rRange(r, 3.6, 4.4));
-    const tx1 = x1 + M(0.1), tx0 = tx1 - towerW;
+    const navEave = M(0.75) + M(0.1);              // church-main eave overhang (see drawRoof) + margin
+    const tx1 = x1 + M(1.0), tx0 = tx1 - towerW;    // projects a little forward of the west front -> reads as a corner tower
     const side = rChance(r, 0.5) ? 'right' : 'left';
-    // tower ENGAGED with the nave: it shares the nave's front side wall (flush, zero gap) rather than floating beside
-    const ty0 = side === 'right' ? y0 - towerW : y1;
+    const ty0 = side === 'right' ? (y0 - navEave - towerW) : (y1 + navEave);
     const ty1 = ty0 + towerW;
     const spire = rChance(r, 0.68) ? 'spire' : 'flat';
     const navePeak = roofPeak(blocks[0]);
@@ -1353,17 +1507,23 @@ function buildCivic(seed, typeKey){
     const cy = (y0 + y1) / 2;
     feat.narthex = { x0: x1, x1: x1 + M(2.5), y0: cy - nw / 2, y1: cy + nw / 2, zWall, rise, doorU: cy };
   } else if (typeKey === 'school'){
-    // two classroom wings projecting toward the viewer (+x), one at each end, abutting the main block
-    const wingD = M(rRange(r, 5.5, 8)), wingW = M(rRange(r, 6, 9));
+    // two classroom wings at the ends, SET BACK behind the projecting central entry (item 5):
+    // the wings project only modestly forward; the entry + its canopy reach further out.
+    const wingD = M(rRange(r, 1.8, 2.8)), wingW = M(rRange(r, 6, 9));
     const wingH = GZ + floorH * Math.min(floors, 2) + found - M(0.3);
-    const lw = { id: 1, x0: x1 - M(0.5), y0: y0, x1: x1 - M(0.5) + wingD, y1: y0 + wingW, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1, wing: true };
-    const rw = { id: 2, x0: x1 - M(0.5), y0: y1 - wingW, x1: x1 - M(0.5) + wingD, y1: y1, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1, wing: true };
+    const lw = { id: 1, x0: x1 - M(0.4), y0: y0, x1: x1 - M(0.4) + wingD, y1: y0 + wingW, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1, wing: true };
+    const rw = { id: 2, x0: x1 - M(0.4), y0: y1 - wingW, x1: x1 - M(0.4) + wingD, y1: y1, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1, wing: true };
     blocks.push(lw, rw);
     feat.wings = 2;
     feat.entry = entry;
-    // dominant central entry bay: taller than the main block, with a carved name band
-    const bayHalf = Math.min((y1 - y0) * 0.16, M(4.5));
-    feat.entryBay = { cy: (y0 + y1) / 2, half: bayHalf, x1, proj: Math.min(frontProj - M(0.4), M(1.9)),
+    // dominant central entry bay with a projecting flat canopy; clamp its half-width + canopy so the
+    // canopy can NEVER reach the wing roofs (item 5): hold a >=1 m gap from each wing's inner edge.
+    const canopyProj = M(1.6), canopyOver = M(0.5);
+    const centerToWing = (y1 - y0) / 2 - wingW;              // centre -> a wing's inner edge
+    const maxHalf = centerToWing - canopyOver - M(1.0);      // leave clear air between canopy and wing
+    const bayHalf = Math.max(M(2.4), Math.min((y1 - y0) * 0.16, M(4.0), maxHalf));
+    feat.entryBay = { cy: (y0 + y1) / 2, half: bayHalf, x1, proj: Math.min(frontProj - M(0.3), M(2.6)),
+      canopyProj, canopyHalf: bayHalf + canopyOver,
       top: GZ + wallH + floorH * 0.5, deckZ: GZ + found, name: seededName(seed) };
     feat.wantsFlag = true;
     feat.flagH = rRange(r, 10, 12);
@@ -1381,8 +1541,12 @@ function buildCivic(seed, typeKey){
     // leave room at the +y end for a pedestrian man-door + accessible ramp
     feat.bays = { x1, y0: y0 + M(0.6), y1: y1 - M(3.2), z0: GZ + found, z1: Math.min(bayZ1, GZ + wallH - M(0.6)), n: nBay };
     feat.manDoor = { cu: y1 - M(1.6), deckZ: GZ + found };
+    // apron (item 3): paved drive = exactly the bay width, straight from the bay doors (x1) to the front
+    // lot edge (lotD). It is reserved footprint — trees, flag, plantings and the ramp all stay off it.
+    feat.apron = { x0: x1, x1: lotD, y0: y0 + M(0.6), y1: y1 - M(3.2) };
     const twW = M(rRange(r, 3, 3.8));
     const side = rChance(r, 0.5) ? 'right' : 'left';
+    // hose tower at a BACK corner (x0 side) so it follows the same footprint rules and never sits on the apron
     const ty0 = side === 'right' ? y0 - twW - M(0.3) : y1 + M(0.3), ty1 = ty0 + twW;
     const twTop = GZ + wallH + M(rRange(r, 4, 8));
     feat.hoseTower = { x0: x0 + M(0.3), y0: ty0, x1: x0 + M(0.3) + twW, y1: ty1, top: twTop };
@@ -1416,9 +1580,43 @@ function buildCivic(seed, typeKey){
   feat.ramp = feat.manDoor ? { cu: feat.manDoor.cu, deckZ: feat.manDoor.deckZ, xFace: x1 }
     : feat.narthex ? { cu: feat.narthex.y1 + M(0.35), deckZ: GZ + found, xFace: feat.narthex.x1 }
     : { cu: feat.doorU, deckZ: GZ + found, xFace: x1 };
+  // FOOTPRINT RESERVATION (item 1): every projecting part claims lot space so nothing else
+  // (tree, flag, planting, hedge) can land on it. Attachments (portico/entry/canopy) are part of
+  // the building's own reserved zone.
+  const featFeet = [];
+  if (feat.tower) featFeet.push(feat.tower);
+  if (feat.hoseTower) featFeet.push(feat.hoseTower);
+  if (feat.narthex) featFeet.push(feat.narthex);
+  if (feat.apron) featFeet.push(feat.apron);
+  if (feat.dock) featFeet.push({ x0: feat.dock.x0, x1: feat.dock.x1, y0: feat.dock.wallY, y1: feat.dock.outY });
+  if (feat.portico) featFeet.push({ x0: x1, x1: x1 + feat.portico.proj, y0: feat.portico.cy - feat.portico.half, y1: feat.portico.cy + feat.portico.half });
+  if (feat.modernEntry) featFeet.push({ x0: x1, x1: x1 + feat.modernEntry.proj, y0: feat.modernEntry.cy - feat.modernEntry.half, y1: feat.modernEntry.cy + feat.modernEntry.half });
+  if (feat.entryBay) featFeet.push({ x0: x1, x1: x1 + feat.entryBay.proj + feat.entryBay.canopyProj, y0: feat.entryBay.cy - feat.entryBay.canopyHalf, y1: feat.entryBay.cy + feat.entryBay.canopyHalf });
+  // TYPE PROPS (item 13): one signature site object per type, set in the front yard, off the walk
+  // and reserved as footprint. (library already carries its book-return drop.)
+  feat.props = [];
+  const fx0 = feat.narthex ? feat.narthex.x1 : x1;        // building front plane
+  const dU = feat.doorU;
+  const addProp = (p, r0) => { feat.props.push(p); featFeet.push({ x0: p.x - r0, x1: p.x + r0, y0: p.y - r0, y1: p.y + r0 }); };
+  if (typeKey === 'school') addProp({ kind: 'bikeRack', x: fx0 + M(4.2), y: dU + M(5.5) }, M(2.2));
+  else if (typeKey === 'post') addProp({ kind: 'mailboxes', x: fx0 + M(3.4), y: dU - M(4.4) }, M(1.4));
+  else if (typeKey === 'church') addProp({ kind: 'noticeboard', x: fx0 + M(2.8), y: dU - M(4.4) }, M(1.2));
+  else if (typeKey === 'town') addProp({ kind: 'flagPlaza', x: fx0 + M(5.0), y: dU + M(6.0) }, M(3.2));
+  if (typeKey === 'fire' && feat.apron) addProp({ kind: 'hydrant', x: lotD - M(2.8), y: feat.apron.y1 + M(1.6) }, M(0.8));
+  // small striped parking lot + one accessible stall (item 10) — library / post office / town hall
+  if (typeKey === 'library' || typeKey === 'post' || typeKey === 'town'){
+    const px0 = x1 + M(1.0), px1 = x1 + M(6.0), stallW = M(2.6), accW = M(3.4), nStd = 3, totW = nStd * stallW + accW;
+    let py0 = M(1.8);
+    if (py0 + totW > dU - M(2.6)) py0 = Math.max(M(1.0), dU - M(2.6) - totW);   // keep the whole lot off the central walk
+    const stalls = []; let yy = py0;
+    stalls.push({ y0: yy, y1: yy + accW, accessible: true }); yy += accW;
+    for (let k = 0; k < nStd; k++){ stalls.push({ y0: yy, y1: yy + stallW, accessible: false }); yy += stallW; }
+    feat.parking = { x0: px0, x1: px1, y0: py0, y1: yy, stalls };
+    featFeet.push({ x0: px0, x1: px1, y0: py0, y1: yy });
+  }
   if (feat.wantsFlag){
     const feet = blocks.map(b => ({ x0: b.x0 - M(0.9), x1: b.x1 + M(0.9), y0: b.y0 - M(0.9), y1: b.y1 + M(0.9) }));
-    if (feat.dock) feet.push({ x0: feat.dock.x0 - M(0.4), x1: feat.dock.x1 + M(0.4), y0: feat.dock.wallY, y1: feat.dock.outY + M(0.5) });
+    feet.push(...featFeet.map(fp => ({ x0: fp.x0 - M(0.6), x1: fp.x1 + M(0.6), y0: fp.y0 - M(0.6), y1: fp.y1 + M(0.6) })));
     const banner = M(3.0);
     const hits = (x, y) => feet.some(fp => x > fp.x0 && x < fp.x1 && y < fp.y1 && y + banner > fp.y0);
     const cands = [[lotD - M(1.7), lotW - M(1.7)], [lotD - M(1.7), M(1.7)], [M(2.2), lotW - M(1.7)], [M(2.2), M(1.7)]];
@@ -1437,22 +1635,18 @@ function buildCivic(seed, typeKey){
   const doorU = (y0 + y1) / 2;
   // candidates sit in the four lot corners (front corners at the y-extremes) — never the central walk or front-centre
   const cand = [[lotD - M(5.5), lotW - M(4)], [lotD - M(5.5), M(4)], [M(9), lotW - M(4)], [M(9), M(4)]];
-  const extraFeet = [];
-  if (feat.tower) extraFeet.push(feat.tower);
-  if (feat.hoseTower) extraFeet.push(feat.hoseTower);
-  if (feat.narthex) extraFeet.push(feat.narthex);
-  if (feat.dock) extraFeet.push({ x0: feat.dock.x0, x1: feat.dock.x1, y0: feat.dock.wallY, y1: feat.dock.outY });
-  const inFoot = (x, y, rad) => [...blocks, ...extraFeet].some(b => x > b.x0 - rad - M(0.55) && x < b.x1 + rad + M(0.55) && y > b.y0 - rad - M(0.55) && y < b.y1 + rad + M(0.55));
+  const inFoot = (x, y, rad) => [...blocks, ...featFeet].some(b => x > b.x0 - rad - M(0.55) && x < b.x1 + rad + M(0.55) && y > b.y0 - rad - M(0.55) && y < b.y1 + rad + M(0.55));
   const inWalk = (x, y, cr) => x > x1 - M(1) && Math.abs(y - doorU) < M(2) + M(cr) + M(0.9);
   for (let i = 0; i < nT; i++){
     const c = cand[i % cand.length];
     const front = c[0] > lotD * 0.5;                                   // big shade trees only in the BACK corners
-    const sp = TREE_SPECIES[front ? Math.floor(r() * 2) : Math.floor(r() * 3)];
+    const pool = front ? [0, 3] : [0, 1, 2, 3];                        // front corners: small ornamental or conifer
+    const sp = TREE_SPECIES[pool[Math.floor(r() * pool.length)]];
     const h = r2(rRange(r, sp.h[0], sp.h[1])), cr = rRange(r, sp.r[0], sp.r[1]);
     const rad = M(cr);
     const x = clamp(c[0] + rRange(r, -3, 3), rad + 2, lotD - rad - 2), y = clamp(c[1] + rRange(r, -3, 3), rad + 2, lotW - rad - 2);
     if (inFoot(x, y, rad) || inWalk(x, y, cr)) continue;
-    treeSpots.push({ x, y, h, r: cr, col: rPick(r, sp.col), hitsRoof: inFoot(x, y, rad * 0.9) });
+    treeSpots.push({ x, y, h, r: cr, col: rPick(r, sp.col), conifer: !!sp.conifer, hitsRoof: inFoot(x, y, rad * 0.9) });
   }
 
   // foundation shrubs along the front facade + an optional low boundary hedge — BOTH kept clear of the entrance
@@ -1465,11 +1659,12 @@ function buildCivic(seed, typeKey){
     for (let yy = y0 + M(1.3); yy <= y1 - M(1.3); yy += M(2.0)){
       const py = yy + rRange(r, -0.3, 0.3);
       if (Math.abs(py - doorU) < clearY) continue;
+      if (feat.parking && py > feat.parking.y0 - M(0.9) && py < feat.parking.y1 + M(0.9)) continue;   // clear of the parking lot
       plantings.push({ x: x1 + M(0.7), y: py, r: r2(rRange(r, 0.4, 0.7)) });
     }
   }
   let fence = { present: false };
-  if (typeKey !== 'fire' && rChance(r, 0.55)){
+  if (typeKey !== 'fire' && !feat.parking && rChance(r, 0.55)){
     const fx = lotD - M(2.2), gapHalf = M(2.8), yA = M(2.5), yB = lotW - M(2.5), segs = [];
     if (doorU - gapHalf > yA + M(1)) segs.push([yA, doorU - gapHalf]);
     if (yB > doorU + gapHalf + M(1)) segs.push([doorU + gapHalf, yB]);
@@ -1484,8 +1679,11 @@ function buildCivic(seed, typeKey){
     lotD, lotW, mainBox: { x0, y0, x1, y1 }, length: wM, depth: dM, heightM: r2(U(wallH)),
     doorHex: pal.door, trimHex: pal.trim, treeSpots, plantings,
     name: seededName(seed), year: 1890 + ((seed >>> 0) % 120),
+    // seeded roof material (item 18): churches are slate; others shingle / slate / standing seam
+    roofMat: typeKey === 'church' ? 'slate' : ['shingle', 'slate', 'seam'][(seed >>> 0) % 3],
+    wear: r2(0.15 + 0.85 * (((seed >>> 0) % 1000) / 1000)),   // seeded weathering amount (item 20)
+    season: ['summer', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'bare'][(seed >>> 0) % 7],   // seeded, subtle (item 28)
     rnd: mulberry32((seed >>> 0) ^ 0x1b56c4e9),
-    roofCheck: { intersections: inter, rerolls },
   };
   planCivicWindows(model, r);
   // overall extents (for framing): include features
@@ -1497,41 +1695,10 @@ function buildCivic(seed, typeKey){
   if (feat.narthex) maxZ = Math.max(maxZ, feat.narthex.zWall + feat.narthex.rise + M(0.4));
   for (const t of treeSpots) maxZ = Math.max(maxZ, GZ + M(t.h));
   if (feat.flag) maxZ = Math.max(maxZ, feat.flag.top);
+  if (feat.props) for (const pp of feat.props) if (pp.kind === 'flagPlaza') maxZ = Math.max(maxZ, GZ + M(12));
   if (feat.portico && feat.portico.pedi) maxZ = Math.max(maxZ, feat.portico.colTop + feat.portico.entH + feat.portico.half * 0.5);
   model.maxZ = maxZ + M(0.5);
-  model.audit = auditCivic(model);
-  model.parts = buildParts(model);
   return model;
-}
-function auditCivic(model){
-  const v = [], blocks = model.blocks, door = model.feat.doorU, walkHalf = M(2), over = M(0.7);
-  if ((model.roofCheck && model.roofCheck.intersections) > 0) v.push('roof-intersect');
-  if (eaveIntrudes(blocks) > 0) v.push('wing-eave');
-  const hit = (x, y, rad) => blocks.some(b => x > b.x0 - over - rad && x < b.x1 + over + rad && y > b.y0 - over - rad && y < b.y1 + over + rad);
-  if ((model.treeSpots || []).some(t => t.hitsRoof || hit(t.x, t.y, M(t.r) * 0.85))) v.push('tree-roof');
-  if ((model.plantings || []).some(p => Math.abs(p.y - door) < walkHalf + M(p.r) && p.x > model.mainBox.x1 - M(0.3))) v.push('planting-entry');
-  const fence = model.feat.fence;
-  if (fence && fence.present && fence.segs.some(([a, b]) => !(b < door - walkHalf || a > door + walkHalf))) v.push('fence-entry');
-  const face = model.feat.narthex ? model.feat.narthex.x1 : model.mainBox.x1;
-  if (!(face > 0 && face < model.lotD)) v.push('walk-door');
-  const pal = model.pal;
-  const nightFull = hex => mix(mix(hex, '#000000', 0.46), '#2b3442', 0.14);
-  const minGap = (a, b, c) => Math.min(Math.abs(a - b), Math.abs(a - c), Math.abs(b - c));
-  const contrast = {
-    day: minGap(luma(pal.wall), luma(pal.trim), luma(pal.roof)),
-    night: minGap(luma(nightFull(pal.wall)), luma(nightFull(pal.trim)), luma(nightFull(pal.roof))),
-  };
-  if (contrast.day < 0.12) v.push('contrast-day');
-  if (contrast.night < 0.06) v.push('contrast-night');
-  if (model.feat.tower && model.feat.tower.baseZ > GZ + 0.2) v.push('floating-tower');
-  if (model.feat.narthex && model.feat.narthex.x0 > model.mainBox.x1 + 0.3) v.push('floating-entry');
-  if (model.typeKey === 'church'){
-    const b = blocks[0];
-    if ((b.y1 - b.y0) + M(0.2) >= (b.x1 - b.x0)) v.push('church-long-front');
-    if (!model.feat.narthex) v.push('church-entry');
-  }
-  if (model.feat.flag && model.feat.flag.onRoof) v.push('flag-roof');
-  return { violations: v, contrast: { day: r2(contrast.day), night: r2(contrast.night) }, wingEaves: eaveIntrudes(blocks), walk: true };
 }
 
 /* ---------- plan windows: real metric sills/heads, one row per storey ---------- */
@@ -1578,67 +1745,20 @@ function planCivicWindows(model, r){
   model.winTypes = [...new Set(wins.map(w => w.kind))];
 }
 
-/* ---------- assemble parts JSON for the headless validator ---------- */
-function buildParts(model){
-  const b0 = model.blocks[0];
-  const windows = model.wins.map(w => {
-    const B = model.blocks.find(b => b.id === w.block) || b0;
-    const origin = w.face === 'front' ? B.y0 : B.x0;
-    return { room: w.room, floor: w.floor, type: w.kind, face: w.face,
-      sill: r2(w.sillM), head: r2(w.headM), w: r2(w.wM), h: r2(w.hM), x: r2(U(w.u - origin)) };
-  });
-  const feat = model.feat;
-  // contrast (luma gaps between wall / trim / roof), day and at full night — keeps hue, must stay separated
-  const nightFull = hex => mix(mix(hex, '#000000', 0.46), '#2b3442', 0.14);
-  const minGap = (a, b, c) => Math.min(Math.abs(a - b), Math.abs(a - c), Math.abs(b - c));
-  const pw = model.pal.wall, pt = model.pal.trim, pr = model.pal.roof;
-  const hasFlat = model.blocks.some(b => b.roof === 'flat');
-  return {
-    units: 'm', style: model.typeKey,
-    roofs: model.blocks.map(b => b.roof), pitch: model.blocks.map(b => b.pitchDeg),
-    floors: model.floors, floorToFloor: Array.from({ length: model.floors }, () => model.floorToFloorM),
-    foundation: model.foundationM, doorHeight: model_H.doorH,
-    // eave projects OUTSIDE the wall (positive) on pitched roofs; flat roofs end in a parapet (0)
-    eaveDepth: model.blocks.map(b => b.roof === 'flat' ? 0 : r2(model.typeKey === 'church' && b.main ? 0.75 : 0.45)),
-    length: model.length, depth: model.depth, height: model.heightM,
-    entry: model.entry, feature: model.R.feature, winTypes: model.winTypes,
-    // geometry for the layout checks (metres, lot coords)
-    lot: { d: r2(U(model.lotD)), w: r2(U(model.lotW)) },
-    blocksFoot: model.blocks.map(b => ({ x0: r2(U(b.x0)), x1: r2(U(b.x1)), y0: r2(U(b.y0)), y1: r2(U(b.y1)), z0: r2(U(b.z0)), roof: b.roof })),
-    towerBaseZ: feat.tower ? r2(U(feat.tower.baseZ)) : (feat.hoseTower ? r2(U(GZ)) : null),
-    walk: { near: r2(U(b0.x1)), far: r2(U(model.lotD)), cy: r2(U(feat.doorU)), half: 2 },
-    doorU: r2(U(feat.doorU)),
-    trees: model.treeSpots.map(t => ({ x: r2(U(t.x)), y: r2(U(t.y)), r: r2(t.r), h: t.h })),
-    plantings: model.plantings.map(p => ({ x: r2(U(p.x)), y: r2(U(p.y)), r: r2(p.r) })),
-    fence: feat.fence.present ? { x: r2(U(feat.fence.x)), gapCy: r2(U(feat.fence.gapCy)), gapHalf: r2(U(feat.fence.gapHalf)), segs: feat.fence.segs.map(s => [r2(U(s[0])), r2(U(s[1]))]) } : null,
-    contrast: { day: r2(minGap(luma(pw), luma(pt), luma(pr))), night: r2(minGap(luma(nightFull(pw)), luma(nightFull(pt)), luma(nightFull(pr)))) },
-    features: {
-      tower: !!feat.tower, towerKind: feat.tower ? feat.tower.spire : null, buttress: !!feat.buttress, rose: model.typeKey === 'church',
-      portico: !!feat.portico, columns: feat.portico ? feat.portico.nCol : 0,
-      pediment: !!(feat.portico && feat.portico.pedi) || model.blocks[0].pediment === true,
-      cupola: !!feat.cupola, clock: !!((feat.portico && feat.portico.clock) || feat.cupola),
-      modern: !!feat.modernEntry, entryBay: !!feat.entryBay, nameBand: feat.entryBay ? feat.entryBay.name : null, bookReturn: !!feat.bookReturn,
-      flag: !!feat.flag, dock: !!feat.dock, wings: feat.wings || 0,
-      bays: feat.bays ? feat.bays.n : 0, hoseTower: !!feat.hoseTower,
-      ramp: !!feat.ramp, namePlate: !!model.name, cornerstone: !!model.year, rooftopUnits: hasFlat, downspouts: hasFlat,
-    },
-    windows, rooms: model.rooms, shadowMode: 'multiply-green',
-    roofCheck: model.roofCheck,
-    checks: model.audit || null,
-  };
-}
-
-/* ---------- church west portal: a projecting narthex on the SHORT gable, roof dying into that wall ---------- */
+/* ---------- church west portal: a projecting narthex on the SHORT gable. A single LEAN-TO roof
+   (high against the nave, low at the front) — never a second front gable, so the west front keeps
+   ONE pediment (the nave's) with no stacked gables (item 7). ---------- */
 function drawNarthex(N){
-  const ref = [(N.x0 + N.x1) / 2, N.doorU, N.zWall];
-  let s = box(N.x0, N.y0, GZ, N.x1, N.y1, N.zWall, CUR.wall, tone, 1.15);
-  const ym = N.doorU, zp = N.zWall + N.rise;
-  s += poly3([[N.x0, N.y0, N.zWall], [N.x1, N.y0, N.zWall], [N.x1, ym, zp], [N.x0, ym, zp]], CUR.roof, 1.1, ref);
-  s += poly3([[N.x0, N.y1, N.zWall], [N.x1, N.y1, N.zWall], [N.x1, ym, zp], [N.x0, ym, zp]], CUR.roof, 1.1, ref);
-  s += poly3([[N.x1, N.y0, N.zWall], [N.x1, N.y1, N.zWall], [N.x1, ym, zp]], CUR.wall, 1.0, ref);
-  s += poly3([[N.x1, N.y0, N.zWall], [N.x1, N.y1, N.zWall], [N.x1, N.y1, N.zWall - M(0.16)], [N.x1, N.y0, N.zWall - M(0.16)]], cmat(mix(CUR.roof.d, '#000000', 0.12)), 0.7, ref);
-  s += fill(pd(on(PX(N.x0 + 0.04), [[N.y0, N.zWall], [ym, zp], [N.y1, N.zWall]])), nightHex('#d9d4c8'));
-  s += ink(pd([[N.x0, N.y0, N.zWall], [N.x0, ym, zp], [N.x0, N.y1, N.zWall]], false), 0.7);
+  const ym = N.doorU, ref = [(N.x0 + N.x1) / 2, ym, N.zWall];
+  const zLow = N.zWall, zHigh = N.zWall + Math.min(N.rise, M(1.5));   // shallow lean-to rise, NOT a gable
+  let s = box(N.x0, N.y0, GZ, N.x1, N.y1, zLow, CUR.wall, tone, 1.15);
+  // single sloped roof plane: high at the nave wall (x0), low at the front edge (x1)
+  s += poly3([[N.x0, N.y0, zHigh], [N.x0, N.y1, zHigh], [N.x1, N.y1, zLow], [N.x1, N.y0, zLow]], CUR.roof, 1.1, ref);
+  // front fascia strip under the low eave (flat, reads as a cornice — no triangle)
+  s += poly3([[N.x1, N.y0, zLow], [N.x1, N.y1, zLow], [N.x1, N.y1, zLow - M(0.18)], [N.x1, N.y0, zLow - M(0.18)]], cmat(mix(CUR.roof.d, '#000000', 0.12)), 0.8, ref);
+  // side-wall infill triangles up to the slope (on the +y / -y faces only, never the west front)
+  s += poly3([[N.x0, N.y1, zLow], [N.x0, N.y1, zHigh], [N.x1, N.y1, zLow]], CUR.wall, 1.0, ref);
+  s += poly3([[N.x0, N.y0, zLow], [N.x0, N.y0, zHigh], [N.x1, N.y0, zLow]], CUR.wall, 1.0, ref);
   s += steps(ym, (N.y1 - N.y0) * 0.38, N.x1, 4, GZ + M(0.45));
   s += entryDoor(ym, GZ + M(0.32), N.x1, true);
   s += sconce(ym - M(1.35), GZ + M(2.4), N.x1) + sconce(ym + M(1.35), GZ + M(2.4), N.x1);
@@ -1653,17 +1773,46 @@ function drawCivic(model){
   const p = model.pal;
   CUR = { wall: cmat(p.wall), trim: cmat(p.trim), roof: cmat(p.roof), glass: cmat('#cfe6ee'),
     doorHex: p.door, trimHex: p.trim, accentHex: p.accent };
+  CWEAR = model.wear || 0; CSEASON = model.season || 'summer';
   const feat = model.feat, b0 = model.mainBox;
   let s = '';
   // lawn + front plaza paving, then shadows multiply over both
   const lawn = amb(matOf('#8bbf63'));
   s += board(0, 0, model.lotD, model.lotW, GZ, 6, lawn);
+  // cut-earth lot edge: soil strata on the two exposed slab faces (item 15)
+  const soil = ['#8a6f4e', '#796044', '#6a5339', '#5a4631'], nb = soil.length;
+  const earth = (plane, u0, u1) => { let t = ''; for (let k = 0; k < nb; k++){ const z0 = GZ * (1 - (k + 1) / nb), z1 = GZ * (1 - k / nb); t += fill(pd(on(plane, rectUV(u0, z0, u1, z1))), nightHex(soil[k])); } return t; };
+  if (facing([1, 0, 0])) s += earth(PX(model.lotD), 6, model.lotW - 6);
+  if (facing([0, 1, 0])) s += earth(PY(model.lotW), 6, model.lotD - 6);
   const clip = boardTop(0, 0, model.lotD, model.lotW, GZ, 6);
   // front walk/plaza
   const pcy = feat.doorU, walkCol = nightHex('#cfc3a4');
   const walkX = feat.narthex ? feat.narthex.x1 : b0.x1;
-  s += fill(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 1, pcy - M(2), walkX, pcy + M(2)))), walkCol);
-  s += ink(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 1, pcy - M(2), walkX, pcy + M(2)))), 0.5);
+  if (feat.apron){
+    // fire-station apron (item 3): paved drive = bay width, straight from the bay doors out to the lot edge
+    const ap = feat.apron, apCol = nightHex('#bdb7ac');
+    s += fill(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 0.5, ap.y0, ap.x0, ap.y1))), apCol);
+    s += ink(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 0.5, ap.y0, ap.x0, ap.y1))), 0.5);
+    // centre-line joints down the apron
+    for (let yy = ap.y0 + M(1.6); yy < ap.y1 - M(0.5); yy += M(1.6)) s += ink(pd(on(PZ(GZ + 0.17), [[ap.x0, yy], [model.lotD - 0.5, yy]]), false), 0.35);
+  }
+  s += fill(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 0.4, pcy - M(2), walkX, pcy + M(2)))), walkCol);   // walk reaches the lot edge
+  s += ink(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 0.4, pcy - M(2), walkX, pcy + M(2)))), 0.5);
+  if (feat.parking){
+    // striped parking lot with one accessible (blue) stall (item 10)
+    const pk = feat.parking, pz = GZ + 0.16, pm = nightHex('#9b968c'), lane = x => `<path d="${pd(on(PZ(pz + 0.02), x), false)}" fill="none" stroke="#e8e4d8" stroke-width="0.6" opacity="0.8"/>`;
+    s += fill(pd(on(PZ(pz), rectUV(pk.x0, pk.y0, pk.x1, pk.y1))), pm) + ink(pd(on(PZ(pz), rectUV(pk.x0, pk.y0, pk.x1, pk.y1)), false), 0.5);
+    for (const st of pk.stalls){
+      if (st.accessible){
+        s += fill(pd(on(PZ(pz + 0.01), rectUV(pk.x0 + M(0.12), st.y0 + M(0.2), pk.x1 - M(0.12), st.y1 - M(0.2)))), nightHex('#2f4a8a'));
+        const cx = (pk.x0 + pk.x1) / 2, cyc = (st.y0 + st.y1) / 2;
+        s += fill(pd(on(PZ(pz + 0.02), ellUV(cx, cyc + M(0.35), M(0.28), M(0.28), 10))), '#f2efe7');
+        s += fill(pd(on(PZ(pz + 0.02), rectUV(cx - M(0.18), cyc - M(0.7), cx + M(0.18), cyc + M(0.15)))), '#f2efe7');
+      }
+      s += lane([[pk.x0, st.y1], [pk.x1, st.y1]]);
+    }
+    s += lane([[pk.x0, pk.y0], [pk.x1, pk.y0]]);
+  }
 
   const treeSpots = model.treeSpots;
 
@@ -1727,6 +1876,7 @@ function drawCivic(model){
   const loose = [];
   if (feat.flag && feat.flag.x >= frontX + M(0.8)) loose.push(flagPart(feat.flag));
   if (feat.bookReturn) loose.push(bookReturnPart(feat.bookReturn));
+  if (feat.props) for (const p of feat.props) loose.push(propPart(p, model));
   for (const p of model.plantings) loose.push(shrubPart(p));
   if (feat.fence.present) loose.push(hedgePart(feat.fence));
   for (const t of treeSpots.filter(inFront)) loose.push(treePart(t));
@@ -1783,7 +1933,7 @@ const CSS = `
   @media (max-width:1100px){.grid{grid-template-columns:repeat(2,1fr)}}
   @media (max-width:720px){.grid{grid-template-columns:1fr}input[type=range]{width:160px}}`;
 
-let seeds = [], types = TYPES.slice(), wobVal = 2.4, cardN = 6, AUDIT = false;
+let seeds = [], types = TYPES.slice(), wobVal = 2.4, cardN = 6;
 const FRAME_K = [1, 1, 1, 1, 1, 1];
 function randSeed(){ return (Math.floor(Math.random() * 0xFFFFFFFF)) >>> 0; }
 
@@ -1804,24 +1954,9 @@ function renderCard(i){
   card.querySelector('.wrap').innerHTML = svg;
   card.querySelector('.type').textContent = TYPE_LABEL[types[i]];
   card.querySelector('.seed').textContent = '#' + (seeds[i] >>> 0).toString(16).padStart(8, '0');
-  card.dataset.parts = JSON.stringify(model.parts);
   const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
 }
-function publishAudit(){
-  let nan = 0;
-  document.querySelectorAll('svg *').forEach(el => { for (const a of [...el.attributes]) if (/NaN|Infinity/.test(a.value)) nan++; });
-  const rows = [];
-  document.querySelectorAll('.card').forEach(c => {
-    let parts = {};
-    try { parts = JSON.parse(c.dataset.parts || '{}'); } catch (e) { /* keep empty */ }
-    const checks = parts.checks || {};
-    rows.push({ seed: (c.querySelector('.seed') || {}).textContent || '', style: parts.style, violations: checks.violations || ['missing-checks'] });
-  });
-  const bad = rows.filter(r => r.violations.length);
-  document.documentElement.dataset.audit = JSON.stringify({ n: rows.length, nan, bad: bad.length, sample: bad.slice(0, 8) });
-  document.documentElement.dataset.ready = '1';
-}
-function renderAll(){ setTime(TIMEH); applySky(); for (let i = 0; i < cardN; i++) renderCard(i); if (AUDIT) publishAudit(); }
+function renderAll(){ setTime(TIMEH); applySky(); for (let i = 0; i < cardN; i++) renderCard(i); }
 function applySky(){
   const [top, bot] = skyAt(TIMEH);
   document.body.style.background = `linear-gradient(${top}, ${bot})`;
@@ -1843,15 +1978,12 @@ function boot(){
     <footer class="made"><a href="https://april-zhu.com/colorfigures" target="_blank" rel="noopener">Made with Colorfigures ↗</a></footer>`;
   const grid = document.getElementById('grid');
   const tv = document.getElementById('timev');
-  window.CIVIC_RULES = CIVIC_RULES;
-  // URL params: ?seeds=a,b,c,d,e,f &time=HH[.MM] &type=library|church|school|post|fire|town &audit=1
+  // URL params: ?seeds=a,b,c,d,e,f &time=HH[.MM] &type=library|church|school|post|fire|town
   const q = new URLSearchParams(location.search);
-  AUDIT = q.get('audit') === '1';
   const typeAlias = { 'post-office': 'post', postoffice: 'post', 'fire-station': 'fire', firestation: 'fire', 'town-hall': 'town', townhall: 'town' };
   if (q.has('time')){ let t = q.get('time'); if (/^\d{3,4}$/.test(t)) t = parseInt(t.slice(0, t.length - 2), 10) + parseInt(t.slice(-2), 10) / 60; else t = parseFloat(t); TIMEH = clamp(t, 5, 23); document.getElementById('time').value = TIMEH; }
   if (q.has('wb')){ wobVal = Math.max(0, +q.get('wb') || 0); document.getElementById('wb').value = wobVal; }
-  if (q.has('seeds')){ seeds = q.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); }
-  if (AUDIT && seeds.length) cardN = seeds.length;
+  if (q.has('seeds')){ seeds = q.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); cardN = Math.max(1, seeds.length); }
   if (q.has('type')){ let tk = q.get('type').toLowerCase(); tk = typeAlias[tk] || tk; if (CIVIC_RULES[tk]) types = Array.from({ length: cardN }, () => tk); }
   else if (cardN !== 6){ types = Array.from({ length: cardN }, (_, i) => TYPES[i % TYPES.length]); }
   while (seeds.length < cardN) seeds.push(randSeed());

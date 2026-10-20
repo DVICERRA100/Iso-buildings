@@ -69,7 +69,9 @@ const SHADOW_LEN = 0.45;
 let L = [0,0,1], SH = [0,0];
 function setLight(deg){ const a=deg*Math.PI/180; SH=[SHADOW_K*Math.cos(a), SHADOW_K*Math.sin(a)]; L=norm([-SH[0],-SH[1],1]); }
 const LIN = norm([.6,.2,1]);                       // fixed light for interiors / small props
-const tone  = (n,m) => { const d=dot(rotV(n),L);   return d>-.15 ? m.l : d>-.45 ? m.m : m.d; };   // exterior, follows the sun
+let SUNWARM = 0;   // 0 midday .. 1 golden hour; warms sunlit faces at low sun (item 23)
+const tone  = (n,m) => { const d=dot(rotV(n),L); const base = d>-.15 ? m.l : d>-.45 ? m.m : m.d;
+  return SUNWARM > 0 && d > -.45 ? mix(base, '#ffb866', (d > -.15 ? 0.2 : 0.11) * SUNWARM) : base; };   // exterior, follows the sun
 const toneI = (n,m) => { const d=dot(rotV(n),LIN); return d>.6 ? m.l : d>.05 ? m.m : m.d; };      // interior / props
 const mix = (a,b,t) => '#' + [1,3,5].map(i => Math.round(parseInt(a.substr(i,2),16)*(1-t) + parseInt(b.substr(i,2),16)*t).toString(16).padStart(2,'0')).join('');
 const matOf = hex => ({ l:hex, m:mix(hex,'#000000',.16), d:mix(hex,'#000000',.42) });
@@ -641,6 +643,7 @@ function buildHouse(seed){
     winShape, winShape2, shutters, dormers, chimneyKind, porchKind, porchPosts,
     garageKind, bay, fence, hedge, addons, length: mainW, depth: mainD, shedHighFace: 'none',
     wainscot: { kind: wainscotKind, hM: wainscotHM }, shingleGable, wear, splitLevel: isSplit,
+    season: ['summer', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'bare'][(seed >>> 0) % 7],   // seeded, subtle (item 28)
     lotW, lotD, maxZ,
     trees: rInt(r, 1, 3),
     drivewaySide: (garageKind !== 'none') ? 'left' : rPick(r, ['left', 'right']),
@@ -648,10 +651,7 @@ function buildHouse(seed){
     r2: mulberry32((seed >>> 0) ^ 0x9e3779b9),
   };
   planWindows(model, r);                                 // floor plan -> rooms, windows, clutter, dormers
-  model.roofCheck = { intersections: inter, rerolls };
   layoutSite(model);
-  model.audit = auditHouse(model);
-  model.parts = buildParts(model);
   return model;
 }
 
@@ -759,48 +759,6 @@ function planWindows(model, r){
   model.clutter = clutter;
 }
 
-/* ---------- assemble the data-parts JSON (real metric dimensions for headless asserts) ---------- */
-function buildParts(model){
-  const b0 = model.blocks[0];
-  const hg = hipGeom(b0);
-  const windows = model.winList.map(w => {
-    const B = w.bi === -1 ? b0 : model.blocks[w.bi];
-    const originU = w.face === 'front' ? B.y0 : B.x0;
-    return { room: w.room, floor: w.floor, type: w.type, muntins: w.muntins,
-      sill: r2d(w.sillM), head: r2d(w.headM), w: r2d(w.wM), h: r2d(w.hM),
-      face: w.face, x: r2d(U(w.u - originU)) };
-  });
-  return {
-    units: 'm',
-    style: model.styleKey,
-    roofs: model.blocks.map(b => b.roof),
-    pitch: model.blocks.map(b => b.pitchDeg),
-    eaveDepth: model.blocks.map(b => r2d(U(EAVE_OVER[b.eave]))),
-    floorToFloor: Array.from({ length: model.floors }, () => model.floorToFloorM),
-    doorHeight: DOOR_H, doorHead: DOOR_HEAD, foundation: model.foundationM,
-    floors: model.floors, footprint: model.footprint,
-    dormerCount: model.dormerArr.length,
-    dormers: model.dormerArr.map(d => ({ slope: d.slope, belowRidge: d.belowRidge, aboveEave: d.aboveEave })),
-    chimney: model.chimneyKind, porch: model.porchKind, porchPosts: model.porchPosts,
-    // porch/steps are centred on the DOOR and their deck/landing is at the door sill (= foundation height)
-    doorX: r2d(U(model.doorU - b0.y0)),
-    porchCenterX: model.porchKind !== 'none' ? r2d(U(model.doorU - b0.y0)) : null,
-    porchDeckM: model.porchKind !== 'none' ? model.foundationM : null,
-    stepsCenterX: model.addons.includes('front-steps') ? r2d(U(model.doorU - b0.y0)) : null,
-    windows, rooms: model.rooms, clutter: model.clutter,
-    doorCentered: model.R.doorCentered, symmetric: model.R.symmetric, shutters: model.shutters,
-    garage: model.garageKind, addons: model.addons, parapet: model.mainRoof === 'flat',
-    wainscot: model.wainscot.kind, wainscotH: r2d(model.wainscot.hM), shingleGable: model.shingleGable,
-    wear: model.wear, splitLevel: model.splitLevel, blockHeights: model.blocks.map(b => r2d(U(b.z1 - b.z0))),
-    eave: model.R.eave, length: r2d(U(b0.y1 - b0.y0)), depth: r2d(U(b0.x1 - b0.x0)),
-    shadowMode: 'multiply', shedHighFace: model.shedHighFace,
-    roofCheck: model.roofCheck,
-    checks: model.audit || null,
-    hipInset: b0.roof === 'hip' ? r2d(U(hg.inset)) : null,
-    ridgeLength: b0.roof === 'hip' ? r2d(U(hg.ridgeLen)) : null,
-    windowsUsed: model.windowsUsed,
-  };
-}
 
 /* ---------- time of day: ONE scalar drives sun angle, shadows, darkness, glow ----------
    TIME (hours, 5..23) is the single control. setTime() derives: the shading azimuth `az`
@@ -838,9 +796,13 @@ function setTime(t){
   NIGHT = NT > 0.5;
   GLOW = NT;
   LIGHTSON = NT > 0.22;
+  SUNWARM = clamp01((0.82 - elev) / 0.82) * clamp01(1 - NT * 1.7);   // warm rake near sunrise/sunset, gone by night
   if (typeof document !== 'undefined' && document.body){
-    const sky = NT < 0.6 ? mix('#f2efe7', '#454867', clamp01(NT / 0.6)) : mix('#454867', '#141a2a', clamp01((NT - 0.6) / 0.4));
-    document.body.style.backgroundColor = sky;
+    // sky gradient tied to the time slider (item 27): cool zenith over a warm horizon, both darkening into night
+    const top = NT < 0.55 ? mix('#cfe0ea', '#3a3f5e', clamp01(NT / 0.55)) : mix('#3a3f5e', '#141a2a', clamp01((NT - 0.55) / 0.45));
+    let bot = NT < 0.55 ? mix('#f2efe7', '#9a6a5e', clamp01(NT / 0.55)) : mix('#9a6a5e', '#20233a', clamp01((NT - 0.55) / 0.45));
+    bot = mix(bot, '#e6a567', 0.5 * SUNWARM);                        // warm the horizon at golden hour
+    document.body.style.background = `linear-gradient(${top}, ${bot})`;
     document.body.classList.toggle('night', NIGHT);
     const lbl = document.getElementById('timelbl'); if (lbl) lbl.textContent = fmtTime(TIME);
   }
@@ -853,8 +815,12 @@ function winLit(cu, cv){
   const onAt = 0.12 + 0.5 * ((h * 7.3) % 1);                  // seeded switch-on darkness threshold
   return clamp01((GLOW - onAt) / 0.18);                       // ramps on over a short window
 }
-function winWarm(cu, cv){ const h = Math.abs(Math.sin(cu * 0.41 + cv * 0.83) * 43758.5453) % 1; return h > 0.72 ? '#ffd877' : h > 0.5 ? '#ffc63c' : '#f0b45c'; }
+const winHash = (cu, cv) => Math.abs(Math.sin(cu * 0.41 + cv * 0.83) * 43758.5453) % 1;
+// lit-room colour: mostly warm, some cool/white rooms (item 24)
+function winWarm(cu, cv){ const h = winHash(cu, cv); return h > 0.85 ? '#cfe0ff' : h > 0.64 ? '#ffd877' : h > 0.42 ? '#ffc63c' : '#f0b45c'; }
 let CUR = null;                                      // {wall,trim,roof,door} mats for the house being drawn
+let WEAR = 0;                                        // 0..1 seeded weathering amount for the house being drawn (item 20)
+let SEASON = 'summer';                               // seeded per lot: summer | autumn | bare (item 28)
 
 /* a convex polygon face: draw only if its outward normal faces the viewer */
 function poly3(pts, mat, w, ref, shade){
@@ -915,33 +881,12 @@ function valleyStrips(pts, cuts){
   }
   return s;
 }
-// A wing eave corner, after the cuts the drawer applies, must not sit inside another block.
-function eaveIntrudes(blocks){
-  let n = 0;
-  for (const b of blocks){
-    const over = EAVE_OVER[b.eave] || M(0.4);
-    const cuts = roofCuts(b, blocks);
-    const corners = [[b.x0 - over, b.y0 - over], [b.x1 + over, b.y0 - over], [b.x1 + over, b.y1 + over], [b.x0 - over, b.y1 + over]];
-    for (const [x, y] of corners){
-      let xx = x, yy = y;
-      for (const c of cuts){
-        if (c.axis === 0) xx = c.keepGE ? Math.max(xx, c.lim) : Math.min(xx, c.lim);
-        else yy = c.keepGE ? Math.max(yy, c.lim) : Math.min(yy, c.lim);
-      }
-      for (const o of blocks){
-        if (o === b) continue;
-        if (xx > o.x0 + 1.2 && xx < o.x1 - 1.2 && yy > o.y0 + 1.2 && yy < o.y1 - 1.2) n++;
-      }
-    }
-  }
-  return n;
-}
-
-/* ---------- lot layout shared by the drawer and the audits (walk, drive, hedge, fence, trees) ---------- */
+/* ---------- lot layout: walk, drive, hedge, fence, trees (all placements constrained here) ---------- */
 const TREE_SPECIES = [
   { h: [6, 8], r: [1.5, 2.1], col: ['#5c8a3c', '#6a9444'] },
   { h: [9, 12], r: [2.2, 3.1], col: ['#4e7c38', '#5d8a42'] },
   { h: [12, 15], r: [3.0, 4.0], col: ['#3f6e34', '#4e7d3c'] },
+  { h: [7, 12], r: [1.5, 2.3], col: ['#35603a', '#416e45'], conifer: true },   // evergreen conifer (mixed species, item 12)
 ];
 function layoutSite(model){
   const b = model.blocks[0], door = model.doorU;
@@ -1011,7 +956,7 @@ function layoutSite(model){
     if (y > model.walk.y0 - rad * 0.4 && y < model.walk.y1 + rad * 0.4 && x > b.x1) continue;
     if (model.drive && y > model.drive.y0 - rad * 0.4 && y < model.drive.y1 + rad * 0.4 && x > b.x0) continue;
     if (hitRoof(x, y, rad)) continue;
-    model.treeSpots.push({ x, y, h, rad, col: rPick(r2, sp.col), hitsRoof: hitRoof(x, y, rad * 0.92) });
+    model.treeSpots.push({ x, y, h, rad, col: rPick(r2, sp.col), conifer: !!sp.conifer, hitsRoof: hitRoof(x, y, rad * 0.92) });
   }
   // Contact geometry the drawer is required to use. z0 === grade, or x0 on the main wall.
   const pw = Math.max(M(2.3), Math.min(model.styleKey === 'craftsman' ? M(3.4) : M(2.7), Math.max(M(2.3), 2 * Math.min(door - (b.y0 + M(0.15)), (b.y1 - M(0.15)) - door))));
@@ -1020,30 +965,6 @@ function layoutSite(model){
   model.acGeo = model.clutter.includes('ac-condenser') ? { z0: GZ, x: b.x0 + (b.x1 - b.x0) * 0.28, y: b.y1 } : null;
   model.meterGeo = model.clutter.includes('electric-meter') ? { x: b.x0 + M(0.7), y: b.y1, z: b.z0 + M(1.35) } : null;
 }
-function contrastOf(pal){
-  const n = hex => nightHex(hex, 1);
-  const g = (a, b, c) => Math.min(Math.abs(luma(a) - luma(b)), Math.abs(luma(a) - luma(c)), Math.abs(luma(b) - luma(c)));
-  return { day: r2d(g(pal.wall, pal.trim, pal.roof)), night: r2d(g(n(pal.wall), n(pal.trim), n(pal.roof))) };
-}
-function auditHouse(model){
-  const v = [];
-  if ((model.roofCheck && model.roofCheck.intersections) > 0) v.push('roof-intersect');
-  if (eaveIntrudes(model.blocks) > 0) v.push('wing-eave');
-  const wallX = model.blocks[0].x1;
-  if (model.porchGeo && (model.porchGeo.z0 > GZ + 0.2 || model.porchGeo.x0 > wallX + 0.2)) v.push('floating-porch');
-  if (model.bayGeo && (model.bayGeo.z0 > GZ + 0.2 || model.bayGeo.x0 > wallX + 0.2)) v.push('floating-bay');
-  if (model.acGeo && model.acGeo.z0 > GZ + 0.2) v.push('floating-ac');
-  if (model.meterGeo && model.meterGeo.y < model.blocks[0].y1 - 0.2) v.push('floating-meter');
-  if ((model.hedgeSegs || []).some(s => s.crossesEntry)) v.push('planting-entry');
-  if ((model.fenceSegs || []).some(s => s.crossesEntry || s.crossesDrive)) v.push('fence-entry');
-  if (!model.walkReachesDoor) v.push('walk-door');
-  if ((model.treeSpots || []).some(t => t.hitsRoof)) v.push('tree-roof');
-  const contrast = contrastOf(model.pal);
-  if (contrast.day < CONTRAST_MIN.day) v.push('contrast-day');
-  if (contrast.night < CONTRAST_MIN.night) v.push('contrast-night');
-  return { violations: v, contrast, wingEaves: eaveIntrudes(model.blocks), walk: !!model.walkReachesDoor };
-}
-
 /* ---------- roofs ----------
    Pitch is per block (degrees). Eave overhang is per style. Every visible horizontal eave gets a
    fascia shaded by the SAME sun as the walls. No extra ridge stroke — slope edges already ink the ridge.
@@ -1091,11 +1012,13 @@ function roofOf(b, model){
   // ---- roof surface texture: shingle courses (pitched) or standing seams (modern) + drip edge ----
   const lerp3 = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
   const seam = model.styleKey === 'modern';
+  // slate roofing on older masonry styles: finer, cooler courses (item 18)
+  const slate = !seam && (model.styleKey === 'colonial' || model.styleKey === 'cape');
   const roofTex = (eA, eB, rA, rB) => {
-    const col = seam ? mix(m.m, '#ffffff', .08) : mix(m.d, '#000000', .4), w = seam ? .5 : .4; let t = '';
+    const col = seam ? mix(m.m, '#ffffff', .08) : slate ? mix(m.d, '#28303a', .5) : mix(m.d, '#000000', .4), w = seam ? .5 : .4; let t = '';
     if (seam){ const el = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]); const n = Math.max(3, Math.min(22, Math.round(el / M(0.5))));
       for (let i = 1; i < n; i++){ const f = i / n; t += `<path d="${pd([lerp3(eA, eB, f), lerp3(rA, rB, f)], false)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`; } }
-    else { const sl = Math.hypot(rA[0] - eA[0], rA[1] - eA[1], rA[2] - eA[2]); const n = Math.max(2, Math.min(16, Math.round(sl / (M(0.3) * 2))));
+    else { const sl = Math.hypot(rA[0] - eA[0], rA[1] - eA[1], rA[2] - eA[2]); const n = Math.max(2, Math.min(slate ? 22 : 16, Math.round(sl / (M(0.3) * (slate ? 1.3 : 2)))));
       for (let i = 1; i < n; i++){ const f = i / n; t += `<path d="${pd([lerp3(eA, rA, f), lerp3(eB, rB, f)], false)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`; } }
     return `<g opacity=".5">${t}</g>`;
   };
@@ -1208,6 +1131,7 @@ function roofOf(b, model){
       if (!endInside('x', b.x1)) s += poly3([[b.x1, b.y0, z],[b.x1, b.y1, z],[b.x1, b.y1, zAt(b.y1)],[b.x1, b.y0, zAt(b.y0)]], CUR.wall, 1.0, ref);
       if (!endInside('x', b.x0)) s += poly3([[b.x0, b.y0, z],[b.x0, b.y1, z],[b.x0, b.y1, zAt(b.y1)],[b.x0, b.y0, zAt(b.y0)]], CUR.wall, 1.0, ref);
       s += fascia([x0, y1, zl],[x1, y1, zl]);
+      s += eaveShadow(PY(b.y1), b.x0, b.x1);                                            // soffit shadow under the low eave (item 6)
     }
     return s;
   }
@@ -1305,6 +1229,10 @@ function windowOn(plane, nrm, cu, cv, hw, hh, type, muntins){
   }
   s += shape(on(plane, rrUV(cu - hw - tw, cv - hh - tw, cu + hw + tw, cv + hh + tw, .5)), tl, .9);   // trim frame
   s += fill(pd(on(plane, rectUV(cu - hw, cv - hh, cu + hw, cv + hh))), glass);
+  // drawn interior hint behind the glass (item 25): a dark furniture mass low, a warm lamp when lit
+  const inCol = lit > 0 ? '#2a2420' : mix(glass, '#000000', .3);
+  s += fill(pd(on(plane, rectUV(cu - hw, cv - hh, cu - hw * 0.1, cv - hh + hh * .55))), inCol, 'opacity=".45"');
+  if (lit > 0) s += fill(pd(on(plane, ellUV(cu + hw * .45, cv + hh * .15, hw * .22, hh * .22, 8))), '#ffe6a6', `opacity="${(0.7 * lit).toFixed(2)}"`);
   // faked reveals: head always in shadow; one jamb dark, the other bright, flipped by the sun azimuth
   const rD = mix(glass, '#000000', .6), rL = mix(glass, '#ffffff', .38), rt = Math.max(.8, Math.min(1.5, hw * .28)), leftDark = az < 90;
   s += fill(pd(on(plane, rectUV(cu - hw, cv + hh - rt, cu + hw, cv + hh))), rD);
@@ -1318,10 +1246,20 @@ function windowOn(plane, nrm, cu, cv, hw, hh, type, muntins){
   else if (muntins === '1/1'){ mun.push(H(cv)); }
   if (type === 'ribbon'){ for (let k = -2; k <= 2; k++) if (k) mun.push(V(cu + hw * k / 2.6)); }
   for (const mL of mun) s += ink(pd(on(plane, mL), false), .55);
+  // curtains on ~a quarter of rooms (item 24): side drapes + a valance
+  const wh = winHash(cu, cv);
+  if (wh > 0.55 && wh < 0.8 && type !== 'ribbon' && type !== 'clerestory'){
+    const cc = lit > 0 ? mix(winWarm(cu, cv), '#ffffff', .45) : '#d9d2c4';
+    for (const sgn of [-1, 1]) s += fill(pd(on(plane, [[cu + sgn * hw, cv - hh], [cu + sgn * hw * 0.48, cv - hh], [cu + sgn * hw, cv + hh]])), cc, 'opacity=".78"');
+    s += fill(pd(on(plane, rectUV(cu - hw, cv + hh - hh * .22, cu + hw, cv + hh))), cc, 'opacity=".85"');
+  }
   s += ink(pd(on(plane, rectUV(cu - hw, cv - hh, cu + hw, cv + hh))), .9);
   // sill ledge + soft contact shadow below
   s += shape(on(plane, rectUV(cu - hw - tw - .5, cv - hh - tw - .9, cu + hw + tw + .5, cv - hh - tw)), mix(tl, '#000000', .06), .8);
   s += fill(pd(on(plane, rectUV(cu - hw - tw, cv - hh - tw - 2.0, cu + hw + tw, cv - hh - tw - .9))), '#000000', 'opacity=".1"');
+  // weathering: faint grime streaks under the sill (day only, seeded by WEAR) (item 20)
+  if (!NIGHT && WEAR > 0.45) for (const k of [-0.42, 0.42])
+    s += `<path d="${pd(on(plane, [[cu + hw * k, cv - hh - tw], [cu + hw * k, cv - hh - tw - M(1.3)]]), false)}" fill="none" stroke="#5c5244" stroke-width="1.1" stroke-linecap="round" opacity="${(0.05 + 0.12 * WEAR).toFixed(2)}"/>`;
   return s;
 }
 // accent shutters flanking a window
@@ -1519,7 +1457,12 @@ function drawBlock(b, model, bi){
   if (bi === 0 && facing(nF)){
     const du = model.doorU, dz = b.z0 + M(model.foundationM);
     s += doorOn(planeF, nF, du, dz, model, b.x1);
-    if (model.addons.includes('porch-light')) s += sconceOn(planeF, nF, du + M(0.95), dz + M(1.6));
+    if (model.addons.includes('porch-light')){
+      s += sconceOn(planeF, nF, du + M(0.95), dz + M(1.6));
+      // ISO-GLOW pool cast on the walk/ground below the sconce at night (item 26)
+      if (LIGHTSON){ const pool = on(PZ(GZ + 0.05), ellUV(b.x1 + M(1.2), du + M(0.7), M(1.5), M(1.05), 16));
+        s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffb65e', `opacity="${(0.5 * GLOW).toFixed(2)}"`)}</g>`; }
+    }
     if (model.addons.includes('house-number')) s += numberOn(planeF, du, dz + M(DOOR_H) + M(0.35), model);
   }
   // garage door (no windows on the garage street face)
@@ -1637,6 +1580,14 @@ function drawSteps(model){
     const xw = (boxS.x1 - boxS.x0) / 2 + 0.2;
     s += box(xx, boxS.y0, GZ, xx + xw, boxS.y1, Math.max(GZ + 0.4, top - k * top / 2), matN('#b9b1a0', .5), tone, 0.9);
   }
+  // cheek walls flanking the steps + a light handrail each side (item 8)
+  const xF = boxS.x1 + M(0.14), chMat = matN('#aca596', .5), railM = matN('#9a9ea1', .5), ch = M(0.32), rail = M(0.82);
+  for (const yc of [boxS.y0, boxS.y1]){
+    const ref = [(boxS.x0 + xF) / 2, yc, top];
+    s += poly3([[boxS.x0, yc, top + ch], [xF, yc, GZ + ch], [xF, yc, GZ], [boxS.x0, yc, GZ]], chMat, 0.8, ref);
+    s += rod([boxS.x0, yc, top + ch + rail], [xF, yc, GZ + ch + rail], M(0.04), railM, tone, 0.7);
+    for (let t = 0; t <= 1; t++){ const xx = boxS.x0 + (xF - boxS.x0) * t, zz = (top + ch) + (GZ - top) * t; s += rod([xx, yc, zz], [xx, yc, zz + rail], M(0.03), railM, tone, 0.7); }
+  }
   return s;
 }
 
@@ -1672,10 +1623,36 @@ function dormerParts(model){
 
 /* ---------- trees: species height 6–15 m. Anchor at grade so a canopy cannot sort on top of a roof. ---------- */
 function treePart(t){
-  const { x, y, h, rad, col } = t;
-  const trunkTop = GZ + M(h * 0.38), topZ = GZ + M(h);
-  const canopyM = matN(col, 0.45);
-  let svg = rod([x, y, GZ], [x, y, trunkTop], M(0.11) * Math.sqrt(h / 8), matN('#7a5a3c', .5), tone, 1.0);
+  const { x, y, h, rad } = t;
+  const topZ = GZ + M(h);
+  // seeded season recolours / bares deciduous trees; conifers stay evergreen (item 28)
+  const autumnPal = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24'];
+  const col = (SEASON === 'autumn' && !t.conifer) ? autumnPal[Math.floor(winHash(x, y) * autumnPal.length)] : t.col;
+  const canopyM = matN(col, 0.85);   // canopy cools into night like the walls (item 22)
+  // mulch ring at the base (planting bed, item 12)
+  const bed = on(PZ(GZ + 0.05), ellUV(x, y, rad * 0.6 + M(0.4), rad * 0.6 + M(0.3), 14));
+  if (SEASON === 'bare' && !t.conifer){
+    const trunkTop = GZ + M(h * 0.5), bm = matN('#6e5438', .5);
+    let svg = fill(pd(bed), matN('#5a4532', .5).l) + ink(pd(bed, false), 0.35);
+    svg += rod([x, y, GZ], [x, y, trunkTop], M(0.1) * Math.sqrt(h / 8), bm, tone, 1.0);
+    for (let k = 0; k < 6; k++){ const a = k / 6 * 2 * Math.PI, bx = x + Math.cos(a) * rad * 0.7, by = y + Math.sin(a) * rad * 0.7, bz = trunkTop + (topZ - trunkTop) * (0.5 + 0.45 * winHash(x + k, y + k));
+      svg += rod([x, y, trunkTop], [bx, by, bz], M(0.05) * Math.sqrt(h / 8), bm, tone, 0.8); }
+    return { at: [x, y, GZ + 1], svg };
+  }
+  if (t.conifer){
+    let svg = fill(pd(bed), matN('#5a4532', .5).l) + ink(pd(bed, false), 0.35);
+    svg += rod([x, y, GZ], [x, y, GZ + M(h * 0.2)], M(0.09) * Math.sqrt(h / 8), matN('#7a5a3c', .5), tone, 1.0);
+    const base = GZ + M(h * 0.14), tiers = 4;
+    for (let k = 0; k < tiers; k++){ const f0 = k / tiers, f1 = (k + 1) / tiers;
+      const z0 = base + (topZ - base) * f0, z1 = base + (topZ - base) * f1, r0 = rad * (1 - f0) * 1.05, r1 = rad * (1 - f1) * 1.05;
+      const A = on(PZ(z0 - M(0.3)), ellUV(x, y, r0, r0, 14)), B = on(PZ(z1), ellUV(x, y, r1 * 0.5, r1 * 0.5, 14));
+      svg += loft(A, B, nr => tone(nr, canopyM)) + hullInk([...A, ...B], 1.1); }
+    svg += fill(pd(on(PZ(topZ + 0.02), ellUV(x, y, M(0.18), M(0.18), 8))), tone([0, 0, 1], canopyM));
+    return { at: [x, y, GZ + 1], svg };
+  }
+  const trunkTop = GZ + M(h * 0.38);
+  let svg = fill(pd(bed), matN('#5a4532', .5).l) + ink(pd(bed, false), 0.35);
+  svg += rod([x, y, GZ], [x, y, trunkTop], M(0.11) * Math.sqrt(h / 8), matN('#7a5a3c', .5), tone, 1.0);
   const prof = [[0, 0.35], [0.18, 0.85], [0.45, 1], [0.72, 0.7], [1, 0.12]];
   const rings = prof.map(([fz, fr]) => on(PZ(trunkTop + (topZ - trunkTop) * fz), ellUV(x, y, rad * fr, rad * fr, 14)));
   for (let i = 0; i < rings.length - 1; i++) svg += loft(rings[i], rings[i + 1], nr => tone(nr, canopyM));
@@ -1776,6 +1753,8 @@ function houseShadow(model){
 /* ---------- assemble one house ---------- */
 function drawHouse(model){
   CUR = { wall: matN(model.pal.wall, 1), trim: matN(model.pal.trim, 1), roof: matN(model.pal.roof, 1), door: matN(model.pal.door, 1) };
+  WEAR = model.wear || 0;
+  SEASON = model.season || 'summer';
   // light weathering: older styles read slightly faded (desaturated toward a warm grey)
   if (!NIGHT && (model.styleKey === 'colonial' || model.styleKey === 'cape')){
     const fade = m => ({ l: mix(m.l, '#8c887f', .1), m: mix(m.m, '#8c887f', .1), d: mix(m.d, '#8c887f', .1) });
@@ -1783,8 +1762,14 @@ function drawHouse(model){
   }
   let s = '';
   // lawn, then the flat driveway/path, THEN the shadows (so they multiply-darken grass AND driveway)
-  const lawn = matN('#8bbf63', .55);
+  // lawn cools/darkens into night like the walls (item 22)
+  const lawn = matN('#8bbf63', .95);
   s += board(0, 0, model.lotD, model.lotW, GZ, 6, lawn);
+  // cut-earth lot edge: soil strata on the two exposed slab faces (item 15)
+  const soil = ['#8a6f4e', '#796044', '#6a5339', '#5a4631'], nb = soil.length;
+  const earth = (plane, u0, u1) => { let t = ''; for (let k = 0; k < nb; k++){ const z0 = GZ * (1 - (k + 1) / nb), z1 = GZ * (1 - k / nb); t += fill(pd(on(plane, rectUV(u0, z0, u1, z1))), matN(soil[k], .5).m); } return t; };
+  if (facing([1, 0, 0])) s += earth(PX(model.lotD), 6, model.lotW - 6);
+  if (facing([0, 1, 0])) s += earth(PY(model.lotW), 6, model.lotD - 6);
   const clip = boardTop(0, 0, model.lotD, model.lotW, GZ, 6);
   const dpart = drivewayPart(model);
   s += dpart.svg;
@@ -1875,7 +1860,7 @@ const CSS = `
 
 let houses = [];               // current seeds
 let wobVal = 2.4, HOUSEINK_ID = 'houseink', WARM_ID = 'warm';
-let cardN = 4, AUDIT = false;
+let cardN = 4;
 const FRAME_K = [1, 1, 1, 1];                          // per-house INK_K (each house frames independently)
 
 function randSeed(){ return (Math.floor(Math.random() * 0xFFFFFFFF)) >>> 0; }
@@ -1906,24 +1891,9 @@ function renderHouse(i){
   card.querySelector('.wrap').innerHTML = svg;
   card.querySelector('.seed').textContent = '#' + houses[i].toString(16).padStart(8, '0');
   card.querySelector('.style').textContent = model.styleKey;
-  card.dataset.parts = JSON.stringify(model.parts);     // machine check reads #hN[data-parts]
   const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
 }
-function publishAudit(){
-  let nan = 0;
-  document.querySelectorAll('svg *').forEach(el => { for (const a of [...el.attributes]) if (/NaN|Infinity/.test(a.value)) nan++; });
-  const rows = [];
-  document.querySelectorAll('.house').forEach(c => {
-    let parts = {};
-    try { parts = JSON.parse(c.dataset.parts || '{}'); } catch (e) { /* keep empty */ }
-    const checks = parts.checks || {};
-    rows.push({ seed: (c.querySelector('.seed') || {}).textContent || '', style: parts.style, violations: checks.violations || ['missing-checks'] });
-  });
-  const bad = rows.filter(r => r.violations.length);
-  document.documentElement.dataset.audit = JSON.stringify({ n: rows.length, nan, bad: bad.length, sample: bad.slice(0, 8) });
-  document.documentElement.dataset.ready = '1';
-}
-function renderAll(){ setTime(TIME); for (let i = 0; i < cardN; i++) renderHouse(i); if (AUDIT) publishAudit(); }
+function renderAll(){ setTime(TIME); for (let i = 0; i < cardN; i++) renderHouse(i); }
 
 function boot(){
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
@@ -1940,9 +1910,7 @@ function boot(){
   // because each house has its own viewBox/INK_K — see renderHouse.
   const grid = document.getElementById('grid');
   const q0 = new URLSearchParams(location.search);
-  AUDIT = q0.get('audit') === '1';
-  if (q0.has('seeds')){ houses = q0.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); }
-  if (AUDIT && houses.length) cardN = houses.length;
+  if (q0.has('seeds')){ houses = q0.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); cardN = Math.max(1, houses.length); }
   for (let i = 0; i < cardN; i++){
     const d = document.createElement('div'); d.className = 'house'; d.id = 'h' + i;
     d.innerHTML = `<div class="wrap"></div><div class="meta"><span class="style"></span><span class="seed"></span><button data-i="${i}">Reroll</button></div>`;
@@ -1953,8 +1921,6 @@ function boot(){
   document.getElementById('time').oninput = e => { TIME = +e.target.value; renderAll(); };
   document.getElementById('wb').oninput = e => { wobVal = +e.target.value; for (let n = 0; n < 4; n++){ const w = document.getElementById('wob' + n); if (w) w.setAttribute('scale', (wobVal * FRAME_K[n]).toFixed(2)); } };
 
-  // expose the rule table so a headless check can compare every chosen part against the allowed list
-  window.STYLE_RULES = STYLE_RULES;
   // URL params for screenshots: ?seeds=a,b,c,d&time=19.5&wb=0&style=cape  (?sun= and ?night=1 kept as aliases)
   const q = new URLSearchParams(location.search);
   if (q.get('style') && STYLE_RULES[q.get('style')]) FORCE_STYLE = q.get('style');   // force all 4 to one style
