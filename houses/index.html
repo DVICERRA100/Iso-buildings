@@ -415,11 +415,25 @@ const FOOTPRINT = {
   tudor:      { w:[8, 11], d:[7.2, 9.5] },
   spanish:    { w:[11, 16], d:[7, 10] },
   queen:      { w:[9.5, 12.5], d:[8, 11] },
-  prairie:    { w:[13, 17], d:[8, 11] },
-  shotgun:    { w:[4.2, 8.2], d:[12, 16] },  // narrow deep; cottage is the wide end
+  prairie:    { w:[16, 22], d:[6.6, 8.4] },   // long and low
+  shotgun:    { w:[3.8, 4.8], d:[13, 17] },   // one room wide, very deep
   foursquare: { w:[8.8, 11.2], d:[8.8, 11.2] },
 };
 const YARD = { side: 3.5, front: 5.0, back: 3.5 };     // metres of lawn around the house
+// Lot proportion follows the style: deep narrow lots for shotgun and St. Louis, wide shallow
+// prairie lots, a deeper front garden for Spanish courts, sand setback for coastal pilings.
+function yardFor(styleKey, pilings){
+  if (styleKey === 'coastal') return { side: 4.4, front: pilings ? 8.6 : 6.8, back: 3.4 };
+  if (styleKey === 'spanish') return { side: 4.8, front: 6.4, back: 4.0 };
+  if (styleKey === 'prairie') return { side: 5.4, front: 6.2, back: 4.8 };
+  if (styleKey === 'stl') return { side: 3.4, front: 4.4, back: 5.8 };
+  if (styleKey === 'shotgun') return { side: 2.3, front: 4.6, back: 2.8 };
+  if (styleKey === 'ranch') return { side: 4.2, front: 5.6, back: 4.2 };
+  if (styleKey === 'tudor') return { side: 3.8, front: 5.4, back: 4.4 };
+  if (styleKey === 'queen') return { side: 3.8, front: 5.6, back: 3.8 };
+  if (styleKey === 'foursquare') return { side: 3.6, front: 5.2, back: 3.6 };
+  return { side: YARD.side, front: pilings ? 7.6 : YARD.front, back: YARD.back };
+}
 
 /* ---------- real-world scale (everything structural is sized in METRES) ---------- */
 const UPM = 8;                                         // drawing units per metre
@@ -532,7 +546,7 @@ const STYLE_RULES = {
            ['#efe4d2','#3f2e22','#4a4038','#3a2c24','#8a4a3c','stucco'],
            ['#ddd2c0','#2e241c','#3a342e','#5c3828','#6e4438','stucco'] ] },
   spanish: {
-    roofs:['hip','gable'], pitch:[18,26], floors:[1], footprints:['rect','L'],
+    roofs:['hip'], pitch:[18,26], floors:[1], footprints:['rect','L'],
     windows:['casement'], winShapes:['double'], chimney:['stucco','none'], porch:['arcade'],
     porchPosts:['square'], porchExtent:['partial','full'], dormers:[0,0], shutters:false, symmetric:false, doorCentered:true,
     garage:['none','attached'], eave:'shallow', long:false, wainscot:['none'], shingleGable:false,
@@ -552,10 +566,10 @@ const STYLE_RULES = {
            ['#efe6d2','#fffcf6','#3a4044','#243044','#8a3a44','clapboard'],
            ['#e4d59a','#fbf6ea','#2e3830','#6e2c38','#2e3830','clapboard'] ] },
   prairie: {
-    roofs:['hip'], pitch:[16,22], floors:[2], footprints:['rect'],
+    roofs:['hip'], pitch:[14,20], floors:[1], footprints:['L'],
     windows:['ribbon'], winShapes:['ribbon'], chimney:['brick'], porch:['shed'],
     porchPosts:['square'], porchExtent:['full'], dormers:[0,0], shutters:false, symmetric:true, doorCentered:true,
-    garage:['none','tuck','attached'], eave:'wide', long:false, wainscot:['none'], shingleGable:false,
+    garage:['none','detached'], eave:'wide', long:true, wainscot:['none'], shingleGable:false,
     doors:[D_GLAZED(true, false)], arch:null, hood:false, group:false, roofKind:'shingle',
     halfTimber:false, cupola:false, vents:true, pilings:false, turret:false, court:false, frontGable:false, fullWing:false,
     pals:[ ['#d8cbb6','#6b5344','#5c5348','#4a382c','#6b5344','stucco'],
@@ -613,19 +627,21 @@ function buildHouse(seed){
   const doorSpec = Object.assign({}, rPick(r, R.doors));
   if (R.arch && doorSpec.kind === 'plank') doorSpec.arch = doorSpec.arch || R.arch;
   const floors = rPick(r, R.floors);
-  const floorToFloorM = r2d(rRange(r, 2.85, 3.15));   // ~3 m floor-to-floor
+  const floorToFloorM = styleKey === 'prairie' ? r2d(rRange(r, 2.55, 2.75)) : r2d(rRange(r, 2.85, 3.15));
   const floorH = M(floorToFloorM);                    // storey height in units
   const half = styleKey === 'cape';                   // cape = 1.5 storey (knee wall + dormers)
   const kneeM = half ? 0.8 : 0;
   const wallH = floors * floorH + M(kneeM);
-  const pilings = !!(R.pilings && rChance(r, 0.42));
+  const pilings = styleKey === 'coastal' ? true : !!(R.pilings && rChance(r, 0.42));
   const liftM = pilings ? r2d(rRange(r, 2.05, 2.45)) : 0;
   const foundationM = pilings ? 0.12 : r2d(rRange(r, 0.32, 0.55));
-  const yardFront = pilings ? 7.6 : YARD.front;
+  const yard = yardFor(styleKey, pilings);
+  const yardFront = yard.front;
 
   // ---- roof type (main) ----
   let roofPick = rPick(r, R.roofs), crossGable = false, mainRoof = roofPick;
   if (roofPick === 'cross'){ mainRoof = 'gable'; crossGable = true; }
+  if (styleKey === 'spanish') mainRoof = 'hip';
   // real pitches: a flat roof is ~2-4 deg; a modern shed must read as a slope (3:12-4:12 ~ 14-18 deg)
   const pitchMain = Math.round(mainRoof === 'flat' ? rRange(r, 2, 4) : mainRoof === 'shed' ? rRange(r, 16, 18) : mainRoof === 'mansard' ? rRange(r, 70, 76) : rRange(r, R.pitch[0], R.pitch[1]));
   // symmetric / long styles and sheds: ridge along y so the eave faces the front.
@@ -640,11 +656,9 @@ function buildHouse(seed){
   const FP = FOOTPRINT[styleKey];
   let mainD = M(rRange(r, FP.d[0], FP.d[1]));          // depth (x)
   let mainW = M(rRange(r, FP.w[0], FP.w[1]));          // width (y, along the front)
-  let cottage = false;
   if (styleKey === 'shotgun'){
-    cottage = rChance(r, 0.5);
-    mainW = M(cottage ? rRange(r, 6.6, 8.2) : rRange(r, 4.2, 5.1));
-    mainD = M(rRange(r, 12, 15.5));
+    mainW = M(rRange(r, 3.8, 4.8));
+    mainD = M(rRange(r, 13, 17));
   }
   if (styleKey === 'foursquare'){
     const side = M(rRange(r, 8.8, 11.2));
@@ -672,15 +686,19 @@ function buildHouse(seed){
   else if (detached){ appW = M(dblGar ? 6.4 : 3.6); appD = M(6.2); }
   else if (isSplit){ appW = M(rRange(r, 5, 6.5)); appD = M(rRange(r, 5, 7.5)); if (R.long) mainW = Math.min(mainW, M(17)); }
   else if (hasApp){ appW = M(rRange(r, 3.6, 5.4)); appD = M(rRange(r, 4.4, 6.8)); }
+  if (styleKey === 'prairie' && hasApp && !isGar){
+    appW = M(rRange(r, 8.5, 12));
+    appD = Math.min(mainD * 0.95, M(rRange(r, 6.2, 8.2)));
+  }
   const eaveOverM = (EAVE_OVER[R.eave] || M(0.45)) / UPM;
-  const appGap = isSplit ? M(0.6) : detached ? M(Math.max(1.6, eaveOverM * 2 + 0.5)) : (R.tightWing ? M(0.06) : M(0.3));
+  const appGap = isSplit ? M(0.6) : detached ? M(Math.max(1.6, eaveOverM * 2 + 0.5)) : (R.tightWing ? M(0.06) : styleKey === 'prairie' ? M(0.1) : M(0.3));
   const sideExtra = (styleKey === 'tudor' || styleKey === 'shotgun' || styleKey === 'queen') ? M(1.5) : 0;
   const totalW = mainW + ((hasApp || detached) ? appW + appGap : 0);
-  const lotW = totalW + 2 * M(YARD.side) + sideExtra;
-  const lotD = mainD + M(yardFront) + M(YARD.back) + M(1.5);
+  const lotW = totalW + 2 * M(yard.side) + sideExtra;
+  const lotD = mainD + M(yard.front) + M(yard.back) + M(1.2);
   const x1 = lotD - M(yardFront);
   const x0 = x1 - mainD;
-  const yStart = M(YARD.side), y0 = yStart, y1 = y0 + mainW;
+  const yStart = M(yard.side), y0 = yStart, y1 = y0 + mainW;
   const zBase = GZ + M(liftM);
 
   const eave = R.eave;
@@ -691,7 +709,7 @@ function buildHouse(seed){
   // A single-storey appendage next to a single-storey main must be clearly LOWER, so its roof dies into
   // the main WALL rather than interpenetrating the main roof (that caused the ranch hip+hip star of lines).
   // When the main is two storeys the one-storey appendage is already well below the main roof.
-  const appH = floors === 1 ? wallH - M(0.6) : floorH;
+  const appH = styleKey === 'prairie' ? wallH : (floors === 1 ? wallH - M(0.6) : floorH);
   if (hasApp && !isGar){
     const ay0 = y1 + appGap, ay1 = ay0 + appW;
     const wingRidge = (mainRoof === 'flat' || mainRoof === 'shed' || mainRoof === 'mansard') ? 'y' : (R.frontGable ? 'x' : 'x');
@@ -705,7 +723,9 @@ function buildHouse(seed){
       let wx1, wx0;
       if (addon === 'T'){ const c = (x0 + x1) / 2 + M(0.3); wx1 = Math.min(x1, c + appD / 2); wx0 = wx1 - appD; }
       else { wx1 = x1 - M(rRange(r, 0.15, 0.8)); wx0 = wx1 - appD; }
-      blocks.push({ x0: wx0, y0: ay0, x1: wx1, y1: ay1, z0: zBase, z1: zBase + appH, roof: mainRoof === 'mansard' ? 'gable' : mainRoof, ridge: R.frontGable ? 'x' : 'x', pitchDeg: Math.min(pitchMain, 48), wing: true, eave, floorH, floors: 1 });
+      const wingEave = styleKey === 'prairie' ? 'wide' : eave;
+      const wingPitch = styleKey === 'prairie' ? pitchMain : Math.min(pitchMain, 48);
+      blocks.push({ x0: wx0, y0: ay0, x1: wx1, y1: ay1, z0: zBase, z1: zBase + appH, roof: mainRoof === 'mansard' ? 'gable' : mainRoof, ridge: R.frontGable ? 'x' : (styleKey === 'prairie' ? 'y' : 'x'), pitchDeg: wingPitch, wing: true, eave: wingEave, floorH, floors: styleKey === 'prairie' ? floors : 1 });
     }
   } else if (isGar){
     garageKind = addon.split(':')[1];
@@ -715,7 +735,15 @@ function buildHouse(seed){
     blocks.push({ x0: gx0, y0: ay0, x1: gx1, y1: ay1, z0: GZ, z1: GZ + Math.min(appH, M(2.7)), roof: garRoof, ridge: 'y', pitchDeg: Math.min(22, pitchFor(garRoof)), isGarage: true, eave: 'shallow', floorH, floors: 1, dblGar });
   } else if (detached){
     const ay0 = y1 + appGap, ay1 = ay0 + appW;
-    const gx1 = x1 - M(rRange(r, 2.2, 3.4)), gx0 = gx1 - appD;
+    let gx0, gx1;
+    if (styleKey === 'stl'){
+      // rear yard, beside the back half — never on the front stoop
+      gx1 = x0 + Math.min(appD + M(0.4), (x1 - x0) * 0.58);
+      gx0 = Math.max(M(0.45), gx1 - appD);
+    } else {
+      gx1 = x1 - M(rRange(r, 2.2, 3.4));
+      gx0 = gx1 - appD;
+    }
     blocks.push({ x0: gx0, y0: ay0, x1: gx1, y1: ay1, z0: GZ, z1: GZ + M(2.55), roof: 'hip', ridge: 'y', pitchDeg: 20, isGarage: true, detached: true, eave: 'shallow', floorH, floors: 1, dblGar });
   }
 
@@ -760,7 +788,7 @@ function buildHouse(seed){
 
   // ---- add-ons, strictly within the style's lists ----
   let dormers = rInt(r, R.dormers[0], R.dormers[1]);
-  if (styleKey === 'foursquare' && floors === 1) dormers = 1;
+  if (styleKey === 'foursquare') dormers = 1;
   if (mainRoof !== 'gable' && mainRoof !== 'hip') dormers = 0;
   const chimneyKind = R.chimney.includes('none') ? pickOpt(r, R.chimney, styleKey === 'modern' ? .35 : .7) : rPick(r, R.chimney);
   let porchKind = R.porch.includes('none') ? pickOpt(r, R.porch, styleKey === 'modern' ? .4 : .7) : rPick(r, R.porch.filter(p => p !== 'none'));
@@ -774,7 +802,7 @@ function buildHouse(seed){
   // small, probabilistic facade details
   const addons = [];
   if (crossGable) addons.push('cross-gable');
-  if (porchKind !== 'none' && rChance(r, .7)) addons.push('porch-light');
+  if (porchKind !== 'none') addons.push('porch-light');
   if (rChance(r, .7)) addons.push('front-steps');
   if (rChance(r, .55)) addons.push('house-number');
   if (!shutters && (styleKey === 'cape' || styleKey === 'craftsman' || styleKey === 'ranch') && rChance(r, .4)) addons.push('window-box');
@@ -797,7 +825,7 @@ function buildHouse(seed){
   const shingleGable = !!(R.shingleGable && (R.patternGable || rChance(r, .6)));
   const wear = r2d(rRange(r, 0.15, 1));
   const turret = !!R.turret;
-  const cupola = !!(R.cupola && mainRoof === 'hip' && dormers === 0 && rChance(r, 0.55));
+  const cupola = !!(R.cupola && styleKey !== 'foursquare' && mainRoof === 'hip' && dormers === 0 && rChance(r, 0.55));
   if (cupola) dormers = 0;
   const roofVents = R.vents ? rInt(r, 1, 2) : 0;
 
@@ -805,12 +833,14 @@ function buildHouse(seed){
   // exterior chimney on the visible side for styles whose chimney is part of the wall, not a roof pipe
   let chimneyExt = null, chimneyRoof = chimneyKind !== 'none';
   if (chimneyKind === 'brick' || chimneyKind === 'stone' || chimneyKind === 'stucco'){
-    const exterior = styleKey === 'tudor' || styleKey === 'shotgun' || (styleKey === 'prairie' && rChance(r, 0.65));
+    const exterior = styleKey === 'tudor' || styleKey === 'shotgun' || styleKey === 'prairie';
     if (exterior){
       chimneyRoof = false;
-      const cw = M(styleKey === 'tudor' ? 1.25 : 0.85), cd = M(styleKey === 'tudor' ? 0.72 : 0.62);
-      const cx0 = x0 + (x1 - x0) * (styleKey === 'shotgun' ? 0.72 : 0.48);
-      chimneyExt = { x0: cx0, x1: cx0 + cd, y0: y1, y1: y1 + cw, z0: GZ, mat: chimneyKind === 'stucco' ? 'stucco' : chimneyKind };
+      const along = M(styleKey === 'tudor' ? 1.35 : 1.05);
+      const out = M(styleKey === 'tudor' ? 0.95 : 0.82);
+      const bite = M(0.22);
+      const cx0 = x0 + (x1 - x0) * (styleKey === 'shotgun' ? 0.58 : 0.38);
+      chimneyExt = { x0: cx0, x1: Math.min(x1 - M(0.4), cx0 + along), y0: y1 - bite, y1: y1 - bite + out, z0: pilings ? zBase : GZ, mat: chimneyKind === 'stucco' ? 'stucco' : chimneyKind };
     }
   }
   if (chimneyKind === 'metal') chimneyRoof = true;
@@ -821,11 +851,11 @@ function buildHouse(seed){
     winShape, winShape2, shutters, dormers, chimneyKind, porchKind, porchPosts, porchExtent,
     garageKind, bay, oriel, fence, hedge, addons, length: mainW, depth: mainD, shedHighFace: 'none',
     wainscot: { kind: wainscotKind, hM: wainscotHM }, shingleGable, wear, splitLevel: isSplit,
-    season: ['summer', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'bare'][(seed >>> 0) % 7],
-    lotW, lotD, maxZ, pilings, liftM, yardFront, tuckBay, dblGar, cottage, turret, cupola, roofVents,
+    season: PAGE_SEASON,
+    lotW, lotD, maxZ, pilings, liftM, yardFront, tuckBay, dblGar, turret, cupola, roofVents,
     chimneyExt, chimneyRoof, court: !!R.court, patternGable: !!R.patternGable, roofKind: R.roofKind || 'shingle',
     cornice: !!R.cornice || mainRoof === 'mansard' || (styleKey === 'stl' && mainRoof === 'flat'),
-    trees: rInt(r, 1, 3),
+    trees: styleKey === 'coastal' ? rInt(r, 3, 5) : styleKey === 'spanish' ? rInt(r, 2, 3) : rInt(r, 1, 3),
     drivewaySide: (garageKind !== 'none') ? 'left' : rPick(r, ['left', 'right']),
     mainBox,
     r2: mulberry32((seed >>> 0) ^ 0x9e3779b9),
@@ -917,9 +947,14 @@ function planWindows(model, r){
       if (!B.cross) normal(bi, 'side', (B.x0 + B.x1) / 2, fl, fl === 0 ? 'kitchen' : 'bedroom', sec);
     }
   });
-  // ---- dormers (cape / craftsman): on the front slope, below ridge + above eave, stacked over a bay ----
+  // ---- dormers: foursquare is one hipped dormer on the center of the front slope ----
   const dormerArr = [];
-  if (model.dormers > 0){
+  if (model.styleKey === 'foursquare' && model.dormers > 0){
+    const u = (fy0 + fy1) / 2;
+    dormerArr.push({ u, slope:'front', belowRidge:true, aboveEave:true, hip:true });
+    list.push({ bi:-1, dormer:0, face:'front', u, floor: floors, type:'double-hung', muntins:'1/1', room:'bedroom', wM:0.9, hM:1.05, sillM:0.85, headM:1.9 });
+    rooms.push({ name:'bedroom', floor: floors, face:'front' });
+  } else if (model.dormers > 0){
     const fw = fy1 - fy0, n = Math.max(1, Math.min(model.dormers, Math.floor(U(fw) / 1.8)));
     const cand = []; for (let i = 0; i < nBays; i++) if (i !== doorBay) cand.push(i);
     for (let k = 0; k < n; k++){
@@ -985,17 +1020,26 @@ function applyWindowConvention(model){
   }
   if (key === 'prairie'){
     const b = model.blocks[0], door = model.doorU;
-    const kept = list.filter(w => !(w.bi === 0 && (w.face === 'front' || w.face === 'side')));
+    const kept = list.filter(w => {
+      if (w.bi === 0 && (w.face === 'front' || w.face === 'side')) return false;
+      if (w.bi > 0 && w.face === 'front') return false;
+      return true;
+    });
     const add = (face, u, floor, wM, hM, sillM) => {
       if (wM < 0.55) return;
       kept.push({ bi:0, face, u, floor, type:'ribbon', muntins:'gridband', room: floor === 0 ? 'living' : 'bedroom', wM, hM, sillM, headM: sillM + hM, hood: false });
     };
     const yL = b.y0 + M(0.55), yR = b.y1 - M(0.55), gap = M(1.15);
-    add('front', (yL + (door - gap)) / 2, 0, U((door - gap) - yL), 1.15, 0.85);
-    add('front', ((door + gap) + yR) / 2, 0, U(yR - (door + gap)), 1.15, 0.85);
-    for (let fl = 1; fl < floors; fl++) add('front', (yL + yR) / 2, fl, U(yR - yL), 0.85, 1.35);
+    add('front', (yL + (door - gap)) / 2, 0, U((door - gap) - yL), 0.85, 1.05);
+    add('front', ((door + gap) + yR) / 2, 0, U(yR - (door + gap)), 0.85, 1.05);
+    for (let fl = 1; fl < floors; fl++) add('front', (yL + yR) / 2, fl, U(yR - yL), 0.7, 1.45);
     const xA = b.x0 + M(0.55), xB = b.x1 - M(0.55);
-    for (let fl = 0; fl < floors; fl++) add('side', (xA + xB) / 2, fl, U(xB - xA), fl === 0 ? 1.15 : 0.85, fl === 0 ? 0.85 : 1.35);
+    for (let fl = 0; fl < floors; fl++) add('side', (xA + xB) / 2, fl, Math.min(U(xB - xA), 6.5), fl === 0 ? 0.85 : 0.7, fl === 0 ? 1.05 : 1.45);
+    model.blocks.forEach((B, bi) => {
+      if (bi === 0 || B.isGarage) return;
+      const a = B.y0 + M(0.4), c = B.y1 - M(0.4);
+      kept.push({ bi, face:'front', u: (a + c) / 2, floor: 0, type:'ribbon', muntins:'gridband', room:'living', wM: Math.min(U(c - a), 5.5), hM: 0.8, sillM: 1.05, headM: 1.85, hood: false });
+    });
     list = kept;
   }
   if (model.tuckBay){
@@ -1093,7 +1137,13 @@ const winHash = (cu, cv) => Math.abs(Math.sin(cu * 0.41 + cv * 0.83) * 43758.545
 function winWarm(cu, cv){ const h = winHash(cu, cv); return h > 0.85 ? '#cfe0ff' : h > 0.64 ? '#ffd877' : h > 0.42 ? '#ffc63c' : '#f0b45c'; }
 let CUR = null;                                      // {wall,trim,roof,door} mats for the house being drawn
 let WEAR = 0;                                        // 0..1 seeded weathering amount for the house being drawn (item 20)
-let SEASON = 'summer';                               // seeded per lot: summer | autumn | bare (item 28)
+let SEASON = 'summer';                               // one season for the whole page
+let PAGE_SEASON = 'summer';
+function pageSeasonFrom(seeds){
+  let h = 2166136261;
+  for (const s of seeds) h = Math.imul(h ^ (s >>> 0), 16777619);
+  return ['summer', 'summer', 'autumn', 'autumn', 'bare'][(h >>> 0) % 5];
+}
 
 /* a convex polygon face: draw only if its outward normal faces the viewer */
 function poly3(pts, mat, w, ref, shade){
@@ -1156,11 +1206,26 @@ function valleyStrips(pts, cuts){
 }
 /* ---------- lot layout: walk, drive, hedge, fence, trees (all placements constrained here) ---------- */
 const TREE_SPECIES = [
-  { h: [6, 8], r: [1.5, 2.1], col: ['#5c8a3c', '#6a9444'] },
-  { h: [9, 12], r: [2.2, 3.1], col: ['#4e7c38', '#5d8a42'] },
-  { h: [12, 15], r: [3.0, 4.0], col: ['#3f6e34', '#4e7d3c'] },
-  { h: [7, 12], r: [1.5, 2.3], col: ['#35603a', '#416e45'], conifer: true },   // evergreen conifer (mixed species, item 12)
+  { kind:'deciduous', h: [6, 8], r: [1.5, 2.1], col: ['#5c8a3c', '#6a9444'] },
+  { kind:'deciduous', h: [9, 12], r: [2.2, 3.1], col: ['#4e7c38', '#5d8a42'] },
+  { kind:'deciduous', h: [12, 15], r: [3.0, 4.0], col: ['#3f6e34', '#4e7d3c'] },
+  { kind:'conifer', h: [7, 12], r: [1.5, 2.3], col: ['#35603a', '#416e45'], conifer: true },
 ];
+const STYLE_TREES = {
+  spanish: [
+    { kind:'palm', h:[7, 11], r:[1.5, 2.3], col:['#2f6b34', '#3e7c40'] },
+    { kind:'liveoak', h:[6, 9], r:[3.2, 4.6], col:['#2f5e30', '#3d7040'] },
+  ],
+  coastal: [
+    { kind:'scrubpine', h:[3.5, 6.5], r:[1.0, 1.7], col:['#3a6840', '#4a7850'], conifer: true },
+    { kind:'scrub', h:[1.2, 2.0], r:[0.7, 1.15], col:['#6d8a48', '#7e9454'] },
+    { kind:'dune', h:[0.7, 1.25], r:[0.35, 0.6], col:['#c2b46a', '#a89858'] },
+  ],
+  prairie: [
+    { kind:'liveoak', h:[8, 13], r:[3.2, 4.6], col:['#4e7c38', '#5d8a42'] },
+    { kind:'deciduous', h:[10, 15], r:[2.4, 3.4], col:['#7aa454', '#8ab45e'] },
+  ],
+};
 function layoutSite(model){
   const b = model.blocks[0], door = model.doorU;
   const porch = model.porchKind !== 'none';
@@ -1226,23 +1291,46 @@ function layoutSite(model){
   const hitRoof = (x, y, rad) => roofs.some(r => x > r.x0 - rad && x < r.x1 + rad && y > r.y0 - rad && y < r.y1 + rad);
   model.treeSpots = [];
   const r2 = model.r2;
-  const cand = [[model.lotD - M(1.5), M(1.6)], [model.lotD - M(1.5), model.lotW - M(1.6)], [M(1.7), M(1.6)], [M(1.7), model.lotW - M(1.6)]];
+  const cand = [
+    [model.lotD - M(1.5), M(1.6)], [model.lotD - M(1.5), model.lotW - M(1.6)],
+    [M(1.7), M(1.6)], [M(1.7), model.lotW - M(1.6)],
+    [Math.min(model.lotD - M(1.3), b.x1 + M(2.4)), model.walk.y0 - M(1.7)],
+    [Math.min(model.lotD - M(1.3), b.x1 + M(2.4)), model.walk.y1 + M(1.7)],
+  ];
+  const treePool = STYLE_TREES[model.styleKey] || TREE_SPECIES;
   for (let i = 0; i < model.trees; i++){
-    const sp = TREE_SPECIES[Math.floor(r2() * TREE_SPECIES.length)];
-    const h = rRange(r2, sp.h[0], sp.h[1]), radM = rRange(r2, sp.r[0], sp.r[1]), rad = M(radM);
-    let x = cand[i % cand.length][0] + rRange(r2, -M(0.3), M(0.3));
-    let y = cand[i % cand.length][1] + rRange(r2, -M(0.3), M(0.3));
-    x = Math.max(rad + M(0.3), Math.min(model.lotD - rad - M(0.3), x));
-    y = Math.max(rad + M(0.3), Math.min(model.lotW - rad - M(0.3), y));
-    if (y > model.walk.y0 - rad * 0.4 && y < model.walk.y1 + rad * 0.4 && x > b.x1) continue;
-    if (model.drive && y > model.drive.y0 - rad * 0.4 && y < model.drive.y1 + rad * 0.4 && x > b.x0) continue;
-    if (hitRoof(x, y, rad)) continue;
-    model.treeSpots.push({ x, y, h, rad, col: rPick(r2, sp.col), conifer: !!sp.conifer, hitsRoof: hitRoof(x, y, rad * 0.92) });
+    const sp = treePool[Math.floor(r2() * treePool.length)];
+    const h = rRange(r2, sp.h[0], sp.h[1]);
+    let rad = M(rRange(r2, sp.r[0], sp.r[1]));
+    let x = cand[i % cand.length][0] + rRange(r2, -M(0.25), M(0.25));
+    let y = cand[i % cand.length][1] + rRange(r2, -M(0.25), M(0.25));
+    const fit = () => {
+      x = Math.max(rad + M(0.25), Math.min(model.lotD - rad - M(0.25), x));
+      y = Math.max(rad + M(0.25), Math.min(model.lotW - rad - M(0.25), y));
+    };
+    const blocked = () => hitRoof(x, y, rad * 0.82)
+      || (y > model.walk.y0 - rad * 0.35 && y < model.walk.y1 + rad * 0.35 && x > b.x1)
+      || (model.drive && y > model.drive.y0 - rad * 0.35 && y < model.drive.y1 + rad * 0.35 && x > b.x0);
+    const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+    let guard = 0;
+    fit();
+    while (blocked() && rad > M(0.42) && guard++ < 9){
+      rad *= 0.8;
+      x += Math.sign(x - cx || 1) * M(0.55);
+      y += Math.sign(y - cy || 1) * M(0.4);
+      fit();
+    }
+    if (blocked()) continue;
+    model.treeSpots.push({ x, y, h, rad, col: rPick(r2, sp.col), conifer: !!sp.conifer, kind: sp.kind || (sp.conifer ? 'conifer' : 'deciduous'), hitsRoof: false });
   }
   // Contact geometry the drawer is required to use. Porch x0 is the wall face.
   let py0, py1;
   if (!porch){ py0 = py1 = door; }
-  else if (extent === 'full' || extent === 'wrap'){ py0 = b.y0 + M(0.06); py1 = b.y1 - M(0.06); }
+  else if (extent === 'full' || extent === 'wrap'){
+    py0 = b.y0 + M(0.06); py1 = b.y1 - M(0.06);
+    if (model.turret){ const tg = turretGeom(model); py1 = Math.min(py1, tg.cy - tg.r - M(0.2)); }
+    if (py1 < py0 + M(1.4)) py1 = Math.min(b.y1 - M(0.2), py0 + M(1.4));
+  }
   else if (extent === 'stoop'){ py0 = door - M(0.72); py1 = door + M(0.72); }
   else {
     const pw = Math.max(M(2.4), Math.min(model.styleKey === 'craftsman' ? M(3.6) : M(2.8), Math.max(M(2.4), 2 * Math.min(door - (b.y0 + M(0.2)), (b.y1 - M(0.2)) - door))));
@@ -1267,8 +1355,12 @@ function layoutSite(model){
     model.shrubs.push({ x: sx, y, r: M(0.36 + (model.shrubs.length % 2) * 0.08) });
   }
   if (model.court){
-    const cx = Math.min(model.lotD - M(1.1), outer + M(1.35));
-    model.courtGeo = { x: cx, y0: Math.max(M(0.4), b.y0 - M(0.3)), y1: Math.min(model.lotW - M(0.4), b.y1 + M(0.5)), h: M(1.15), t: M(0.26), gap0: door - M(0.75), gap1: door + M(0.75) };
+    const xBack = outer + M(0.25);
+    const xFront = Math.min(model.lotD - M(1.7), outer + M(2.55));
+    model.courtGeo = {
+      x: xFront, xBack, y0: Math.max(M(0.45), b.y0 - M(0.1)), y1: Math.min(model.lotW - M(0.45), b.y1 + M(0.1)),
+      h: M(1.05), t: M(0.28), gap0: door - M(0.72), gap1: door + M(0.72),
+    };
   } else model.courtGeo = null;
 }
 /* ---------- roofs ----------
@@ -1277,6 +1369,53 @@ function layoutSite(model){
    Gable-end infill sits on the wall plane; the rake overhang is roof only, so no floating triangle. */
 // real ridge height above the eave (no cartoon exaggeration). Hip height comes from the SHORT span so
 // all four slopes share the pitch; gable/shed from the span perpendicular to the ridge.
+// Drop the part of a roof polygon that falls inside the turret so a hip rafter
+// cannot run from the ridge across the cone.
+function roofAvoidTurret(pts, cx, cy, rad){
+  const R2 = rad * rad;
+  const inside = p => (p[0] - cx) ** 2 + (p[1] - cy) ** 2 < R2 * 0.992;
+  const at = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const hits = (a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], fx = a[0] - cx, fy = a[1] - cy;
+    const A = dx * dx + dy * dy, B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - R2;
+    if (A < 1e-8) return [];
+    const disc = B * B - 4 * A * C;
+    if (disc < 0) return [];
+    const sd = Math.sqrt(disc);
+    return [(-B - sd) / (2 * A), (-B + sd) / (2 * A)].filter(t => t > 0.002 && t < 0.998).sort((p, q) => p - q);
+  };
+  const ang = p => Math.atan2(p[1] - cy, p[0] - cx);
+  const arc = (p0, p1) => {
+    let a0 = ang(p0), a1 = ang(p1), d = a1 - a0;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    const n = Math.max(3, Math.ceil(Math.abs(d) / (Math.PI / 7)));
+    const o = [];
+    for (let k = 1; k < n; k++){
+      const a = a0 + d * k / n;
+      o.push([cx + rad * Math.cos(a), cy + rad * Math.sin(a), p0[2] + (p1[2] - p0[2]) * (k / n)]);
+    }
+    return o;
+  };
+  const out = [];
+  for (let i = 0; i < pts.length; i++){
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const ts = hits(a, b), ai = inside(a), bi = inside(b);
+    if (!ai) out.push(a);
+    if (ts.length === 1) out.push(at(a, b, ts[0]));
+    else if (ts.length === 2){
+      const p0 = at(a, b, ts[0]), p1 = at(a, b, ts[1]);
+      out.push(p0, ...arc(p0, p1), p1);
+    } else if (ai && bi){
+      /* edge is inside the turret; drop it */
+    }
+  }
+  return out.filter((p, i, arr) => {
+    if (arr.length < 2) return true;
+    const q = arr[(i + 1) % arr.length];
+    return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 0.35;
+  });
+}
 function roofHeight(b){
   const t = Math.tan((b.pitchDeg || 20) * Math.PI / 180);
   if (b.roof === 'flat') return 2.8;
@@ -1318,7 +1457,12 @@ function drawCornice(b, model){
 function roofOf(b, model){
   const over = EAVE_OVER[b.eave] || 3.2, m = CUR.roof, z = b.z1;
   const peak = peakOf(b);
-  const x0 = b.x0 - over, x1 = b.x1 + over, y0 = b.y0 - over, y1 = b.y1 + over;
+  // A full or wrap porch IS the front overhang. Keeping the main eave out over it
+  // draws the ridge and hip rafters down onto the porch and turret roofs.
+  const porchFront = b.main && model.porchGeo && model.porchKind !== 'none' && model.porchKind !== 'stoop';
+  const overF = porchFront ? M(0.08) : over;
+  const overY1 = (b.main && model.turret) ? M(0.06) : over;
+  const x0 = b.x0 - over, x1 = b.x1 + overF, y0 = b.y0 - over, y1 = b.y1 + overY1;
   const ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, z];
   const fasMat = matOf(mix(m.d, '#000000', .12));                     // fascia follows the same sun as the walls
   const fas = fasMat.m;
@@ -1393,7 +1537,12 @@ function roofOf(b, model){
   };
   let s = '';
   const cuts = roofCuts(b, model.blocks || [b]);
-  const face = (pts, mat, w) => { const c = applyCuts(pts, cuts); return c.length >= 3 ? poly3(c, mat, w, ref) + valleyStrips(c, cuts) : ''; };
+  const face = (pts, mat, w) => {
+    let p = pts;
+    if (b.main && model.turret){ const tg = turretGeom(model); p = roofAvoidTurret(p, tg.cx, tg.cy, tg.r + M(0.02)); }
+    const c = applyCuts(p, cuts);
+    return c.length >= 3 ? poly3(c, mat, w, ref) + valleyStrips(c, cuts) : '';
+  };
   const endInside = (axis, val) => (model.blocks || []).some(o => {
     if (o === b) return false;
     if (axis === 'y') return val > o.y0 + M(0.2) && val < o.y1 - M(0.2) && Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0) > M(0.4);
@@ -1507,7 +1656,6 @@ function roofOf(b, model){
     for (const [pts] of faces) s += face(pts, CUR.roof, 1.3);
     s += fascia([x1, y0, z],[x1, y1, z]);                                                           // front eave fascia
     s += fascia([x0, y1, z],[x1, y1, z]);                                                           // left eave fascia
-    const rc = hg.axis === 'y' ? [[cx, y0 + inset, zp],[cx, y1 - inset, zp]] : [[x0 + inset, cy, zp],[x1 - inset, cy, zp]];
     // shingle courses on the viewer-facing slopes + the front end triangle
     if (hg.axis === 'y'){ const R0 = [cx, y0 + inset, zp], R1 = [cx, y1 - inset, zp];
       s += roofTex([x1, y0, z],[x1, y1, z], R0, R1) + roofTex([x0, y0, z],[x1, y0, z], R0, R0);
@@ -1518,12 +1666,11 @@ function roofOf(b, model){
     s += eaveShadow(PX(b.x1), b.y0, b.y1) + eaveShadow(PY(b.y1), b.x0, b.x1);                        // eave shadow on walls
     s += hg.axis === 'y' ? moss([x0, y1, z],[x1, y1, z],[cx, y1 - inset, zp],[cx, y1 - inset, zp],[0, 1, 1])
                          : moss([x0, y1, z],[x1, y1, z],[x0 + inset, cy, zp],[x1 - inset, cy, zp],[0, 1, 1]);   // moss on shaded left slope
-    s += ink(pd(rc, false), 1.1);                                                                   // ridge cap
     return s;
   }
   // gable
   if (b.ridge === 'y'){
-    const xm = (x0 + x1) / 2, zp = z + peak;
+    const xm = (b.x0 + b.x1) / 2, zp = z + peak;
     s += face([[x0, y0, z],[x0, y1, z],[xm, y1, zp],[xm, y0, zp]], CUR.roof, 1.4);
     s += face([[x1, y0, z],[x1, y1, z],[xm, y1, zp],[xm, y0, zp]], CUR.roof, 1.4);
     s += roofTex([x1, y0, z],[x1, y1, z],[xm, y0, zp],[xm, y1, zp]);
@@ -1536,9 +1683,8 @@ function roofOf(b, model){
     s += dripEdge([x1, y0, z],[x1, y1, z]);                                                 // metal drip at front eave
     s += eaveShadow(PX(b.x1), b.y0, b.y1);                                                  // eave shadow on front wall
     s += rtails(PX(x1 + .01), y0, y1, z - drop);                                            // craftsman rafter tails
-    s += ink(pd([[xm, y0, zp],[xm, y1, zp]], false), 1.1);                                  // ridge cap
   } else {
-    const ym = (y0 + y1) / 2, zp = z + peak;
+    const ym = (b.y0 + b.y1) / 2, zp = z + peak;
     s += face([[x0, y0, z],[x1, y0, z],[x1, ym, zp],[x0, ym, zp]], CUR.roof, 1.4);
     s += face([[x0, y1, z],[x1, y1, z],[x1, ym, zp],[x0, ym, zp]], CUR.roof, 1.4);
     s += roofTex([x0, y1, z],[x1, y1, z],[x0, ym, zp],[x1, ym, zp]);
@@ -1551,7 +1697,6 @@ function roofOf(b, model){
     s += dripEdge([x0, y1, z],[x1, y1, z]);                                                 // metal drip at left eave
     s += eaveShadow(PY(b.y1), b.x0, b.x1);                                                  // eave shadow on left wall
     s += rtails(PY(y1 + .01), x0, x1, z - drop);                                            // craftsman rafter tails
-    s += ink(pd([[x0, ym, zp],[x1, ym, zp]], false), 1.1);                                  // ridge cap
   }
   return s;
 }
@@ -1839,7 +1984,7 @@ function drawBlock(b, model, bi){
   const accMat = matN(model.pal.accent, .5), floorH = b.floorH || model.floorH;
   const skin = model.wallKind === 'brick' ? 'brick' : model.wallKind === 'stone' ? 'stone' : model.wallKind === 'shingle' ? 'shingle' : model.wallKind === 'stucco' ? 'stucco' : 'lap';
   const useBrick = skin === 'brick' || skin === 'stone' || skin === 'stucco';
-  if (bi === 0 && model.pilings) s += drawPilings(model, b);
+  if (model.pilings && !b.detached && !b.isGarage && b.z0 > GZ + M(0.25)) s += drawPilings(model, b);
   // walls
   s += box(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, CUR.wall, tone, 1.2);
   // texture + cool tint on shade faces (a cool cast); sun-bleaching on the LIT face (seeded wear)
@@ -1932,6 +2077,7 @@ function drawBlock(b, model, bi){
   // After the wall face: every sill and hood is a shaded box stuck to that face.
   for (const [host, u0, u1, z0, z1, depth] of protrude) s += projectBox(host, u0, u1, z0, z1, depth, CUR.trim);
   s += roofOf(b, model);
+  if (b.main && model.styleKey === 'spanish') s += missionParapet(b);
   if (b.main && model.cupola) s += drawCupola(b, model);
   if (b.main && model.roofVents) s += drawVents(b, model);
   if (b.main && model.chimneyRoof && model.chimneyKind !== 'none') s += drawChimney(model);
@@ -2014,18 +2160,30 @@ function drawPorch(model){
   const px0 = G.x0, px1 = G.x1, py0 = G.y0, py1 = G.y1;
   const deck = G.deckZ || (b.z0 + M(model.foundationM));
   const wallTop = b.z1;
-  const sill2 = model.floors >= 2 ? b.z0 + model.floorH + M(NORM_SILL) - M(0.15) : wallTop - M(0.12);
-  const beamZ = Math.max(deck + M(2.05), Math.min(deck + M(2.3), sill2));
+  const headroom = deck + M(2.15);
+  const underSoffit = wallTop - M(model.floors >= 2 ? 0.08 : 0.58);
+  const beamZ = Math.max(deck + M(1.95), Math.min(headroom, underSoffit));
   const refP = [(px0 + px1) / 2, pcy, deck];
   const deckMat = matN(model.wallKind === 'brick' || model.styleKey === 'spanish' ? '#cfc4b0' : '#cdbfa6', .5);
   let s = '';
   if (model.pilings){
-    s += box(px0, py0, deck - M(0.14), px1, py1, deck, deckMat, tone, 0.9);
-    const pier = M(0.22);
-    for (const py of [py0 + M(0.25), py1 - M(0.25)]) s += box(px1 - M(0.28), py - pier / 2, GZ, px1 - M(0.02), py + pier / 2, deck, matN('#e7e2d6', .4), tone, 0.55);
+    s += box(px0, py0, deck - M(0.16), px1, py1, deck, deckMat, tone, 0.9);
+    const pier = M(0.2);
+    const ny = Math.max(2, Math.round((py1 - py0) / M(2.2)));
+    for (let i = 0; i < 2; i++) for (let j = 0; j < ny; j++){
+      const x = px0 + (px1 - px0) * (i === 0 ? 0.18 : 0.82);
+      const y = py0 + (py1 - py0) * (ny === 1 ? 0.5 : j / (ny - 1));
+      s += box(x - pier / 2, y - pier / 2, GZ, x + pier / 2, y + pier / 2, deck - M(0.16), matN('#e7e2d6', .4), tone, 0.5);
+    }
   } else s += box(px0, py0, GZ, px1, py1, deck, deckMat, tone, 1.0);
   if (model.porchKind !== 'stoop') s += fill(pd(on(PX(b.x1 + 0.02), rectUV(py0, deck, py1, beamZ))), '#000000', 'opacity=".14"');
-  if (model.porchKind === 'stoop') return s;
+  if (model.porchKind === 'stoop'){
+    if (LIGHTSON && model.addons.includes('porch-light')){
+      const pool = on(PZ(GZ + 0.08), ellUV((px0 + px1) / 2, pcy, M(1.25), M(0.9), 14));
+      s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffd978', `opacity="${(0.55 * GLOW).toFixed(2)}"`)}</g>`;
+    }
+    return s;
+  }
   const postMat = matN(model.pal.trim, .4), stoneMat = matN('#9a8f7c', .5);
   const kind = model.porchKind === 'arcade' ? 'arcade' : (model.porchPosts || 'square');
   const pxp = px1 - M(0.18);
@@ -2037,7 +2195,7 @@ function drawPorch(model){
     if (nCol > 2 && Math.abs(y - pcy) < M(0.48)) continue;
     ys.push(y);
   }
-  const postBase = model.pilings ? GZ : deck;
+  const postBase = deck;
   for (const py of ys) s += columnAt(pxp, py, postBase, beamZ, kind, postMat, stoneMat);
   const railZ = deck + M(0.9), railM = matN(model.pal.trim, .35);
   const gap0 = pcy - M(0.55), gap1 = pcy + M(0.55);
@@ -2050,16 +2208,25 @@ function drawPorch(model){
     for (let i = 0; i <= nb; i++){ const y = a + (bq - a) * i / nb; s += rod([pxp, y, deck + M(0.12)], [pxp, y, railZ], M(0.016), railM, tone, 0.4); }
   }
   const oy0 = py0 - M(0.05), oy1 = py1 + M(0.05), ox1 = px1 + M(0.06);
+  const fasciaDrop = b.eave === 'wide' ? 3.4 : b.eave === 'deep' ? 2.8 : b.eave === 'medium' ? 2.2 : 1.8;
+  const zMeet = b.z1 - fasciaDrop;
+  const ledger = zW => box(b.x1 - M(0.04), oy0, zW - M(0.06), b.x1 + M(0.1), oy1, zW + M(0.05), CUR.trim, tone, 0.45);
   if (model.porchKind === 'gable' || model.porchKind === 'portico' || model.porchKind === 'hip'){
-    const rise = Math.min((oy1 - oy0) / 2 * Math.tan(20 * Math.PI / 180), M(0.7));
-    const ridgeZ = beamZ + rise;
-    s += poly3([[px0, oy0, beamZ],[ox1, oy0, beamZ],[ox1, pcy, ridgeZ],[px0, pcy, ridgeZ]], CUR.roof, 1.1, refP);
-    s += poly3([[px0, oy1, beamZ],[ox1, oy1, beamZ],[ox1, pcy, ridgeZ],[px0, pcy, ridgeZ]], CUR.roof, 1.1, refP);
-    s += poly3([[ox1, oy0, beamZ],[ox1, oy1, beamZ],[ox1, pcy, ridgeZ]], CUR.roof, 0.85, refP);
+    const rise = Math.min((oy1 - oy0) / 2 * Math.tan(14 * Math.PI / 180), M(0.42));
+    const zPeak = zMeet - M(0.02);
+    const zSide = zPeak - rise;
+    const zFrontPeak = zPeak - M(0.08);
+    const zFrontSide = zSide - M(0.08);
+    s += poly3([[px0, oy0, zSide],[ox1, oy0, zFrontSide],[ox1, pcy, zFrontPeak],[px0, pcy, zPeak]], CUR.roof, 0.9, refP);
+    s += poly3([[px0, oy1, zSide],[ox1, oy1, zFrontSide],[ox1, pcy, zFrontPeak],[px0, pcy, zPeak]], CUR.roof, 0.9, refP);
+    s += poly3([[ox1, oy0, zFrontSide],[ox1, oy1, zFrontSide],[ox1, pcy, zFrontPeak]], CUR.roof, 0.75, refP);
+    s += ledger(zPeak);
   } else {
-    const zW = beamZ + M(0.05), zF = beamZ - M(0.06);
-    s += poly3([[px0, oy0, zW],[px0, oy1, zW],[ox1, oy1, zF],[ox1, oy0, zF]], CUR.roof, 1.05, refP);
-    s += poly3([[ox1, oy0, zF],[ox1, oy1, zF],[ox1, oy1, zF - M(0.07)],[ox1, oy0, zF - M(0.07)]], matOf(mix(CUR.roof.d, '#000000', .12)), 0.65, refP);
+    const zW = zMeet;
+    const zF = zW - M(0.16);
+    s += poly3([[px0, oy0, zW],[px0, oy1, zW],[ox1, oy1, zF],[ox1, oy0, zF]], CUR.roof, 1.0, refP);
+    s += poly3([[ox1, oy0, zF],[ox1, oy1, zF],[ox1, oy1, zF - M(0.07)],[ox1, oy0, zF - M(0.07)]], matOf(mix(CUR.roof.d, '#000000', .12)), 0.6, refP);
+    s += ledger(zW);
   }
   if (model.porchKind === 'arcade' && facing([1, 0, 0])){
     for (let i = 0; i < ys.length - 1; i++){
@@ -2076,15 +2243,28 @@ function drawPorch(model){
     }
   }
   if (G.side){
+    const tg = model.turret ? turretGeom(model) : null;
+    const sx1 = tg ? Math.min(b.x1, tg.cx - tg.r - M(0.15)) : b.x1;
     const sy1 = b.y1 + (px1 - px0), sx0 = b.x0 + M(0.45);
-    s += box(sx0, b.y1, model.pilings ? deck - M(0.14) : GZ, b.x1, sy1, deck, deckMat, tone, 0.9);
-    s += columnAt((sx0 + b.x1) / 2, sy1 - M(0.16), postBase, beamZ, kind === 'arcade' ? 'square' : kind, postMat, stoneMat);
-    s += columnAt(sx0 + M(0.2), sy1 - M(0.16), postBase, beamZ, kind === 'arcade' ? 'square' : kind, postMat, stoneMat);
-    const zW = beamZ + M(0.04), zO = beamZ - M(0.05);
-    s += poly3([[sx0, b.y1, zW],[b.x1, b.y1, zW],[b.x1, sy1 + M(0.04), zO],[sx0, sy1 + M(0.04), zO]], CUR.roof, 1.0, refP);
-    s += rod([sx0 + M(0.2), sy1 - M(0.16), railZ], [(sx0 + b.x1) / 2, sy1 - M(0.16), railZ], M(0.03), railM, tone, 0.5);
+    if (sx1 - sx0 > M(1.1)){
+      s += box(sx0, b.y1, model.pilings ? deck - M(0.16) : GZ, sx1, sy1, deck, deckMat, tone, 0.9);
+      if (model.pilings){
+        const pier = M(0.2);
+        for (const x of [sx0 + M(0.35), (sx0 + sx1) / 2, sx1 - M(0.35)])
+          s += box(x - pier / 2, sy1 - M(0.45), GZ, x + pier / 2, sy1 - M(0.08), deck - M(0.16), matN('#e7e2d6', .4), tone, 0.5);
+      }
+      s += columnAt((sx0 + sx1) / 2, sy1 - M(0.16), postBase, beamZ, kind === 'arcade' ? 'square' : kind, postMat, stoneMat);
+      s += columnAt(sx0 + M(0.2), sy1 - M(0.16), postBase, beamZ, kind === 'arcade' ? 'square' : kind, postMat, stoneMat);
+      const zW = zMeet - M(0.02), zO = zW - M(0.1);
+      s += poly3([[sx0, b.y1, zW],[sx1, b.y1, zW],[sx1, sy1 + M(0.04), zO],[sx0, sy1 + M(0.04), zO]], CUR.roof, 1.0, refP);
+      s += rod([sx0 + M(0.2), sy1 - M(0.16), railZ], [(sx0 + sx1) / 2, sy1 - M(0.16), railZ], M(0.03), railM, tone, 0.5);
+    }
   }
   s += fill(pd(on(PX(b.x1 + 0.03), rectUV(oy0, beamZ - M(0.02), oy1, beamZ + M(0.08)))), nightHex('#d9d5cb', NT * 0.4));
+  if (LIGHTSON && model.addons.includes('porch-light')){
+    const pool = on(PZ(GZ + 0.08), ellUV((px0 + px1) / 2, pcy, M(1.7), M(1.15), 16));
+    s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffd978', `opacity="${(0.55 * GLOW).toFixed(2)}"`)}</g>`;
+  }
   return s;
 }
 
@@ -2118,61 +2298,89 @@ function drawOriel(model){
   s += box(x0, y0 - M(0.04), zHead - M(0.02), x1 + M(0.08), y1 + M(0.04), zHead + M(0.12), CUR.roof, tone, 0.5);
   return s;
 }
+function turretGeom(model){
+  const b = model.blocks[0], r = M(1.05);
+  return { b, r, cx: b.x1 - r * 0.42, cy: b.y1 - r * 0.42 };
+}
 function drawTurret(model){
   if (!model.turret) return '';
-  const b = model.blocks[0], r = M(1.15);
-  const cx = b.x1 - r * 0.15, cy = b.y1 - r * 0.15;
-  const z0 = b.z0 + model.floorH * 0.92, z1 = b.z1 + M(0.15), top = z1 + M(2.15);
-  let s = cyl(cx, cy, z0, z1, r, CUR.wall, tone, 1.1, 16);
-  const A = on(PZ(z1), ellUV(cx, cy, r + M(0.06), r + M(0.06), 16));
-  const B = on(PZ(top), ellUV(cx, cy, M(0.04), M(0.04), 16));
+  const { b, r, cx, cy } = turretGeom(model);
+  const zStone = b.z0 + M(Math.max(0.32, model.foundationM));
+  const zWall = b.z1 + M(0.05);
+  const top = zWall + M(1.7);
+  let s = cyl(cx, cy, GZ, zStone, r + M(0.07), matN('#9a9386', .5), tone, 1.0, 16);
+  s += cyl(cx, cy, zStone, zWall, r, CUR.wall, tone, 1.05, 16);
+  const A = on(PZ(zWall), ellUV(cx, cy, r + M(0.08), r + M(0.08), 16));
+  const B = on(PZ(top), ellUV(cx, cy, M(0.05), M(0.05), 16));
   s += loft(A, B, nr => tone(nr, CUR.roof)) + hullInk([...A, ...B], 1.0);
-  s += cyl(cx, cy, top, top + M(0.35), M(0.045), matN('#3a3a3a', .4), tone, 0.5, 8);
+  s += cyl(cx, cy, top, top + M(0.32), M(0.04), matN('#3a3a3a', .4), tone, 0.5, 8);
+  return s;
+}
+function missionParapet(b){
+  const y0 = b.y0 + M(0.02), y1 = b.y1 - M(0.02), z = b.z1 - M(0.04), n = 18;
+  const hAt = t => M(0.22) + M(1.15) * Math.pow(Math.sin(Math.PI * t), 0.85);
+  const edge = [];
+  for (let i = 0; i <= n; i++) edge.push([y0 + (y1 - y0) * (i / n), z + hAt(i / n)]);
+  const face = [[y0, z], ...edge, [y1, z]];
+  const xP = b.x1 + M(0.42);
+  let s = shape(on(PX(xP), face), tone([1, 0, 0], CUR.wall), 0.7);
+  s += poly3([[b.x1, y1, z],[xP, y1, z],[xP, y1, z + hAt(1)],[b.x1, y1, z + M(0.2)]], CUR.wall, 0.45, [xP, y1, z]);
+  for (let i = 0; i < n; i++){
+    const a = edge[i], c = edge[i + 1], up = M(0.08);
+    s += poly3(on(PX(xP + 0.04), [[a[0], a[1]], [c[0], c[1]], [c[0], c[1] + up], [a[0], a[1] + up]]), CUR.trim, 0.35, [xP, (y0 + y1) / 2, z + M(0.5)]);
+  }
   return s;
 }
 function courtParts(model){
   const C = model.courtGeo; if (!C) return [];
   const mat = matN(model.pal.wall, .7), h = C.h, t = C.t, parts = [];
+  const xF = C.x, xB = C.xBack != null ? C.xBack : C.x - M(1.8);
   const segs = [];
-  if (C.gap0 - C.y0 > M(0.4)) segs.push([C.y0, C.gap0]);
-  if (C.y1 - C.gap1 > M(0.4)) segs.push([C.gap1, C.y1]);
+  if (C.gap0 - C.y0 > M(0.35)) segs.push([C.y0, Math.min(C.gap0, C.y1)]);
+  if (C.y1 - C.gap1 > M(0.35)) segs.push([Math.max(C.gap1, C.y0), C.y1]);
   for (const [y0, y1] of segs){
-    let svg = box(C.x, y0, GZ, C.x + t, y1, GZ + h, mat, tone, 0.8);
-    if (facing([1, 0, 0])) svg += sidingOn(PX(C.x + t + 0.02), y0, GZ + M(0.05), y1, GZ + h - M(0.05), 'stucco');
-    parts.push({ at: [C.x, y0, GZ], svg });
+    let svg = box(xF, y0, GZ, xF + t, y1, GZ + h, mat, tone, 0.8);
+    if (facing([1, 0, 0])) svg += sidingOn(PX(xF + t + 0.02), y0, GZ + M(0.04), y1, GZ + h - M(0.04), 'stucco');
+    parts.push({ at: [Math.min(xB, xF), y0, GZ], svg });
   }
-  parts.push({ at: [C.x, C.y1 - t, GZ], svg: box(C.x, C.y1 - t, GZ, C.x + M(1.6), C.y1, GZ + h, mat, tone, 0.75) });
+  const ret = (y0, y1) => box(xB, y0, GZ, xF + t, y1, GZ + h, mat, tone, 0.7);
+  parts.push({ at: [xB, C.y0, GZ], svg: ret(C.y0, C.y0 + t) });
+  parts.push({ at: [xB, C.y1 - t, GZ], svg: ret(C.y1 - t, C.y1) });
   return parts;
 }
 function drawChimneyExt(model){
   const C = model.chimneyExt; if (!C) return '';
-  const top = roofPeak(model.blocks[0]) + M(model.styleKey === 'tudor' ? 1.5 : 0.9);
+  const rise = model.styleKey === 'tudor' ? 0.7 : 0.48;
+  const top = roofPeak(model.blocks[0]) + M(rise);
   const col = C.mat === 'stone' ? '#9a9386' : C.mat === 'stucco' ? model.pal.wall : '#8d4d3e';
   let s = box(C.x0, C.y0, C.z0, C.x1, C.y1, top, matN(col, .5), tone, 1.0);
-  if (facing([0, 1, 0])) s += sidingOn(PY(C.y1 + 0.02), C.x0 + M(0.05), C.z0 + M(0.4), C.x1 - M(0.05), top - M(0.3), C.mat === 'stucco' ? 'stucco' : C.mat === 'stone' ? 'stone' : 'brick');
-  s += box(C.x0 - M(0.06), C.y0 - M(0.04), top, C.x1 + M(0.06), C.y1 + M(0.08), top + M(0.18), matN('#6e6258', .45), tone, 0.6);
-  if (C.mat !== 'stucco') s += box((C.x0 + C.x1) / 2 - M(0.12), C.y1 - M(0.08), top + M(0.18), (C.x0 + C.x1) / 2 + M(0.12), C.y1 + M(0.16), top + M(0.55), matN('#b24b3a', .45), tone, 0.5);
+  if (facing([0, 1, 0])) s += sidingOn(PY(C.y1 + 0.02), C.x0 + M(0.04), C.z0 + M(0.3), C.x1 - M(0.04), top - M(0.2), C.mat === 'stucco' ? 'stucco' : C.mat === 'stone' ? 'stone' : 'brick');
+  s += box(C.x0 - M(0.05), C.y0 - M(0.04), top, C.x1 + M(0.05), C.y1 + M(0.06), top + M(0.14), matN('#6e6258', .45), tone, 0.55);
+  if (C.mat !== 'stucco') s += box((C.x0 + C.x1) / 2 - M(0.14), C.y1 - M(0.06), top + M(0.14), (C.x0 + C.x1) / 2 + M(0.14), C.y1 + M(0.12), top + M(0.38), matN('#b24b3a', .45), tone, 0.45);
   return s;
 }
 
 /* ---------- chimney: brick (textured) or metal (flue) ---------- */
 function drawChimney(model){
   const b = model.blocks[0];
-  const cx = b.x0 + (b.x1 - b.x0) * .36, cy = b.y0 + (b.y1 - b.y0) * .38;
-  const base = b.z1 + Math.min(roofHeight(b) * 0.25, M(0.4));
+  const alongX = b.roof === 'gable' && b.ridge === 'x';
+  const cx = alongX ? b.x0 + (b.x1 - b.x0) * 0.46 : (b.x0 + b.x1) / 2 - M(0.15);
+  const cy = alongX ? (b.y0 + b.y1) / 2 : b.y0 + (b.y1 - b.y0) * 0.34;
+  const peak = roofPeak(b);
+  const base = peak - M(0.42);
+  const half = M(0.36);
   if (model.chimneyKind === 'metal'){
-    const top = base + M(1.3);
-    return cyl(cx, cy, base, top, M(0.16), matN('#6b6f72', .5), tone, 0.9, 12)
-      + cyl(cx, cy, top, top + M(0.16), M(0.22), matN('#4e5255', .5), tone, 0.8, 12);
+    const top = peak + M(0.65);
+    return cyl(cx, cy, base, top, M(0.14), matN('#6b6f72', .5), tone, 0.9, 12)
+      + cyl(cx, cy, top, top + M(0.12), M(0.18), matN('#4e5255', .5), tone, 0.8, 12);
   }
-  const tall = model.styleKey === 'queen' || model.styleKey === 'colonial';
-  const top = base + M(tall ? 1.7 : 1.15);
+  const top = peak + M(0.82);
   const col = model.chimneyKind === 'stone' ? '#9a9386' : model.chimneyKind === 'stucco' ? model.pal.wall : '#9a6a56';
   const skin = model.chimneyKind === 'stone' ? 'stone' : model.chimneyKind === 'stucco' ? 'stucco' : 'brick';
-  let s = box(cx - M(0.38), cy - M(0.38), base, cx + M(0.38), cy + M(0.38), top, matN(col, .5), tone, 0.9);
-  if (facing([1, 0, 0])) s += sidingOn(PX(cx + M(0.39)), cy - M(0.3), base + M(0.2), cy + M(0.3), top - M(0.15), skin);
-  s += box(cx - M(0.46), cy - M(0.46), top, cx + M(0.46), cy + M(0.46), top + M(0.16), matN('#6e6258', .45), tone, 0.7);
-  if (skin === 'brick') s += box(cx - M(0.16), cy - M(0.16), top + M(0.16), cx + M(0.16), cy + M(0.16), top + M(0.55), matN('#b24b3a', .45), tone, 0.6);
+  let s = box(cx - half, cy - half, base, cx + half, cy + half, top, matN(col, .5), tone, 0.85);
+  if (facing([1, 0, 0])) s += sidingOn(PX(cx + half + 0.02), cy - half + M(0.06), base + M(0.15), cy + half - M(0.06), top - M(0.1), skin);
+  s += box(cx - half - M(0.06), cy - half - M(0.06), top, cx + half + M(0.06), cy + half + M(0.06), top + M(0.12), matN('#6e6258', .45), tone, 0.6);
+  if (skin === 'brick') s += box(cx - M(0.12), cy - M(0.12), top + M(0.12), cx + M(0.12), cy + M(0.12), top + M(0.34), matN('#b24b3a', .45), tone, 0.5);
   return s;
 }
 function drawSteps(model){
@@ -2181,15 +2389,20 @@ function drawSteps(model){
   const n = Math.max(2, boxS.n || 2);
   let s = '';
   const run = Math.max(M(0.4), boxS.x1 - boxS.x0);
+  const tread = matN('#c2b8a4', .5), stringer = matN('#8d8374', .5);
+  const yIn = M(0.06);
+  for (const y of [boxS.y0 + yIn, boxS.y1 - yIn - M(0.05)]){
+    s += rod([boxS.x0, y, top - M(0.02)], [boxS.x1, y, GZ + M(0.04)], M(0.045), stringer, tone, 0.7);
+  }
   for (let k = 0; k < n; k++){
     const xA = boxS.x0 + run * k / n;
-    const xB = boxS.x0 + run * (k + 1) / n;
+    const xB = xA + Math.min(M(0.28), run / n * 0.9);
     const zTop = GZ + (top - GZ) * (n - k) / n;
-    s += box(xA, boxS.y0, GZ, xB + 0.15, boxS.y1, Math.max(GZ + M(0.06), zTop), matN('#b9b1a0', .5), tone, 0.65);
+    s += box(xA, boxS.y0 + M(0.02), zTop - M(0.045), xB, boxS.y1 - M(0.02), zTop, tread, tone, 0.45);
   }
-  if (top - GZ > M(0.4)){
+  if (top - GZ > M(0.45)){
     const railM = matN('#9a9ea1', .45);
-    for (const yc of [boxS.y0, boxS.y1]) s += rod([boxS.x0, yc, top + M(0.82)], [boxS.x1, yc, GZ + M(0.85)], M(0.032), railM, tone, 0.6);
+    for (const yc of [boxS.y0, boxS.y1]) s += rod([boxS.x0, yc, top + M(0.82)], [boxS.x1, yc, GZ + M(0.9)], M(0.028), railM, tone, 0.55);
   }
   return s;
 }
@@ -2202,7 +2415,9 @@ function dormerParts(model){
   const hip = main.roof === 'hip' && hipGeom(main).axis === 'y';
   if (!dl.length || !((main.roof === 'gable' && main.ridge === 'y') || hip)) return parts;
   const over = EAVE_OVER[main.eave] || M(0.4);
-  const xE = main.x1 + over, xR = hip ? ((main.x0 - over) + xE) / 2 : (main.x0 + main.x1) / 2;
+  const porchFront = model.porchGeo && model.porchKind !== 'none' && model.porchKind !== 'stoop';
+  const overF = porchFront ? M(0.08) : over;
+  const xE = main.x1 + overF, xR = hip ? ((main.x0 - over) + (main.x1 + overF)) / 2 : (main.x0 + main.x1) / 2;
   const zE = main.z1, zR = roofPeak(main), span = xR - xE;
   if (!(span < -1)) return parts;
   const zAt = x => zE + (zR - zE) * ((x - xE) / span);
@@ -2216,8 +2431,16 @@ function dormerParts(model){
     let svg = poly3([[xF, yL, zF],[xF, yR, zF],[xF, yR, top],[xF, yL, top]], CUR.wall, 0.9, refL);
     svg += poly3([[xF, yL, zF],[xB, yL, zB],[xF, yL, top]], CUR.wall, 0.75, refL);
     svg += poly3([[xF, yR, zF],[xB, yR, zB],[xF, yR, top]], CUR.wall, 0.75, refL);
-    // shed cap runs back into the slope and stays under the ridge — no second gable floating above it
-    svg += poly3([[xF, yL, top],[xF, yR, top],[xB, yR, zB + M(0.04)],[xB, yL, zB + M(0.04)]], CUR.roof, 0.85, refL);
+    if (model.styleKey === 'foursquare'){
+      const pk = Math.min(top + M(0.4), zR - M(0.18));
+      const mx = (xF + xB) / 2;
+      svg += poly3([[xF, yL, top],[xF, yR, top],[mx, cy, pk]], CUR.roof, 0.8, refL);
+      svg += poly3([[xF, yL, top],[xB, yL, zB],[mx, cy, pk]], CUR.roof, 0.75, refL);
+      svg += poly3([[xF, yR, top],[xB, yR, zB],[mx, cy, pk]], CUR.roof, 0.75, refL);
+      svg += poly3([[xB, yL, zB],[xB, yR, zB],[mx, cy, pk]], CUR.roof, 0.7, refL);
+    } else {
+      svg += poly3([[xF, yL, top],[xF, yR, top],[xB, yR, zB + M(0.04)],[xB, yL, zB + M(0.04)]], CUR.roof, 0.85, refL);
+    }
     const hh = Math.min(M(0.38), (top - zF) * 0.32), hw = Math.min(M(0.32), hy * 0.62);
     svg += windowOn(PX(xF + 0.02), [1, 0, 0], cy, zF + (top - zF) * 0.52, hw, hh, w.type, w.muntins, { host: { axis:'x', face: xF, sign: 1 }, hood: false });
     parts.push({ at: [Math.min(xF, xB), Math.min(yL, yR), GZ], svg });
@@ -2228,14 +2451,42 @@ function dormerParts(model){
 /* ---------- trees: species height 6–15 m. Anchor at grade so a canopy cannot sort on top of a roof. ---------- */
 function treePart(t){
   const { x, y, h, rad } = t;
+  const kind = t.kind || (t.conifer ? 'conifer' : 'deciduous');
   const topZ = GZ + M(h);
-  // seeded season recolours / bares deciduous trees; conifers stay evergreen (item 28)
+  const evergreen = kind === 'palm' || kind === 'liveoak' || kind === 'scrub' || kind === 'dune' || kind === 'scrubpine' || kind === 'conifer' || t.conifer;
   const autumnPal = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24'];
-  const col = (SEASON === 'autumn' && !t.conifer) ? autumnPal[Math.floor(winHash(x, y) * autumnPal.length)] : t.col;
-  const canopyM = matN(col, 0.85);   // canopy cools into night like the walls (item 22)
-  // mulch ring at the base (planting bed, item 12)
-  const bed = on(PZ(GZ + 0.05), ellUV(x, y, rad * 0.6 + M(0.4), rad * 0.6 + M(0.3), 14));
-  if (SEASON === 'bare' && !t.conifer){
+  const col = (SEASON === 'autumn' && !evergreen) ? autumnPal[Math.floor(winHash(x, y) * autumnPal.length)] : t.col;
+  const canopyM = matN(col, 0.85);
+  const bed = on(PZ(GZ + 0.05), ellUV(x, y, rad * 0.55 + M(0.25), rad * 0.5 + M(0.2), 12));
+  if (kind === 'dune'){
+    let svg = '';
+    for (let k = 0; k < 6; k++){
+      const a = k / 6 * Math.PI * 2;
+      const bx = x + Math.cos(a) * rad * 0.85, by = y + Math.sin(a) * rad * 0.7;
+      svg += rod([x, y, GZ], [bx, by, GZ + M(h * (0.7 + 0.3 * winHash(x + k, y)))], M(0.018), canopyM, tone, 0.4);
+    }
+    return { at: [x - rad, y - rad, GZ], svg };
+  }
+  if (kind === 'scrub'){
+    const hZ = GZ + M(h);
+    const A = on(PZ(GZ), ellUV(x, y, rad * 0.75, rad * 0.6, 12));
+    const B = on(PZ(GZ + M(h) * 0.62), ellUV(x, y, rad, rad * 0.82, 12));
+    const C = on(PZ(hZ), ellUV(x, y, rad * 0.28, rad * 0.22, 12));
+    const svg = loft(A, B, nr => tone(nr, canopyM)) + loft(B, C, nr => tone(nr, canopyM)) + fill(pd(C), tone([0, 0, 1], canopyM)) + hullInk([...A, ...B, ...C], 0.9);
+    return { at: [x - rad, y - rad, GZ], svg };
+  }
+  if (kind === 'palm'){
+    const trunkTop = GZ + M(h * 0.78);
+    let svg = rod([x, y, GZ], [x, y, trunkTop], M(0.11), matN('#8a6a42', .5), tone, 0.85);
+    for (let k = 0; k < 8; k++){
+      const a = k / 8 * Math.PI * 2;
+      const bx = x + Math.cos(a) * rad, by = y + Math.sin(a) * rad * 0.85;
+      svg += rod([x, y, trunkTop], [bx, by, trunkTop - M(0.15) + Math.sin(a * 2) * M(0.12)], M(0.03), canopyM, tone, 0.55);
+    }
+    svg += fill(pd(on(PZ(trunkTop + M(0.02)), ellUV(x, y, M(0.22), M(0.18), 8))), tone([0, 0, 1], canopyM));
+    return { at: [x - rad, y - rad, GZ], svg };
+  }
+  if (SEASON === 'bare' && !evergreen){
     const trunkTop = GZ + M(h * 0.5), bm = matN('#6e5438', .5);
     let svg = fill(pd(bed), matN('#5a4532', .5).l) + ink(pd(bed, false), 0.35);
     svg += rod([x, y, GZ], [x, y, trunkTop], M(0.1) * Math.sqrt(h / 8), bm, tone, 1.0);
@@ -2243,7 +2494,7 @@ function treePart(t){
       svg += rod([x, y, trunkTop], [bx, by, bz], M(0.05) * Math.sqrt(h / 8), bm, tone, 0.8); }
     return { at: [x - rad, y - rad, GZ], svg };
   }
-  if (t.conifer){
+  if (kind === 'conifer' || kind === 'scrubpine' || t.conifer){
     let svg = fill(pd(bed), matN('#5a4532', .5).l) + ink(pd(bed, false), 0.35);
     svg += rod([x, y, GZ], [x, y, GZ + M(h * 0.2)], M(0.09) * Math.sqrt(h / 8), matN('#7a5a3c', .5), tone, 1.0);
     const base = GZ + M(h * 0.14), tiers = 4;
@@ -2254,11 +2505,13 @@ function treePart(t){
     svg += fill(pd(on(PZ(topZ + 0.02), ellUV(x, y, M(0.18), M(0.18), 8))), tone([0, 0, 1], canopyM));
     return { at: [x - rad, y - rad, GZ], svg };
   }
-  const trunkTop = GZ + M(h * 0.38);
+  const trunkTop = GZ + M(kind === 'liveoak' ? Math.max(1.3, h * 0.2) : h * 0.38);
+  const prof = kind === 'liveoak'
+    ? [[0, 0.55], [0.2, 1], [0.5, 0.95], [0.78, 0.55], [1, 0.15]]
+    : [[0, 0.35], [0.18, 0.85], [0.45, 1], [0.72, 0.7], [1, 0.12]];
   let svg = fill(pd(bed), matN('#5a4532', .5).l) + ink(pd(bed, false), 0.35);
   svg += rod([x, y, GZ], [x, y, trunkTop], M(0.11) * Math.sqrt(h / 8), matN('#7a5a3c', .5), tone, 1.0);
-  const prof = [[0, 0.35], [0.18, 0.85], [0.45, 1], [0.72, 0.7], [1, 0.12]];
-  const rings = prof.map(([fz, fr]) => on(PZ(trunkTop + (topZ - trunkTop) * fz), ellUV(x, y, rad * fr, rad * fr, 14)));
+  const rings = prof.map(([fz, fr]) => on(PZ(trunkTop + (topZ - trunkTop) * fz), ellUV(x, y, rad * fr, rad * (kind === 'liveoak' ? fr * 0.72 : fr), 14)));
   for (let i = 0; i < rings.length - 1; i++) svg += loft(rings[i], rings[i + 1], nr => tone(nr, canopyM));
   svg += fill(pd(rings[rings.length - 1]), tone([0, 0, 1], canopyM)) + hullInk(rings.flat(), 1.6);
   return { at: [x - rad, y - rad, GZ], svg };
@@ -2314,18 +2567,18 @@ function shrubParts(model){
   }
   return parts;
 }
-function mailboxPart(model, treeSpots){
-  const post = GZ + 13;
-  // candidate posts along the front edge (avoiding the centred path); pick the one farthest, on screen, from any tree
-  const cands = [0.18, 0.34, 0.66, 0.82].map(fr => [model.lotD - 4, model.lotW * fr]);
-  const spots = treeSpots || [];
-  const score = c => Math.min(1e9, ...spots.map(t => {
-    const tx = t.x != null ? t.x : t[0], ty = t.y != null ? t.y : t[1], th = t.h != null ? M(t.h) : M(8);
-    const A = P(c[0], c[1], GZ), B = P(tx, ty, GZ + th * 0.55);
-    return Math.hypot(A[0] - B[0], A[1] - B[1]);
-  }));
-  cands.sort((a, b) => score(b) - score(a));
-  const x = cands[0][0], y = cands[0][1];
+function mailboxPart(model){
+  const post = GZ + M(1.15);
+  const walk = model.walk, drive = model.drive, C = model.courtGeo;
+  let x = model.lotD - M(0.55);
+  if (C) x = Math.max(x, C.x + (C.t || M(0.28)) + M(0.45));
+  x = Math.min(model.lotD - M(0.32), Math.max(M(0.4), x));
+  const inDrive = y => !!(drive && y > drive.y0 - M(0.35) && y < drive.y1 + M(0.35));
+  let y = walk.y1 + M(0.62);
+  if (inDrive(y)) y = walk.y0 - M(0.62);
+  if (inDrive(y)) y = walk.y1 + M(0.62);
+  y = Math.max(M(0.4), Math.min(model.lotW - M(0.4), y));
+  if (y > walk.y0 - M(0.2) && y < walk.y1 + M(0.2)) y = Math.min(model.lotW - M(0.4), walk.y1 + M(0.62));
   let svg = rod([x, y, GZ], [x, y, post], 1.2, matN('#8a6b47', .5), tone, 1);
   svg += box(x - 2, y - 3.5, post, x + 3, y + 3.5, post + 5, matN(model.pal.door, .5), tone, 1.1);
   svg += fill(pd(on(PX(x + 3.01), ellUV(y, post + 2.5, 2.4, 2.4, 10))), tone([1,0,0], matN(model.pal.door, .5)));
@@ -2362,7 +2615,7 @@ function houseShadow(model){
 function drawHouse(model){
   CUR = { wall: matN(model.pal.wall, 1), trim: matN(model.pal.trim, 1), roof: matN(model.pal.roof, 1), door: matN(model.pal.door, 1) };
   WEAR = model.wear || 0;
-  SEASON = model.season || 'summer';
+  SEASON = PAGE_SEASON || model.season || 'summer';
   // light weathering: older styles read slightly faded (desaturated toward a warm grey)
   if (!NIGHT && (model.styleKey === 'colonial' || model.styleKey === 'cape')){
     const fade = m => ({ l: mix(m.l, '#8c887f', .1), m: mix(m.m, '#8c887f', .1), d: mix(m.d, '#8c887f', .1) });
@@ -2371,8 +2624,21 @@ function drawHouse(model){
   let s = '';
   // lawn, then the flat driveway/path, THEN the shadows (so they multiply-darken grass AND driveway)
   // lawn cools/darkens into night like the walls (item 22)
-  const lawn = matN('#8bbf63', .95);
+  const coastalLot = model.styleKey === 'coastal';
+  const dayGround = coastalLot ? '#e0cfa6' : '#8bbf63';
+  const nightGround = coastalLot ? '#241c14' : '#141c12';
+  const lawn = matOf(mix(dayGround, nightGround, clamp01(NT * 0.84)));
   s += board(0, 0, model.lotD, model.lotW, GZ, 6, lawn);
+  if (coastalLot){
+    const speckle = mulberry32((model.seed ^ 0xd00e) >>> 0);
+    const mark = mix('#cbb892', '#3a3224', clamp01(NT * 0.84));
+    let g = '';
+    for (let i = 0; i < 20; i++){
+      const x = speckle() * model.lotD, y = speckle() * model.lotW;
+      g += pd(on(PZ(GZ + 0.22), ellUV(x, y, M(0.35 + speckle() * 0.85), M(0.22 + speckle() * 0.4), 8)));
+    }
+    s += `<path d="${g}" fill="${mark}" opacity="0.42"/>`;
+  }
   // cut-earth lot edge: soil strata on the two exposed slab faces (item 15)
   const soil = ['#8a6f4e', '#796044', '#6a5339', '#5a4631'], nb = soil.length;
   const earth = (plane, u0, u1) => { let t = ''; for (let k = 0; k < nb; k++){ const z0 = GZ * (1 - (k + 1) / nb), z1 = GZ * (1 - k / nb); t += fill(pd(on(plane, rectUV(u0, z0, u1, z1))), matN(soil[k], .5).m); } return t; };
@@ -2414,15 +2680,15 @@ function drawHouse(model){
     far(host.x1, y - w / 2, host.x1 + proj, y + w / 2, drawOriel(model));
   }
   if (model.turret){
-    const b = model.blocks[0], r = M(1.15), cx = b.x1 - r * 0.15, cy = b.y1 - r * 0.15;
-    far(cx - r, cy - r, cx + r, cy + r, drawTurret(model));
+    const tg = turretGeom(model);
+    far(tg.cx - tg.r, tg.cy - tg.r, tg.cx + tg.r, tg.cy + tg.r, drawTurret(model));
   }
   if (model.chimneyExt){ const C = model.chimneyExt; far(C.x0, C.y0, C.x1, C.y1, drawChimneyExt(model)); }
   for (const d of dormerParts(model)) if (d.svg) parts.push({ at: d.at, svg: inked(d.svg) });
   for (const c of courtParts(model)) parts.push({ at: c.at, svg: inked(c.svg) });
 
-  const walkP = flatPart(model.walk, nightHex('#cdbfa0', NT * 0.5), rawShadow);
-  const driveP = model.drive ? flatPart(model.drive, nightHex('#7c7f82', NT * 0.55), rawShadow) : null;
+  const walkP = flatPart(model.walk, mix('#cdbfa0', '#2a261e', clamp01(NT * 0.78)), rawShadow);
+  const driveP = model.drive ? flatPart(model.drive, mix('#7c7f82', '#1c1e22', clamp01(NT * 0.78)), rawShadow) : null;
   if (walkP) parts.push(walkP);
   if (driveP) parts.push(driveP);
   for (const fp of fenceParts(model)) parts.push(fp);
@@ -2496,7 +2762,6 @@ function conflict(a, b){ const ma = buildHouse(a), mb = buildHouse(b); return ma
 function styleLabel(model){
   let s = STYLE_LABEL[model.styleKey] || model.styleKey;
   if (model.pilings) s += ' · on pilings';
-  else if (model.cottage) s += ' · cottage';
   else if (model.styleKey === 'foursquare' && model.floors === 1) s += ' · bungalow';
   return s;
 }
@@ -2552,7 +2817,7 @@ function renderHouse(i){
   card.querySelector('.style').textContent = styleLabel(model);
   const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
 }
-function renderAll(){ setTime(TIME); for (let i = 0; i < cardN; i++) renderHouse(i); }
+function renderAll(){ PAGE_SEASON = pageSeasonFrom(houses); setTime(TIME); for (let i = 0; i < cardN; i++) renderHouse(i); }
 
 function boot(){
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
