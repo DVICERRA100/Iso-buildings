@@ -510,6 +510,7 @@ const NIGHTBLUE = '#222c46';
 let TIMEH = 13;            // hours, 5..23
 let NIGHTAMT = 0;         // 0 full day .. 1 full night
 let GLOW = 0;             // window-glow amount (ramps with darkness)
+let PORCHGLOW = 0;        // eased 0..1 entry-lamp intensity (fades on at dusk, off at dawn)
 let SUN = { az: 110, elev: 55 }, SHK = 0.85;   // SHK = horizontal/vertical light ratio (shadow rake)
 // keyframed sky [top,bottom] over the day
 const SKY = [
@@ -542,7 +543,8 @@ function setTime(t){
   // civil-twilight fade: full day when elev>9, full night when elev<-6
   NIGHTAMT = 1 - clamp((elev + 6) / 15, 0, 1);
   GLOW = NIGHTAMT;
-  SUNWARM = clamp((0.8 - elev / 64) / 0.8, 0, 1) * (1 - NIGHTAMT);   // warm rake near sunrise/sunset (item 23)
+  { const t = clamp((NIGHTAMT - 0.12) / 0.34, 0, 1); PORCHGLOW = t * t * (3 - 2 * t); }   // entry lamps ease on through dusk
+  SUNWARM = clamp((0.8 - elev / 64) / 0.8, 0, 1) * (1 - NIGHTAMT) * WARM_WX;   // warm rake near sunrise/sunset (item 23); killed under overcast/fog/rain/snow
   const eUse = Math.max(elev, 6);                     // keep a low grazing light after dusk for form
   SUN = { az, elev: eUse };
   SHK = clamp(1 / Math.tan(eUse * PI / 180), 0.42, 2.7);   // raking ratio (==0.85 near houses' default)
@@ -558,6 +560,77 @@ const COOL = '#2b3442';
 const nightHex = hex => NIGHTAMT <= 0 ? hex : mix(mix(hex, '#000000', 0.46 * NIGHTAMT), COOL, 0.14 * NIGHTAMT);
 function amb(m){ if (NIGHTAMT <= 0) return m; return { l: nightHex(m.l), m: nightHex(m.m), d: nightHex(m.d) }; }
 const cmat = hex => amb(matOf(hex));
+
+/* ---------- season + weather + animation clock (shared foundation, round 10) ----------
+   One SEASON and one WEATHER per page, both seeded from all the lot seeds so ground,
+   foliage, roofs and sky move together. ?season= / ?weather= override them for screenshots
+   only. CLOCK is the single animation clock (seconds); every bit of motion derives from
+   CLOCK + seed, and anything that moves is re-sorted each frame (drawCivic rebuilds + sorts). */
+let PAGE_SEASON = 'summer', PAGE_WEATHER = 'clear';
+let SEASON_OVR = null, WEATHER_OVR = null;
+let SHADOW_WX = 1, WARM_WX = 1, HAZE_WX = 0;
+let CLOCK = 0;
+let PLAYING = false;                                 // time-lapse play state
+const SEASON_POOL = ['spring', 'summer', 'summer', 'autumn', 'autumn', 'winter'];
+function pickSeason(seeds){
+  let h = 2166136261;
+  for (const s of seeds) h = Math.imul(h ^ (s >>> 0), 16777619);
+  return SEASON_POOL[(h >>> 0) % SEASON_POOL.length];
+}
+function weatherPool(season){
+  if (season === 'winter') return ['clear', 'overcast', 'fog', 'snow', 'snow', 'overcast'];
+  if (season === 'autumn') return ['clear', 'overcast', 'fog', 'rain', 'leaves', 'leaves'];
+  return ['clear', 'clear', 'overcast', 'fog', 'rain'];
+}
+function pickWeather(seeds, season){
+  let h = 0x811c9dc5;
+  for (let i = 0; i < season.length; i++) h = Math.imul(h ^ season.charCodeAt(i), 16777619);
+  for (const s of seeds) h = Math.imul(h ^ (s >>> 0), 16777619);
+  const pool = weatherPool(season);
+  return pool[(h >>> 0) % pool.length];
+}
+const WX = {
+  clear:    { grey: '#c3c6cc', skyGrey: 0,    skyLift: 0,     ground: null,      groundMix: 0,    shadow: 1,    warm: 1,   haze: 0    },
+  overcast: { grey: '#c3c6cc', skyGrey: 0.55, skyLift: 0.10,  ground: '#8f9488', groundMix: 0.24, shadow: 0.34, warm: 0,   haze: 0    },
+  fog:      { grey: '#cfd2d4', skyGrey: 0.72, skyLift: 0.30,  ground: '#bcbeb4', groundMix: 0.34, shadow: 0.18, warm: 0,   haze: 0.52 },
+  rain:     { grey: '#6f757e', skyGrey: 0.52, skyLift: -0.08, ground: '#59655a', groundMix: 0.34, shadow: 0.22, warm: 0,   haze: 0.16 },
+  snow:     { grey: '#c9ced4', skyGrey: 0.42, skyLift: 0.16,  ground: '#e9eef2', groundMix: 0.80, shadow: 0.32, warm: 0.2, haze: 0.12 },
+  leaves:   { grey: '#c3c6cc', skyGrey: 0.08, skyLift: 0.02,  ground: '#b08a4a', groundMix: 0.20, shadow: 0.9,  warm: 1,   haze: 0    },
+};
+function wxOf(){ return WX[PAGE_WEATHER] || WX.clear; }
+// direct-sun cloud-shadow strength per weather (drifting puddles of shade); diffuse skies have none
+const CLOUD_BY_WX = { clear: 1, leaves: 0.9, overcast: 0.3, fog: 0.15, rain: 0, snow: 0.18 };
+let WIND = [1, 0.35], CLOUD_STR = 1;                 // gentle page wind (drives clouds, smoke, sway bias)
+let SNOWING = false, RAINING = false, LEAVESW = false;
+const SNOWMAT = { l: '#f3f7fb', m: '#e4ebf1', d: '#ccd6de' };   // fallen-snow material (shaded like any face)
+function computeAtmo(seeds){
+  PAGE_SEASON = SEASON_OVR || pickSeason(seeds);
+  PAGE_WEATHER = WEATHER_OVR || pickWeather(seeds, PAGE_SEASON);
+  SNOWING = PAGE_WEATHER === 'snow'; RAINING = PAGE_WEATHER === 'rain'; LEAVESW = PAGE_WEATHER === 'leaves';
+  const p = wxOf(); SHADOW_WX = p.shadow; WARM_WX = p.warm; HAZE_WX = p.haze;
+  CLOUD_STR = CLOUD_BY_WX[PAGE_WEATHER] != null ? CLOUD_BY_WX[PAGE_WEATHER] : 1;
+  let h = 2166136261; for (const s of seeds) h = Math.imul(h ^ (s >>> 0), 16777619);
+  const ang = ((h >>> 0) % 360) * Math.PI / 180;
+  WIND = [Math.cos(ang) * 0.9 + 0.4, Math.sin(ang) * 0.5 + 0.2];
+}
+function wxSky(top, bot){
+  const p = wxOf(); if (!p.skyGrey && !p.skyLift) return [top, bot];
+  const dayK = 1 - NIGHTAMT * 0.55;
+  const adj = hex => { let c = mix(hex, p.grey, p.skyGrey * dayK);
+    if (p.skyLift > 0) c = mix(c, '#eef1f4', p.skyLift * dayK);
+    else if (p.skyLift < 0) c = mix(c, '#1b1f27', -p.skyLift * dayK);
+    return c; };
+  return [adj(top), adj(bot)];
+}
+function wxGround(hex){ const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
+// roofs move with the weather too (foundation tint; fallen-snow / wet-sheen geometry is a later chunk)
+function wxRoof(m){
+  const w = PAGE_WEATHER, t = (c, to, k) => mix(c, to, k);
+  if (w === 'snow') return { l: t(m.l, '#e4eaee', 0.42), m: t(m.m, '#d8dfe4', 0.38), d: t(m.d, '#cdd4da', 0.30) };
+  if (w === 'rain') return { l: t(m.l, '#2b3038', 0.22), m: t(m.m, '#2b3038', 0.20), d: t(m.d, '#20252c', 0.20) };
+  if (w === 'overcast' || w === 'fog') return { l: t(m.l, '#9a9d9a', 0.18), m: t(m.m, '#9a9d9a', 0.16), d: t(m.d, '#8f928f', 0.14) };
+  return m;
+}
 
 /* ---------- convex face, drawn only when it faces the viewer (like houses' poly3) ---------- */
 function poly3(pts, mat, w, ref, shade){
@@ -774,6 +847,37 @@ function valleyStrips(pts, cuts){
 }
 
 /* ---------- roofs: flat (parapet + deck), low hip, church gable ---------- */
+// fallen snow on one roof slope: a snow blanket shaded by the slope normal, a wavy eave lip and short
+// icicles. Only on visible, not-too-steep slopes. Follows the roof plane (engine primitive).
+function snowFace(c, ref){
+  if (!SNOWING || !c || c.length < 3) return '';
+  let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
+  if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
+  if (n[2] < 0.1) return '';
+  const cov = clamp((n[2] - 0.1) / 0.5, 0, 1);
+  let s = fill(pd(c), tone(n, SNOWMAT), `opacity="${(0.55 + 0.45 * cov).toFixed(2)}"`);
+  const sorted = c.slice().sort((a, b) => a[2] - b[2]);
+  const eA = sorted[0], eB = sorted[1];
+  const len = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]);
+  if (len > M(0.5)){
+    const dir = [(eB[0] - eA[0]) / len, (eB[1] - eA[1]) / len, (eB[2] - eA[2]) / len];
+    const jig = i => { const x = Math.sin((eA[0] + eB[1] + i * 1.7) * 12.9898) * 43758.5453; return x - Math.floor(x); };
+    const mm = Math.max(3, Math.round(len / M(0.6))), top = [], bot = [];
+    for (let i = 0; i <= mm; i++){ const fr = i / mm, p = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
+      top.push([p[0], p[1], p[2] + M(0.18)]); bot.push([p[0], p[1], p[2] - M(0.1) - M(0.12) * jig(i)]); }
+    s += fill(pd([...top, ...bot.reverse()]), SNOWMAT.l);
+    const nI = Math.max(2, Math.round(len / M(1.3)));
+    for (let i = 1; i < nI; i++){ const fr = i / nI + (jig(i) - 0.5) * 0.05; if (fr <= 0.05 || fr >= 0.95) continue;
+      const b0 = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
+      const ww = M(0.05), L = M(0.16 + 0.26 * jig(i + 3));
+      const p1 = [b0[0] - dir[0] * ww, b0[1] - dir[1] * ww, b0[2] - M(0.08)];
+      const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] - M(0.08)];
+      const tip = [b0[0], b0[1], b0[2] - L - M(0.08)];
+      s += fill(pd([p1, p2, tip]), '#dceaf4') + ink(pd([p1, tip, p2], false), 0.3);
+    }
+  }
+  return s;
+}
 function drawRoof(b, model){
   const m = CUR.roof, z = b.z1, ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, z];
   let s = '';
@@ -782,6 +886,7 @@ function drawRoof(b, model){
     const cWall = CUR.wall, cTop = tone([0, 0, 1], CUR.trim);
     const deckCol = nightHex(mix('#6b6c68', m.d, 0.3));
     s += fill(pd([[b.x0, b.y0, z], [b.x1, b.y0, z], [b.x1, b.y1, z], [b.x0, b.y1, z]]), deckCol);   // clean membrane deck (no smudge blobs)
+    if (SNOWING) s += fill(pd([[b.x0 + t, b.y0 + t, z + .04], [b.x1 - t, b.y0 + t, z + .04], [b.x1 - t, b.y1 - t, z + .04], [b.x0 + t, b.y1 - t, z + .04]]), tone([0, 0, 1], SNOWMAT));   // snow on the flat deck
     s += rooftopUnits(b);                                              // mechanical units + vent, inside the parapet
     if (facing([1, 0, 0])) s += fill(pd([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x1, b.y0, cz]]), tone([1, 0, 0], cWall));
     if (facing([0, 1, 0])) s += fill(pd([[b.x0, b.y1, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x0, b.y1, cz]]), tone([0, 1, 0], cWall));
@@ -807,7 +912,7 @@ function drawRoof(b, model){
     let o = '';
     for (const p0 of pieces){
       const c = applyCuts(p0, cuts);
-      if (c.length >= 3) o += poly3(c, mat, w, ref) + valleyStrips(c, cuts);
+      if (c.length >= 3){ const base = poly3(c, mat, w, ref); if (base) o += base + valleyStrips(c, cuts) + snowFace(c, ref); }   // fallen snow follows each visible slope
     }
     return o;
   };
@@ -815,6 +920,7 @@ function drawRoof(b, model){
   const lerp3 = (a, bb, fr) => [a[0] + (bb[0] - a[0]) * fr, a[1] + (bb[1] - a[1]) * fr, a[2] + (bb[2] - a[2]) * fr];
   const rmat = model.roofMat || 'shingle', seam = rmat === 'seam';
   const rtx = (eA, eB, rA, rB) => {
+    if (SNOWING) return '';                              // snow blanket hides the coursing
     const col = seam ? mix(m.m, '#ffffff', 0.1) : mix(m.d, '#000000', rmat === 'slate' ? 0.5 : 0.38), w = seam ? 0.5 : 0.4; let t = '';
     if (seam){ const el = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]), n = Math.max(3, Math.min(28, Math.round(el / M(0.55))));
       for (let i = 1; i < n; i++){ const fr = i / n; t += `<path d="${pd([lerp3(eA, eB, fr), lerp3(rA, rB, fr)], false)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`; } }
@@ -825,7 +931,7 @@ function drawRoof(b, model){
   // soffit/eave shadow band on the wall just under the overhang — kills the bright rake triangle (item 6)
   const eaveShadow = (plane, u0, u1) => fill(pd(on(plane, rectUV(u0, z - over - M(0.05), u1, z))), '#000000', `opacity="${Math.min(0.2, 0.07 + U(over) * 0.12).toFixed(2)}"`);
   // north-slope moss: faint green weathering bands high on the shaded slope (day only, seeded) (item 20)
-  const mossBand = (eA, eB, rA, rB) => { if (NIGHTAMT > 0.3 || CWEAR < 0.45) return ''; let t = '';
+  const mossBand = (eA, eB, rA, rB) => { if (NIGHTAMT > 0.3 || SNOWING || CWEAR < 0.45) return ''; let t = '';
     for (const fu of [0.6, 0.78]){ const a = lerp3(eA, rA, fu), bq = lerp3(eB, rB, fu);
       t += `<path d="${pd([a, bq], false)}" fill="none" stroke="#5e7348" stroke-width="${(2.4 * CWEAR).toFixed(1)}" stroke-linecap="round" opacity="${(0.1 + 0.12 * CWEAR).toFixed(2)}"/>`; }
     return t; };
@@ -920,7 +1026,7 @@ function pedimentFace(pe, y0, y1, z, zp, model){
 }
 
 /* ---------- a plain massing block: walls + bands + plan windows + roof ---------- */
-function drawBlock(b, model){
+function drawBlock(b, model, opt){
   let s = box(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, CUR.wall, tone, 1.2);
   s += bandsOf(b, model);
   s += drawSpandrels(b, model);
@@ -938,16 +1044,21 @@ function drawBlock(b, model){
     if (facing(nL)) s += fill(pd(on(PY(b.y1 + M(0.15)), ellUV(mx, mz, M(0.12), M(0.12), 10))), cmat('#d7dadb').l);
   }
   s += downspouts(b, model);
-  s += drawRoof(b, model);
+  if (!(opt && opt.skipRoof)) s += drawRoof(b, model);   // split out so reroll can reveal the roof after the walls
   return s;
 }
-// a window is lit when it is dark enough AND past this window's seeded "lights-on" level
+// a window lights up on its own seeded evening schedule and goes dark later, so the building settles
+// down over the play sweep. Gated by real darkness (GLOW) so nothing glows while it is still bright.
 function litNow(w){
   if (GLOW < 0.08) return 0;
   const h = w.onAt ?? 0.5;
-  if (h > 0.7) return 0;
-  if (h > 0.48) return GLOW > 0.25 ? 0.4 : 0;
-  return GLOW >= Math.min(h, 0.42) ? 1 : 0;
+  if (h > 0.72) return 0;                              // some rooms stay dark all evening
+  const onH = 17.0 + 3.4 * ((h * 6.1) % 1);            // on between ~17:00 and ~20:25
+  const offH = 21.0 + 3.4 * ((h * 11.7) % 1);          // dark between ~21:00 and after midnight
+  const up = clamp((TIMEH - onH) / 0.5, 0, 1);
+  const down = 1 - clamp((TIMEH - offH) / 0.6, 0, 1);
+  const amt = clamp(up * down, 0, 1) * clamp(GLOW / 0.3, 0, 1);
+  return h > 0.48 ? amt * 0.5 : amt;                   // some rooms read dimmer
 }
 
 /* ---------- entrance door (tall civic double doors, optional arched transom) ---------- */
@@ -998,10 +1109,10 @@ function sconce(cu, cv, x1){
   let s = shape(on(plane, rrUV(cu - M(0.18), cv - M(0.3), cu + M(0.18), cv + M(0.3), M(0.08))), on_ ? '#ffe39a' : tone(n, cmat('#cdb46a')), 0.7);
   if (on_){
     const spill = on(plane, rectUV(cu - M(0.32), cv - M(0.95), cu + M(0.32), cv - M(0.08)));
-    s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffc56a', 'opacity="0.7"')}</g>`;
+    s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffc56a', `opacity="${(0.72 * PORCHGLOW).toFixed(3)}"`)}</g>`;
     // ISO-GLOW pool cast on the walk below the sconce (item 26)
     const pool = on(PZ(GZ + 0.05), ellUV(x1 + M(1.2), cu, M(1.3), M(0.95), 16));
-    s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffb65e', `opacity="${(0.5 * GLOW).toFixed(2)}"`)}</g>`;
+    s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffb65e', `opacity="${(0.55 * PORCHGLOW).toFixed(3)}"`)}</g>`;
   }
   return s;
 }
@@ -1397,7 +1508,8 @@ function shrubPart(p){
   let svg = fill(pd(bed), nightHex('#5a4532')) + ink(pd(bed, false), 0.4);
   const rings = [[0, 0.7], [0.5, 1], [1, 0.22]].map(([fz, fr]) => on(PZ(GZ + h * fz), ellUV(p.x, p.y, M(p.r) * fr, M(p.r) * fr, 12)));
   for (let i = 0; i < rings.length - 1; i++) svg += loft(rings[i], rings[i + 1], nr => tone(nr, m));
-  svg += fill(pd(rings[rings.length - 1]), tone([0, 0, 1], m)) + hullInk(rings.flat(), 1.1);
+  svg += fill(pd(rings[rings.length - 1]), SNOWING ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk(rings.flat(), 1.1);
+  if (SNOWING) svg += fill(pd(on(PZ(GZ + h * 0.72), ellUV(p.x, p.y, M(p.r) * 0.72, M(p.r) * 0.6, 12))), SNOWMAT.m, 'opacity="0.6"');
   return { at: [p.x, p.y, GZ + h], svg };
 }
 
@@ -1407,7 +1519,8 @@ function hedgePart(F){
   let svg = '';
   for (const [yA, yB] of F.segs){
     const A = on(PZ(GZ), rrUV(F.x - w, yA, F.x + w, yB, M(0.3))), B = on(PZ(GZ + h), rrUV(F.x - w, yA, F.x + w, yB, M(0.3)));
-    svg += loft(A, B, nr => tone(nr, m)) + fill(pd(B), tone([0, 0, 1], m)) + hullInk([...A, ...B], 1.4);
+    svg += loft(A, B, nr => tone(nr, m)) + fill(pd(B), SNOWING ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk([...A, ...B], 1.4);
+    if (SNOWING) svg += fill(pd(on(PZ(GZ + h - M(0.11)), rrUV(F.x - w - M(0.04), yA - M(0.04), F.x + w + M(0.04), yB + M(0.04), M(0.3)))), SNOWMAT.m, 'opacity="0.6"');
   }
   return { at: [F.x, F.gapCy, GZ + h], svg };
 }
@@ -1551,7 +1664,7 @@ function treePart(t){
   const autumnPal = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24'], wh = Math.abs(Math.sin(x * 0.17 + y * 0.29) * 43758.5) % 1;
   const col = (CSEASON === 'autumn' && !t.conifer) ? autumnPal[Math.floor(wh * autumnPal.length)] : t.col;
   const canopyM = amb(matOf(col));
-  if (CSEASON === 'bare' && !t.conifer){
+  if ((CSEASON === 'winter' || CSEASON === 'bare') && !t.conifer){
     const tTop = GZ + M(h * 0.5), bm = cmat('#6e5438');
     let svg = rod([x, y, GZ], [x, y, tTop], M(0.1) * Math.sqrt(h / 8), bm, tone, 1.0);
     for (let k = 0; k < 6; k++){ const a = k / 6 * 2 * Math.PI, bx = x + Math.cos(a) * M(cr) * 0.7, by = y + Math.sin(a) * M(cr) * 0.7, bz = tTop + (topZ - tTop) * (0.5 + 0.45 * ((wh * (k + 1)) % 1));
@@ -1606,7 +1719,7 @@ function castSoft(pts3, clip, lotQuad){
   if (lotQuad) scr = polyClip(scr, lotQuad);
   if (scr.length < 3) return '';
   const col = NIGHTAMT > 0.5 ? '#1a2b22' : '#2f4a2a';
-  const op = (0.4 - NIGHTAMT * 0.16).toFixed(2);
+  const op = ((0.4 - NIGHTAMT * 0.16) * SHADOW_WX).toFixed(2);
   const s = `<g style="mix-blend-mode:multiply"><path d="${sp(scr)}" fill="${col}" opacity="${op}"/></g>`;
   return clip ? clipTo(clip, s) : s;
 }
@@ -2037,6 +2150,113 @@ function drawNarthex(N){
   return s;
 }
 
+/* ---------- liveliness: cloud shadows, tree sway, chimney smoke (all derive from CLOCK + seed) ---------- */
+// slow drifting puddles of shade on the lot; crisp-edged polygons, low opacity, clipped to the lot.
+// Absent at night, reduced under cloud (CLOUD_STR).
+function cloudShadows(model, clip){
+  const str = CLOUD_STR * (1 - clamp(NIGHTAMT * 1.35, 0, 1));
+  if (str <= 0.02) return '';
+  let out = '';
+  for (let k = 0; k < 2; k++){
+    const hsh = (((model.seed ^ (k * 0x9e3779b1)) >>> 0) % 1000) / 1000;
+    const prog = ((CLOCK * 0.012 + hsh) % 1);                        // ~80 s to cross — slow
+    const cx = -M(5) + prog * (model.lotD + M(10));
+    const cy = model.lotW * (0.2 + 0.6 * hsh) + WIND[1] * (prog - 0.5) * M(6);
+    const rx = M(4 + 2.4 * hsh), ry = M(2.6 + 1.2 * ((hsh * 3.1) % 1));
+    const m = 16, pts = [];
+    for (let i = 0; i < m; i++){ const a = i / m * Math.PI * 2, rr = 1 + 0.2 * Math.sin(a * 3 + hsh * 7) + 0.12 * Math.sin(a * 5 - hsh * 4);
+      pts.push([cx + Math.cos(a) * rx * rr, cy + Math.sin(a) * ry * rr]); }
+    out += fill(pd(on(PZ(GZ + 0.04), pts)), '#2f3a46', `opacity="${(0.1 * str).toFixed(3)}"`);
+  }
+  return clipTo(clip, `<g style="mix-blend-mode:multiply">${out}</g>`);
+}
+// ground-level weather geometry: rain wet-sheen + puddles that reflect window light at night, and a
+// scatter of fallen autumn leaves. Flat on the lot, clipped to it, drawn under the uprights.
+function groundWeather(model, clip){
+  if (!RAINING && !LEAVESW) return '';
+  const rng = mulberry32((model.seed ^ 0x6a21c3) >>> 0);
+  let s = '';
+  if (RAINING){
+    s += fill(pd(boardTop(0, 0, model.lotD, model.lotW, GZ, 6)), mix('#8aa0b0', '#20303a', clamp(NIGHTAMT, 0, 1)), 'opacity="0.12"');   // wet sheen glaze
+    for (let i = 0; i < 7; i++){
+      const x = M(1.5) + rng() * Math.max(M(0.5), model.lotD - M(3)), y = M(1.5) + rng() * Math.max(M(0.5), model.lotW - M(3));
+      const rx = M(0.6 + rng() * 1.2), ry = rx * 0.58;
+      const pud = on(PZ(GZ + 0.05), ellUV(x, y, rx, ry, 14));
+      s += fill(pd(pud), mix('#6a7b84', '#1e262c', clamp(NIGHTAMT, 0, 1)), 'opacity="0.55"') + ink(pd(pud), 0.3);
+      if (NIGHTAMT > 0.5 && GLOW > 0.15){   // crisp warm reflection of lit windows, bloomed via the ISO-GLOW filter
+        const refl = on(PZ(GZ + 0.06), ellUV(x, y + ry * 0.2, rx * 0.5, ry * 0.72, 12));
+        s += `<g filter="url(#${WARM_ID})">${fill(pd(refl), '#ffca6e', `opacity="${(0.45 * GLOW).toFixed(2)}"`)}</g>`;
+      }
+    }
+  } else if (LEAVESW){
+    const cols = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#7f5a28'];
+    for (let i = 0; i < 80; i++){
+      const x = rng() * model.lotD, y = rng() * model.lotW, r = M(0.09 + rng() * 0.11);
+      s += fill(pd(on(PZ(GZ + 0.06), ellUV(x, y, r, r * 0.55, 6))), cols[Math.floor(rng() * cols.length)], 'opacity="0.72"');
+    }
+  }
+  return clipTo(clip, s);
+}
+// falling weather: small slow flakes (snow), thin slanted streaks (rain), a few drifting leaves. Screen-space.
+function weatherOverlay(vbW, vbH, seed){
+  if (!SNOWING && !RAINING && !LEAVESW) return '';
+  const hs = (i, k) => { const x = Math.sin(i * 12.9898 + k * 78.233 + ((seed >>> 0) % 9973) * 0.00131) * 43758.5453; return x - Math.floor(x); };
+  const sc = vbW / 400;
+  let s = '';
+  if (SNOWING){
+    const n = Math.round(vbW * vbH / 2600), drift = CLOCK * vbH * 0.03;
+    for (let i = 0; i < n; i++){
+      const sp = 0.5 + 0.9 * hs(i, 2);
+      let x = hs(i, 1) * vbW + Math.sin(CLOCK * 0.6 + i * 1.3) * vbW * 0.015; x = ((x % vbW) + vbW) % vbW;
+      const y = (hs(i, 3) * (vbH + 12) + drift * sp) % (vbH + 12), r = (0.7 + 1.5 * hs(i, 4)) * sc;
+      s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#f4f8fc" opacity="${(0.5 + 0.4 * hs(i, 5)).toFixed(2)}"/>`;
+    }
+  } else if (RAINING){
+    const n = Math.round(vbW * vbH / 2000), drift = CLOCK * vbH * 1.5, sx = WIND[0] * 7 * sc, len = vbH * 0.05;
+    for (let i = 0; i < n; i++){
+      const sp = 0.8 + 0.5 * hs(i, 2), x = hs(i, 1) * vbW, y = (hs(i, 3) * (vbH + len) + drift * sp) % (vbH + len);
+      s += `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x - sx).toFixed(1)}" y2="${(y - len).toFixed(1)}" stroke="#bcc9d6" stroke-width="${(0.7 * sc).toFixed(2)}" opacity="0.38" stroke-linecap="round"/>`;
+    }
+  } else if (LEAVESW){
+    const n = Math.max(3, Math.round(vbW * vbH / 16000)), drift = CLOCK * vbH * 0.05, cols = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
+    for (let i = 0; i < n; i++){
+      const sp = 0.5 + 0.7 * hs(i, 2);
+      let x = hs(i, 1) * vbW + Math.sin(CLOCK * 0.8 + i * 2.1) * vbW * 0.045; x = ((x % vbW) + vbW) % vbW;
+      const y = (hs(i, 3) * (vbH + 12) + drift * sp) % (vbH + 12), rot = (CLOCK * 42 + i * 57) % 360, w = (2.2 + 1.6 * hs(i, 4)) * sc;
+      s += `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot.toFixed(0)})"><ellipse rx="${w.toFixed(1)}" ry="${(w * 0.45).toFixed(1)}" fill="${cols[Math.floor(hs(i, 6) * cols.length)]}" opacity="0.82"/></g>`;
+    }
+  }
+  return s;
+}
+// gentle species sway: a small rotation of the whole tree about its screen-space base
+function civTreeSway(t){
+  if ((CSEASON === 'winter' || CSEASON === 'bare') && !t.conifer) return 0;   // bare trees catch little wind
+  const d = t.conifer ? [0.9, 5.6] : [1.6, 4.3];
+  const ph = (Math.abs(Math.sin(t.x * 0.17 + t.y * 0.29) * 43758.5) % 1) * Math.PI * 2;
+  return d[0] * Math.sin(CLOCK * (2 * Math.PI / d[1]) + ph);
+}
+function swayTree(part, t){
+  if (!part || !part.svg) return part;
+  const a = civTreeSway(t); if (Math.abs(a) < 0.02) return part;
+  const piv = P(t.x, t.y, GZ);
+  return { at: part.at, svg: `<g transform="rotate(${a.toFixed(2)} ${f(piv[0])} ${f(piv[1])})">${part.svg}</g>` };
+}
+// slow rising smoke puffs from a chimney pot, drifting on the wind, fading as they rise
+function smokePart(src){
+  const n = 5, rise = M(4.2), col = NIGHTAMT > 0.5 ? '#52565e' : '#d7d3ca';
+  let s = '';
+  for (let k = 0; k < n; k++){
+    const life = ((CLOCK * 0.15 + k / n + ((src.x * 0.13 + src.y * 0.07) % 1)) % 1);
+    const z = src.z + life * rise;
+    const dx = Math.sin(life * 3.2 + src.y) * M(0.26) + WIND[0] * life * M(1.3);
+    const dy = Math.cos(life * 2.4 + src.x) * M(0.14) + WIND[1] * life * M(1.3);
+    const r = M(0.2) + life * M(0.6);
+    const op = (1 - life) * (1 - life) * 0.46;
+    s += fill(pd(on(PZ(z), ellUV(src.x + dx, src.y + dy, r, r * 0.88, 10))), col, `opacity="${op.toFixed(3)}"`);
+  }
+  return { at: [src.x, src.y, src.z + rise], svg: s };
+}
+
 /* ============================================================
    DRAW the whole building (one civicink group) + lot + shadows + trees.
    ============================================================ */
@@ -2045,11 +2265,12 @@ function drawCivic(model){
   const p = model.pal;
   CUR = { wall: cmat(p.wall), trim: cmat(p.trim), roof: cmat(p.roof), glass: cmat('#cfe6ee'),
     doorHex: p.door, trimHex: p.trim, accentHex: p.accent };
-  CWEAR = model.wear || 0; CSEASON = model.season || 'summer'; DOORFIN = model.doorFinish || 'panel';
+  CWEAR = model.wear || 0; CSEASON = PAGE_SEASON || model.season || 'summer'; DOORFIN = model.doorFinish || 'panel';   // one season per page (round 10)
+  CUR.roof = wxRoof(CUR.roof);                        // roofs move with the weather
   const feat = model.feat, b0 = model.mainBox;
   let s = '';
   // lawn + front plaza paving, then shadows multiply over both
-  const lawn = matOf(mix('#8bbf63', '#24361c', NIGHTAMT * 0.55));
+  const lawn = matOf(wxGround(mix('#8bbf63', '#24361c', NIGHTAMT * 0.55)));
   s += board(0, 0, model.lotD, model.lotW, GZ, 6, lawn);
   // cut-earth lot edge: soil strata on the two exposed slab faces (item 15)
   const soil = ['#8a6f4e', '#796044', '#6a5339', '#5a4631'], nb = soil.length;
@@ -2099,17 +2320,26 @@ function drawCivic(model){
   const lotQuad = [[0, 0], [model.lotD, 0], [model.lotD, model.lotW], [0, model.lotW]].map(([x, y]) => P(x, y, GZ));
   s += castSoft(shPts, clip, lotQuad);
   for (const t of treeSpots){ const top = GZ + M(t.h) * 0.9, cr = M(t.r); s += castSoft([[t.x, t.y, GZ], [t.x + cr, t.y, GZ], [t.x, t.y, top], [t.x - cr, t.y, GZ], [t.x, t.y + cr, GZ], [t.x, t.y - cr, GZ]], clip, lotQuad); }
+  s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
+  s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
 
   // ---- building geometry (ordered back-to-front), wrapped in the ink silhouette filter ----
   const bparts = [];
   const blockParts = model.blocks.slice().sort((a, b) => (a.x0 + a.x1 + a.y0 + a.y1) - (b.x0 + b.x1 + b.y0 + b.y1));
-  for (const b of blockParts){ let bsvg = drawBlock(b, model); if (b.id === 0 && feat.chimney) bsvg += chimneyPart(feat.chimney); bparts.push({ at: [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.z1], svg: bsvg }); }
+  for (const b of blockParts){
+    const at = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.z1];
+    if (ASM){                                             // reroll: walls and roof are separate assembly phases
+      bparts.push({ at, svg: drawBlock(b, model, { skipRoof: true }), phase: 'walls' });
+      let rsvg = drawRoof(b, model); if (b.id === 0 && feat.chimney) rsvg += chimneyPart(feat.chimney);
+      bparts.push({ at, svg: rsvg, phase: 'roof' });
+    } else { let bsvg = drawBlock(b, model); if (b.id === 0 && feat.chimney) bsvg += chimneyPart(feat.chimney); bparts.push({ at, svg: bsvg }); }
+  }
   // features
   // Towers sort by FOOTPRINT like every other part (item 1): anchor at the footprint centroid at
   // BASE z — NOT the tower top — so a tower behind the nave/main block is drawn first (occluded),
   // and one projecting forward is drawn last (in front). (The old `bodyTop`/`top` anchors were
   // undefined / too-high, which forced towers on top of the roof even when behind it.)
-  if (feat.tower) bparts.push({ at: [(feat.tower.x0 + feat.tower.x1) / 2, (feat.tower.y0 + feat.tower.y1) / 2, feat.tower.baseZ || GZ], svg: towerSpire(feat.tower) });
+  if (feat.tower) bparts.push({ at: [(feat.tower.x0 + feat.tower.x1) / 2, (feat.tower.y0 + feat.tower.y1) / 2, feat.tower.baseZ || GZ], svg: towerSpire(feat.tower), phase: 'roof' });
   if (feat.hoseTower){ const t = feat.hoseTower; let hv = box(t.x0, t.y0, GZ, t.x1, t.y1, t.top, CUR.wall, tone, 1.2);
     hv += box(t.x0 - M(0.15), t.y0 - M(0.15), t.top, t.x1 + M(0.15), t.y1 + M(0.15), t.top + M(0.4), CUR.roof, tone, 1.0);
     // small windows near the top on the viewer faces
@@ -2143,19 +2373,16 @@ function drawCivic(model){
     let mv = entryDoor(d.cu, d.deckZ, b0.x1, false) + sconce(d.cu + M(1.2), d.deckZ + M(2.2), b0.x1);
     bparts.push({ at: [b0.x1 + M(1), d.cu, d.deckZ + M(2)], svg: mv });
   }
-  if (feat.cupola) bparts.push({ at: [feat.cupola.cx, feat.cupola.cy, feat.cupola.baseZ + M(5)], svg: cupola(feat.cupola) });
+  if (feat.cupola) bparts.push({ at: [feat.cupola.cx, feat.cupola.cy, feat.cupola.baseZ + M(5)], svg: cupola(feat.cupola), phase: 'roof' });
   // accessible ramp + handrails, and the carved name plate + dated cornerstone (every civic building)
   if (feat.ramp) bparts.push({ at: [(feat.ramp.xFace || b0.x1) + M(2), feat.ramp.cu + M(3), GZ + M(0.5)], svg: entryRamp(feat.ramp.cu, feat.ramp.xFace || b0.x1, feat.ramp.deckZ) });
   bparts.push({ at: [b0.x1, feat.doorU, GZ + M(3)], svg: plaques(model) });
 
-  const buildingSvg = byDepth(bparts);
   // a tree or flag is drawn after the building only when its whole canopy sits in front of every roof
   const frontX = Math.max(...model.blocks.map(b => b.x1), feat.narthex ? feat.narthex.x1 : 0);
   const inFront = t => (t.x - M(t.r)) > frontX + M(0.25);
-  const before = treeSpots.filter(t => !inFront(t)).map(treePart);
+  const before = treeSpots.filter(t => !inFront(t)).map(t => swayTree(treePart(t), t));   // gentle species sway
   if (feat.flag && feat.flag.x < frontX + M(0.8)) before.push(flagPart(feat.flag));
-  s += byDepth(before);
-  s += `<g filter="url(#${CIVICINK_ID})">${buildingSvg}</g>`;
 
   // flag + book-return + foundation shrubs + boundary hedge + front-yard trees as separate depth-sorted parts
   const loose = [];
@@ -2164,9 +2391,15 @@ function drawCivic(model){
   if (feat.props) for (const p of feat.props) loose.push(propPart(p, model));
   for (const p of model.plantings) loose.push(shrubPart(p));
   if (feat.fence.present) loose.push(hedgePart(feat.fence));
-  for (const t of treeSpots.filter(inFront)) loose.push(treePart(t));
-  s += byDepth(loose);
-  return s;
+  for (const t of treeSpots.filter(inFront)) loose.push(swayTree(treePart(t), t));
+  // chimney smoke in autumn/winter or at night — slow rising puffs above the pot
+  if (feat.chimney && (CSEASON === 'autumn' || CSEASON === 'winter' || NIGHTAMT > 0.5))
+    loose.push(smokePart({ x: feat.chimney.x, y: feat.chimney.y, z: feat.chimney.top + M(0.4) + M(0.2) }));
+
+  // compose; during reroll each layer fades/rises in on its phase schedule (identity otherwise)
+  const bp = ASM ? bparts.map(p => ({ at: p.at, svg: reveal(p.phase || 'walls', p.svg) })) : bparts;
+  const lotReveal = arr => ASM ? byDepth(arr.map(p => ({ at: p.at, svg: reveal('lot', p.svg) }))) : byDepth(arr);
+  return reveal('found', s) + lotReveal(before) + `<g filter="url(#${CIVICINK_ID})">${byDepth(bp)}</g>` + lotReveal(loose);
 }
 
 /* ---------- framing: per building (own lot -> fills its card) ---------- */
@@ -2202,6 +2435,8 @@ const CSS = `
   .ctl{display:flex;flex-direction:column;gap:5px;min-width:160px}
   .ctl label{color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
   .ctl .val{color:var(--ink);font-variant-numeric:tabular-nums}
+  .timerow{display:flex;align-items:center;gap:10px}
+  .play{padding:4px 12px;font-size:12px;white-space:nowrap}
   input[type=range]{width:220px;accent-color:#c98f3a}
   button{font:inherit;color:var(--ink);background:transparent;border:1.5px solid var(--ink);border-radius:999px;padding:5px 14px;cursor:pointer}
   button:hover{background:color-mix(in srgb,var(--paper) 90%,var(--ink))}
@@ -2220,11 +2455,39 @@ const CSS = `
 
 let seeds = [], types = TYPES.slice(), wobVal = 2.4, cardN = 6;
 const FRAME_K = [1, 1, 1, 1, 1, 1];
+// animation caches: model + frame are static per seed, so the liveliness loop only re-runs drawCivic (drawCard)
+const CMODELS = [], CFRAMES = [], CWRAPS = [];
+// reroll assembly: a rerolled lot builds up foundation -> walls -> roof -> lot items, each phase easing in
+// (rise + fade) over ~1.2 s. ASM_START[i] = CLOCK when card i began assembling (null = fully built, the default).
+const ASM_START = [], ASM_MS = 1.2;
+let ASM = null, VBH = 0;
+const PHASE_WIN = { found: [0, 0.3], walls: [0.2, 0.62], roof: [0.5, 0.84], lot: [0.72, 1] };
+const PHASE_RISE = { found: 0.02, walls: 0.055, roof: 0.07, lot: 0.04 };
+function reveal(phase, inner){
+  if (!inner || !ASM) return inner || '';
+  const win = PHASE_WIN[phase] || [0, 1];
+  const e = ease(clamp((ASM.t - win[0]) / (win[1] - win[0]), 0, 1));
+  if (e >= 0.999) return inner;
+  const rise = (1 - e) * VBH * (PHASE_RISE[phase] || 0.04);
+  return `<g transform="translate(0 ${rise.toFixed(1)})" opacity="${e.toFixed(3)}">${inner}</g>`;
+}
 function randSeed(){ return (Math.floor(Math.random() * 0xFFFFFFFF)) >>> 0; }
 
-function renderCard(i){
+// build (grammar + framing) once per seed; cache the model and the projection frame
+function buildCard(i){
   const model = buildCivic(seeds[i], types[i]);
   const fr = computeFrameFor(model);
+  CMODELS[i] = model;
+  CFRAMES[i] = { vbW: fr.vbW, vbH: fr.vbH, OX, OY, INK_K, RC };
+  const card = document.getElementById('h' + i);
+  CWRAPS[i] = card.querySelector('.wrap');
+  card.querySelector('.type').textContent = TYPE_LABEL[types[i]];
+  card.querySelector('.seed').textContent = '#' + (seeds[i] >>> 0).toString(16).padStart(8, '0');
+}
+// redraw one card from its cached model/frame at the current time + clock (the per-frame hot path)
+function drawCard(i){
+  const model = CMODELS[i], F = CFRAMES[i]; if (!model || !F) return;
+  OX = F.OX; OY = F.OY; INK_K = F.INK_K; RC = F.RC; VIEW = 0;
   FRAME_K[i] = INK_K; CIVICINK_ID = 'civicink' + i; WARM_ID = 'warm' + i;
   const hand = filterFor(INK_K).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"');
   const cink = `<filter id="civicink${i}" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">` +
@@ -2233,17 +2496,32 @@ function renderCard(i){
     `<feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
   // ISO-GLOW bloom: blur only (userSpaceOnUse so it never clips on thin shapes)
   const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000"><feGaussianBlur stdDeviation="${(3.4 * INK_K).toFixed(2)}"/></filter>`;
+  VBH = F.vbH;                                               // reroll-assembly rise is a fraction of card height
+  const as = ASM_START[i];
+  ASM = (as != null && CLOCK - as < ASM_MS) ? { t: clamp((CLOCK - as) / ASM_MS, 0, 1) } : null;
   const body = inkScale(drawCivic(model));
-  const svg = `<svg viewBox="0 0 ${f(fr.vbW)} ${f(fr.vbH)}" role="img" aria-label="${TYPE_LABEL[types[i]]}"><defs>${hand}${cink}${warm}</defs><g filter="url(#hand${i})">${body}</g></svg>`;
-  const card = document.getElementById('h' + i);
-  card.querySelector('.wrap').innerHTML = svg;
-  card.querySelector('.type').textContent = TYPE_LABEL[types[i]];
-  card.querySelector('.seed').textContent = '#' + (seeds[i] >>> 0).toString(16).padStart(8, '0');
+  // weather haze veil: a flat screen-space mist over the card (denser low), outside the wobble filter
+  let fogDefs = '', fogRect = '';
+  if (HAZE_WX > 0){
+    const fogBot = mix('#eef1f3', '#2a2f3c', clamp(NIGHTAMT, 0, 1)), fogTop = mix('#f7f8f9', '#1f2430', clamp(NIGHTAMT, 0, 1));
+    fogDefs = `<linearGradient id="fog${i}" x1="0" y1="0" x2="0" y2="1">` +
+      `<stop offset="0" stop-color="${fogTop}" stop-opacity="${(HAZE_WX * 0.26).toFixed(2)}"/>` +
+      `<stop offset="0.55" stop-color="${fogBot}" stop-opacity="${(HAZE_WX * 0.5).toFixed(2)}"/>` +
+      `<stop offset="1" stop-color="${fogBot}" stop-opacity="${(HAZE_WX * 0.72).toFixed(2)}"/></linearGradient>`;
+    fogRect = `<rect x="0" y="0" width="${f(F.vbW)}" height="${f(F.vbH)}" fill="url(#fog${i})"/>`;
+  }
+  const wxLayer = weatherOverlay(F.vbW, F.vbH, seeds[i]);      // falling snow / rain / leaves (on top)
+  const svg = `<svg viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" role="img" aria-label="${TYPE_LABEL[types[i]]}"><defs>${hand}${cink}${warm}${fogDefs}</defs><g filter="url(#hand${i})">${body}</g>${fogRect}${wxLayer}</svg>`;
+  (CWRAPS[i] || document.getElementById('h' + i).querySelector('.wrap')).innerHTML = svg;
   const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
 }
-function renderAll(){ setTime(TIMEH); applySky(); for (let i = 0; i < cardN; i++) renderCard(i); }
+function renderCard(i){ buildCard(i); drawCard(i); }                                 // full rebuild (reroll one)
+function renderAll(){ computeAtmo(seeds); setTime(TIMEH); applySky(); for (let i = 0; i < cardN; i++){ buildCard(i); drawCard(i); } }
+// per-frame redraw for animation + time scrub: models stay cached, only the drawing follows time + clock
+function frameAll(){ computeAtmo(seeds); setTime(TIMEH); applySky(); for (let i = 0; i < cardN; i++) drawCard(i); }
 function applySky(){
-  const [top, bot] = skyAt(TIMEH);
+  let [top, bot] = skyAt(TIMEH);
+  [top, bot] = wxSky(top, bot);                       // weather flattens/greys the whole sky
   document.body.style.background = `linear-gradient(${top}, ${bot})`;
   document.documentElement.style.setProperty('--paper', bot);
   document.body.classList.toggle('dark', NIGHTAMT > 0.55);
@@ -2255,7 +2533,7 @@ function boot(){
   document.body.innerHTML = `
     <header><h1>Civic grammar — six seeded lots</h1><span>reroll a lot; drag the sun through the day</span></header>
     <div class="controls">
-      <div class="ctl"><label for="time">Time of day — <span class="val" id="timev"></span></label><input id="time" type="range" min="5" max="23" step="0.25" value="${TIMEH}"></div>
+      <div class="ctl"><label for="time">Time of day — <span class="val" id="timev"></span></label><div class="timerow"><input id="time" type="range" min="5" max="23" step="0.25" value="${TIMEH}"><button id="play" class="play" aria-pressed="false" title="Play the day through">▶ Play</button></div></div>
       <div class="ctl"><label for="wb">Hand-drawn wobble</label><input id="wb" type="range" min="0" max="7" step="0.1" value="2.4"></div>
       <div class="ctl"><label>&nbsp;</label><div><button id="all">Reroll all</button></div></div>
     </div>
@@ -2271,18 +2549,47 @@ function boot(){
   if (q.has('seeds')){ seeds = q.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); cardN = Math.max(1, seeds.length); }
   if (q.has('type')){ let tk = q.get('type').toLowerCase(); tk = typeAlias[tk] || tk; if (CIVIC_RULES[tk]) types = Array.from({ length: cardN }, () => tk); }
   else if (cardN !== 6){ types = Array.from({ length: cardN }, (_, i) => TYPES[i % TYPES.length]); }
+  if (q.has('season')){ let s = q.get('season').toLowerCase(); if (s === 'bare') s = 'winter'; if (['spring', 'summer', 'autumn', 'winter'].includes(s)) SEASON_OVR = s; }
+  if (q.has('weather')){ const w = q.get('weather').toLowerCase(); if (WX[w]) WEATHER_OVR = w; }
   while (seeds.length < cardN) seeds.push(randSeed());
   for (let i = 0; i < cardN; i++){
     const d = document.createElement('div'); d.className = 'card'; d.id = 'h' + i;
     d.innerHTML = `<div class="wrap"></div><div class="meta"><span class="type"></span><button data-i="${i}">Reroll</button><span class="seed"></span></div>`;
     grid.appendChild(d);
-    d.querySelector('button').onclick = () => { seeds[i] = randSeed(); renderCard(i); };
+    d.querySelector('button').onclick = () => { seeds[i] = randSeed(); buildCard(i); ASM_START[i] = CLOCK; };   // assemble on the loop
   }
-  document.getElementById('all').onclick = () => { for (let i = 0; i < cardN; i++) seeds[i] = randSeed(); renderAll(); };
-  document.getElementById('time').oninput = e => { TIMEH = +e.target.value; tv.textContent = fmtTime(TIMEH); setTime(TIMEH); applySky(); renderAll(); };
+  document.getElementById('all').onclick = () => { for (let i = 0; i < cardN; i++){ seeds[i] = randSeed(); buildCard(i); ASM_START[i] = CLOCK + i * 0.04; } };   // slight cascade
+  const timeEl = document.getElementById('time'), playEl = document.getElementById('play');
+  // time-lapse play — the one new control. Plays the day through slowly; any touch of the slider stops it.
+  const setPlay = on => { if (on && TIMEH >= 22.75) TIMEH = 5; PLAYING = on; playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on); };
+  const stopPlay = () => { if (PLAYING) setPlay(false); };
+  playEl.onclick = () => setPlay(!PLAYING);
+  timeEl.addEventListener('pointerdown', stopPlay);
+  timeEl.oninput = e => { stopPlay(); TIMEH = +e.target.value; tv.textContent = fmtTime(TIMEH); frameAll(); };
   document.getElementById('wb').oninput = e => { wobVal = +e.target.value; for (let n = 0; n < cardN; n++){ const w = document.getElementById('wob' + n); if (w) w.setAttribute('scale', (wobVal * FRAME_K[n]).toFixed(2)); } };
   tv.textContent = fmtTime(TIMEH);
   renderAll();
+
+  // one animation clock on a core.js-style timer (not rAF) so headless shots capture motion. CLOCK always
+  // advances; ambient motion (cloud drift, tree sway, chimney smoke, lit-window schedule) redraws from the
+  // cached models, staggered a few cards per tick so the main thread stays responsive. dt is wall-clock.
+  let last = performance.now(), cursor = 0;
+  const SLICE = 2;
+  const loop = () => {
+    const now = performance.now(), dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
+    CLOCK += dt;
+    if (PLAYING){
+      TIMEH += dt * 0.55;                      // ~0.55 h per second: a slow sweep of the whole day
+      if (TIMEH >= 23){ TIMEH = 23; setPlay(false); }
+      timeEl.value = TIMEH.toFixed(2); tv.textContent = fmtTime(TIMEH);
+    }
+    computeAtmo(seeds); setTime(TIMEH); applySky();
+    // cards mid-reroll redraw every frame (smooth assembly); the rest share the staggered ambient slice
+    for (let i = 0; i < cardN; i++) if (ASM_START[i] != null){ drawCard(i); if (CLOCK - ASM_START[i] >= ASM_MS) ASM_START[i] = null; }
+    for (let k = 0; k < SLICE && cardN; k++){ const i = cursor % cardN; if (ASM_START[i] == null) drawCard(i); cursor++; }
+    setTimeout(loop, 33);
+  };
+  setTimeout(loop, 33);
 }
 addEventListener('error', e => { document.documentElement.dataset.errors = (document.documentElement.dataset.errors || '') + ' ' + e.message + ';'; });
 boot();
