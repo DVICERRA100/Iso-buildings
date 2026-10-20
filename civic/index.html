@@ -85,6 +85,7 @@ const shape = (pts,c,w=.9) => fill(pd(pts),c) + (w ? ink(pd(pts),w) : '');
 const line  = (pts,w=.9) => ink(pd(pts,false),w);
 // Loft between two rings of equal length (closed). colour(n) picks each strip's fill; flip = seen from inside.
 function loft(A, B, colour, flip=false){
+  if (!A || !B || !A.length || A.length !== B.length || A.some(p => !p) || B.some(p => !p)) return '';
   const n=A.length, cen=avg(A.concat(B)); let s='';
   for (let i=0;i<n;i++){
     const a0=A[i], a1=A[(i+1)%n], b1=B[(i+1)%n], b0=B[i];
@@ -560,6 +561,7 @@ const cmat = hex => amb(matOf(hex));
 
 /* ---------- convex face, drawn only when it faces the viewer (like houses' poly3) ---------- */
 function poly3(pts, mat, w, ref, shade){
+  if (!pts || pts.length < 3 || pts.some(p => !p || p.length < 3 || !isFinite(p[0] + p[1] + p[2]))) return '';
   let n = norm(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0])));
   if (dot(n, sub(avg(pts), ref)) < 0) n = n.map(v => -v);
   if (!vis(n)) return '';
@@ -600,8 +602,9 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
   let tcol = tone(nrm, CUR.trim);
   // glass colour by time — lit rooms mostly warm, ~18% cool/white (item 24)
   const wh = Math.abs(Math.sin(cu * 0.37 + cv * 0.71) * 43758.5453) % 1, coolRoom = wh > 0.82;
+  const amt = typeof lit === 'number' ? lit : (lit ? 1 : 0);
   let glass, haloOp = 0;
-  if (GLOW > 0.04 && lit){ glass = coolRoom ? mix('#3a4a60', '#d8e8ff', clamp(0.3 + 0.7 * GLOW, 0, 1)) : mix('#4a3415', '#ffe6a6', clamp(0.3 + 0.7 * GLOW, 0, 1)); haloOp = (coolRoom ? 0.15 : 0.22) * GLOW; }
+  if (GLOW > 0.04 && amt > 0){ glass = coolRoom ? mix('#3a4a60', '#d8e8ff', clamp(0.25 + 0.7 * GLOW * amt, 0, 1)) : mix('#4a3415', '#ffe6a6', clamp(0.25 + 0.75 * GLOW * amt, 0, 1)); haloOp = (coolRoom ? 0.12 : 0.2) * GLOW * amt; }
   else if (GLOW > 0.04){ glass = mix('#334253', NIGHTBLUE, 0.35); }
   else { glass = tone(nrm, CUR.glass); }
   const out = winOutline(cu, cv, hw, hh, kind);
@@ -615,15 +618,15 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
   s += shape(on(plane, frame), tcol, 0.9);                 // trim surround
   s += fill(pd(on(plane, out)), glass);
   // drawn interior hint behind the glass (item 25): dark furniture mass + a lamp when lit
-  const inC = lit ? (coolRoom ? '#20262e' : '#241e18') : mix(glass, '#000000', 0.3);
+  const inC = amt > 0 ? (coolRoom ? '#20262e' : '#241e18') : mix(glass, '#000000', 0.3);
   s += fill(pd(on(plane, rectUV(cu - hw, cv - hh, cu - hw * 0.1, cv - hh + hh * 0.5))), inC, 'opacity="0.4"');
-  if (lit && GLOW > 0.1) s += fill(pd(on(plane, ellUV(cu + hw * 0.4, cv + hh * 0.1, hw * 0.2, hh * 0.18, 8))), coolRoom ? '#eaf2ff' : '#ffe6a6', `opacity="${(0.6 * GLOW).toFixed(2)}"`);
+  if (amt > 0 && GLOW > 0.1) s += fill(pd(on(plane, ellUV(cu + hw * 0.4, cv + hh * 0.1, hw * 0.2, hh * 0.18, 8))), coolRoom ? '#eaf2ff' : '#ffe6a6', `opacity="${(0.6 * GLOW * amt).toFixed(2)}"`);
   // faked reveal: head dark, one jamb dark + the other bright, flipped by the sun azimuth
   const rD = mix(glass, '#000000', 0.5), rL = mix(glass, '#ffffff', 0.3), rt = clamp(hw * 0.2, M(0.08), M(0.2)), leftDark = SUN.az < 105;
   s += fill(pd(on(plane, rectUV(cu - hw, cv + hh - rt, cu + hw, cv + hh))), rD);
   s += fill(pd(on(plane, rectUV(leftDark ? cu - hw : cu + hw - rt, cv - hh, leftDark ? cu - hw + rt : cu + hw, cv + hh))), rD);
   s += fill(pd(on(plane, rectUV(leftDark ? cu + hw - rt : cu - hw, cv - hh, leftDark ? cu + hw : cu - hw + rt, cv + hh))), rL);
-  if (lit && GLOW > 0.1) s += fill(pd(on(plane, rectUV(cu - hw, cv - hh, cu + hw, cv - hh + hh * 0.4))), '#ffe6a6', `opacity="${(0.5 * GLOW).toFixed(2)}"`);
+  if (amt > 0 && GLOW > 0.1) s += fill(pd(on(plane, rectUV(cu - hw, cv - hh, cu + hw, cv - hh + hh * 0.4))), '#ffe6a6', `opacity="${(0.5 * GLOW * amt).toFixed(2)}"`);
   // muntins / mullions
   const ink2 = mL => ink(pd(on(plane, mL), false), 0.5);
   if (kind === 'band' || kind === 'industrial'){
@@ -744,6 +747,17 @@ function applyCuts(pts, cuts){
   for (const c of cuts){ if (p.length < 3) return []; p = clipPolyHalf(p, c.axis, c.lim, c.keepGE); }
   return p.length >= 3 ? p : [];
 }
+// Punch a tower footprint out of a roof polygon: the piece behind the shaft, plus the
+// two strips that run past it to the eave. The shaft itself is not covered by roof.
+function outsideBox(pts, box){
+  if (!box || pts.length < 3) return [pts];
+  const back = applyCuts(pts, [{ axis: 0, lim: box.x0, keepGE: false }]);
+  const front = applyCuts(pts, [{ axis: 0, lim: box.x0, keepGE: true }]);
+  const hi = applyCuts(front, [{ axis: 1, lim: box.y1, keepGE: true }]);
+  const lo = applyCuts(front, [{ axis: 1, lim: box.y0, keepGE: false }]);
+  const out = [back, hi, lo].filter(p => p.length >= 3);
+  return out.length ? out : [pts];
+}
 function valleyStrips(pts, cuts){
   if (!cuts.length) return '';
   const flash = cmat('#d4cfc2'); let s = '';
@@ -786,7 +800,17 @@ function drawRoof(b, model){
   const fasMat = cmat(mix(m.d, '#000000', 0.12));   // fascia takes the same sun as the walls
   const fascia = (a, bb) => poly3([a, bb, [bb[0], bb[1], bb[2] - drop], [a[0], a[1], a[2] - drop]], fasMat, 1.0, ref);
   const cuts = roofCuts(b, model.blocks || [b]);
-  const face = (pts, mat, w) => { const c = applyCuts(pts, cuts); return c.length >= 3 ? poly3(c, mat, w, ref) + valleyStrips(c, cuts) : ''; };
+  const T = b.main && model.feat && model.feat.tower;
+  const towerCut = T && (Math.min(b.x1 + M(0.8), T.x1) - Math.max(b.x0, T.x0) > M(0.25)) && (Math.min(b.y1, T.y1) - Math.max(b.y0, T.y0) > M(0.25));
+  const face = (pts, mat, w) => {
+    const pieces = towerCut ? outsideBox(pts, T) : [pts];
+    let o = '';
+    for (const p0 of pieces){
+      const c = applyCuts(p0, cuts);
+      if (c.length >= 3) o += poly3(c, mat, w, ref) + valleyStrips(c, cuts);
+    }
+    return o;
+  };
   // roof material coursing (item 18): shingle / slate (fine courses) or standing seam (lines up the slope)
   const lerp3 = (a, bb, fr) => [a[0] + (bb[0] - a[0]) * fr, a[1] + (bb[1] - a[1]) * fr, a[2] + (bb[2] - a[2]) * fr];
   const rmat = model.roofMat || 'shingle', seam = rmat === 'seam';
@@ -853,13 +877,22 @@ function drawRoof(b, model){
     s += face([[x0, y1, z], [x1, y1, z], [x1, ym, zp], [x0, ym, zp]], m, 1.4);
     s += rtx([x0, y1, z], [x1, y1, z], [x0, ym, zp], [x1, ym, zp]);
     s += mossBand([x0, y1, z], [x1, y1, z], [x0, ym, zp], [x1, ym, zp]);
-    s += poly3([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, ymW, zp]], CUR.wall, 1.1, ref);
+    const zAtY = y => z + (zp - z) * (1 - Math.abs(y - ymW) / Math.max(0.01, (b.y1 - b.y0) / 2));
+    const towerOnFront = towerCut && T.x0 < b.x1 && T.x1 > b.x1 - M(0.5) && T.y0 < ymW && T.y1 > ymW;
+    if (towerOnFront){
+      if (T.y0 > b.y0 + M(0.15)) s += poly3([[b.x1, b.y0, z], [b.x1, T.y0, z], [b.x1, T.y0, zAtY(T.y0)]], CUR.wall, 1.1, ref);
+      if (T.y1 < b.y1 - M(0.15)) s += poly3([[b.x1, b.y1, z], [b.x1, T.y1, z], [b.x1, T.y1, zAtY(T.y1)]], CUR.wall, 1.1, ref);
+    } else s += poly3([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, ymW, zp]], CUR.wall, 1.1, ref);
     s += poly3([[b.x0, b.y0, z], [b.x0, b.y1, z], [b.x0, ymW, zp]], CUR.wall, 1.1, ref);
     s += fascia([x0, y1, z], [x1, y1, z]);
     s += eaveShadow(PY(b.y1 + 0.01), b.x0, b.x1);
-    s += ink(pd([[x0, ym, zp], [x1, ym, zp]], false), 1.2);
-    // classical FRONT pediment on the short gable end (churches only)
-    if (b.pediment && facing([1, 0, 0])) s += pedimentFace(PX(b.x1 + 0.04), b.y0, b.y1, z, zp, model);
+    if (towerCut && ym > T.y0 && ym < T.y1){
+      const xStop = Math.max(x0, Math.min(x1, T.x0));
+      if (xStop - x0 > M(0.3)) s += ink(pd([[x0, ym, zp], [xStop, ym, zp]], false), 1.2);
+      if (x1 - T.x1 > M(0.3)) s += ink(pd([[T.x1, ym, zp], [x1, ym, zp]], false), 1.2);
+    } else s += ink(pd([[x0, ym, zp], [x1, ym, zp]], false), 1.2);
+    // classical FRONT pediment on the short gable end (churches only). A centred tower owns that wall.
+    if (b.pediment && facing([1, 0, 0]) && !towerOnFront) s += pedimentFace(PX(b.x1 + 0.04), b.y0, b.y1, z, zp, model);
   }
   return s;
 }
@@ -909,7 +942,13 @@ function drawBlock(b, model){
   return s;
 }
 // a window is lit when it is dark enough AND past this window's seeded "lights-on" level
-function litNow(w){ return GLOW >= (w.onAt ?? 0.4) && GLOW > 0.08; }
+function litNow(w){
+  if (GLOW < 0.08) return 0;
+  const h = w.onAt ?? 0.5;
+  if (h > 0.7) return 0;
+  if (h > 0.48) return GLOW > 0.25 ? 0.4 : 0;
+  return GLOW >= Math.min(h, 0.42) ? 1 : 0;
+}
 
 /* ---------- entrance door (tall civic double doors, optional arched transom) ---------- */
 function entryDoor(cu, cvBase, x1, arched){
@@ -993,12 +1032,14 @@ function portico(F){
   const refP = [(px0 + px1) / 2, F.cy, F.deck];
   s += box(px0, F.cy - F.half, GZ, px1, F.cy + F.half, F.deck, cmat('#c3bcab'), tone, 1.1);  // stylobate
   const cmatCol = cmat(CUR.trimHex === '#ffffff' ? '#efe9dc' : CUR.trimHex);
-  const cxp = px1 - M(0.6);
+  const frontX = px1 + M(0.15), rad = M(0.4);
+  const cxp = frontX - rad - M(0.08);
+  const yA = F.cy - F.half + rad + M(0.08), yB = F.cy + F.half - rad - M(0.08);
   for (let i = 0; i < F.nCol; i++){
-    const yy = F.cy - F.half + M(0.8) + (2 * F.half - M(1.6)) * (F.nCol === 1 ? 0.5 : i / (F.nCol - 1));
-    s += cyl(cxp, yy, F.deck + M(0.3), F.colTop, M(0.44), cmatCol, tone, 1.1, 18);
-    s += box(cxp - M(0.52), yy - M(0.52), F.colTop, cxp + M(0.52), yy + M(0.52), F.colTop + M(0.28), cmatCol, tone, 0.8);   // capital
-    s += box(cxp - M(0.52), yy - M(0.52), F.deck, cxp + M(0.52), yy + M(0.52), F.deck + M(0.3), cmatCol, tone, 0.8);        // base plinth
+    const yy = yA + (yB - yA) * (F.nCol === 1 ? 0.5 : i / (F.nCol - 1));
+    s += cyl(cxp, yy, F.deck + M(0.3), F.colTop, rad, cmatCol, tone, 1.05, 16);
+    s += box(cxp - M(0.48), yy - M(0.48), F.colTop, cxp + M(0.48), yy + M(0.48), F.colTop + M(0.28), cmatCol, tone, 0.75);
+    s += box(cxp - M(0.48), yy - M(0.48), F.deck, cxp + M(0.48), yy + M(0.48), F.deck + M(0.3), cmatCol, tone, 0.75);
   }
   // entablature
   const ez0 = F.colTop + M(0.28), ez1 = F.colTop + M(0.28) + F.entH;
@@ -1409,8 +1450,8 @@ function chimneyPart(c){
   const w = c.w;
   let s = box(c.x - w / 2, c.y - w / 2, c.z0, c.x + w / 2, c.y + w / 2, c.top, cmat('#8a4a38'), tone, 1.0);
   if (facing([1, 0, 0])) for (let v = c.z0 + M(0.3); v < c.top - M(0.2); v += M(0.3)) s += ink(pd(on(PX(c.x + w / 2 + 0.01), [[c.y - w / 2, v], [c.y + w / 2, v]]), false), 0.3);
-  s += box(c.x - w / 2 - M(0.1), c.y - w / 2 - M(0.1), c.top, c.x + w / 2 + M(0.1), c.y + w / 2 + M(0.1), c.top + M(0.25), cmat('#9a938a'), tone, 0.9);   // cap
-  s += cyl(c.x, c.y, c.top + M(0.25), c.top + M(0.6), M(0.12), cmat('#6a4a3a'), tone, 0.7, 8);   // flue pot
+  s += box(c.x - w / 2 - M(0.08), c.y - w / 2 - M(0.08), c.top, c.x + w / 2 + M(0.08), c.y + w / 2 + M(0.08), c.top + M(0.16), cmat('#9a938a'), tone, 0.8);
+  s += cyl(c.x, c.y, c.top + M(0.16), c.top + M(0.4), M(0.1), cmat('#c4a484'), tone, 0.6, 8);
   return s;
 }
 
@@ -1571,7 +1612,7 @@ function castSoft(pts3, clip, lotQuad){
 }
 
 /* ---------- model dimension helper (door height etc.) ---------- */
-const model_H = { doorH: 2.6 };
+const model_H = { doorH: 2.2 };
 
 /* ============================================================
    BUILD a building model from a seed + type (strictly within its rules).
@@ -1759,7 +1800,12 @@ function buildCivic(seed, typeKey){
   }
   // seeded brick chimney/flue on a hip-roofed post office / library (item 8); cupolas stay town-only
   if (blocks[0].roof === 'hip' && (typeKey === 'post' || typeKey === 'library') && rChance(r, 0.6)){
-    feat.chimney = { x: x0 + (x1 - x0) * 0.32, y: y0 + (y1 - y0) * 0.28, z0: blocks[0].z1, top: roofPeak(blocks[0]) + M(1.6), w: M(0.75) };
+    const peak = roofPeak(blocks[0]);
+    const cx = x0 + (x1 - x0) * 0.32, cy = y0 + (y1 - y0) * 0.28;
+    const fx = Math.min(1, Math.abs(cx - (x0 + x1) / 2) / ((x1 - x0) / 2 || 1));
+    const fy = Math.min(1, Math.abs(cy - (y0 + y1) / 2) / ((y1 - y0) / 2 || 1));
+    const zSurf = peak - (peak - blocks[0].z1) * Math.max(fx, fy);
+    feat.chimney = { x: cx, y: cy, z0: zSurf - M(0.2), top: peak + M(0.8), w: M(0.7) };
   }
   // Palladian window on the +y side wall of a two-storey library / town hall (item 4)
   if ((typeKey === 'library' || typeKey === 'town') && floors === 2 && rChance(r, 0.55)){
@@ -1825,6 +1871,22 @@ function buildCivic(seed, typeKey){
 
   // trees in the yard, scaled by species, kept OUTSIDE every footprint, clear of the lot edge AND the entrance walk
   const treeSpots = [];
+  const eaveHm = U(blocks[0].z1 - GZ);
+  const scrT = (x, y, z) => [(x - y) * C, (x + y) * S - z];
+  const hPts = [];
+  for (const bb of blocks){
+    const pk = roofPeak(bb);
+    for (const x of [bb.x0, bb.x1]) for (const y of [bb.y0, bb.y1]) hPts.push(scrT(x, y, bb.z1), scrT(x, y, pk));
+  }
+  const hHull = hull(hPts);
+  const inHouse = p => {
+    let c = false;
+    for (let i = 0, j = hHull.length - 1; i < hHull.length; j = i++){
+      const a = hHull[i], d = hHull[j];
+      if (((a[1] > p[1]) !== (d[1] > p[1])) && p[0] < (d[0] - a[0]) * (p[1] - a[1]) / ((d[1] - a[1]) || 1e-6) + a[0]) c = !c;
+    }
+    return c;
+  };
   const nT = rInt(r, 2, 4);
   const doorU = (y0 + y1) / 2;
   // candidates sit in the four lot corners (front corners at the y-extremes) — never the central walk or front-centre
@@ -1836,10 +1898,13 @@ function buildCivic(seed, typeKey){
     const front = c[0] > lotD * 0.5;                                   // big shade trees only in the BACK corners
     const pool = front ? [0, 3] : [0, 1, 2, 3];                        // front corners: small ornamental or conifer
     const sp = TREE_SPECIES[pool[Math.floor(r() * pool.length)]];
-    const h = r2(rRange(r, sp.h[0], sp.h[1])), cr = rRange(r, sp.r[0], sp.r[1]);
+    const h = Math.min(r2(rRange(r, sp.h[0], sp.h[1])), eaveHm * 1.2), cr = rRange(r, sp.r[0], sp.r[1]);
     const rad = M(cr);
     const x = clamp(c[0] + rRange(r, -3, 3), rad + 2, lotD - rad - 2), y = clamp(c[1] + rRange(r, -3, 3), rad + 2, lotW - rad - 2);
     if (inFoot(x, y, rad) || inWalk(x, y, cr)) continue;
+    let hit = inHouse(scrT(x, y, GZ + M(h)));
+    if (!hit) for (let k = 0; k < 8 && !hit; k++){ const a = k / 8 * Math.PI * 2; hit = inHouse(scrT(x + Math.cos(a) * rad, y + Math.sin(a) * rad, GZ + M(h * 0.7))); }
+    if (hit) continue;
     treeSpots.push({ x, y, h, r: cr, col: rPick(r, sp.col), conifer: !!sp.conifer, hitsRoof: inFoot(x, y, rad * 0.9) });
   }
 
@@ -1984,7 +2049,7 @@ function drawCivic(model){
   const feat = model.feat, b0 = model.mainBox;
   let s = '';
   // lawn + front plaza paving, then shadows multiply over both
-  const lawn = amb(matOf('#8bbf63'));
+  const lawn = matOf(mix('#8bbf63', '#24361c', NIGHTAMT * 0.55));
   s += board(0, 0, model.lotD, model.lotW, GZ, 6, lawn);
   // cut-earth lot edge: soil strata on the two exposed slab faces (item 15)
   const soil = ['#8a6f4e', '#796044', '#6a5339', '#5a4631'], nb = soil.length;
@@ -2140,11 +2205,11 @@ const CSS = `
   input[type=range]{width:220px;accent-color:#c98f3a}
   button{font:inherit;color:var(--ink);background:transparent;border:1.5px solid var(--ink);border-radius:999px;padding:5px 14px;cursor:pointer}
   button:hover{background:color-mix(in srgb,var(--paper) 90%,var(--ink))}
-  .grid{max-width:1560px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:26px 28px}
-  .card{display:flex;flex-direction:column;align-items:center}
-  .card .wrap{width:100%;border-radius:10px;overflow:hidden}
-  .card svg{width:100%;height:auto;display:block;overflow:visible}
-  .meta{display:flex;align-items:center;gap:10px;margin-top:6px;width:100%}
+  .grid{max-width:1560px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:16px 18px;align-items:stretch}
+  .card{display:flex;flex-direction:column;align-items:stretch;height:100%}
+  .card .wrap{width:100%;aspect-ratio:5/4;display:flex;align-items:flex-end;justify-content:center;border-radius:10px;overflow:hidden}
+  .card svg{width:100%;height:100%;display:block}
+  .meta{display:flex;align-items:center;gap:10px;margin-top:6px;min-height:36px;width:100%}
   .meta .type{font-weight:700;text-transform:uppercase;font-size:12px;letter-spacing:.07em}
   .meta .seed{color:var(--muted);font-size:12px;letter-spacing:.03em;font-variant-numeric:tabular-nums;margin-left:auto}
   .meta button{padding:4px 12px;font-size:12px}
@@ -2163,7 +2228,7 @@ function renderCard(i){
   FRAME_K[i] = INK_K; CIVICINK_ID = 'civicink' + i; WARM_ID = 'warm' + i;
   const hand = filterFor(INK_K).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"');
   const cink = `<filter id="civicink${i}" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">` +
-    `<feMorphology in="SourceAlpha" operator="dilate" radius="${(2.0 * INK_K).toFixed(3)}" result="d"/>` +
+    `<feMorphology in="SourceAlpha" operator="dilate" radius="${(1.15 * INK_K).toFixed(3)}" result="d"/>` +
     `<feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/>` +
     `<feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
   // ISO-GLOW bloom: blur only (userSpaceOnUse so it never clips on thin shapes)
