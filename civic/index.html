@@ -576,6 +576,7 @@ function poly3(pts, mat, w, ref, shade){
 let CUR = null;   // {wall,trim,roof,door,accent,glassDay} mats for the building being drawn
 let CWEAR = 0;    // 0..1 seeded weathering amount for the building being drawn (item 20)
 let CSEASON = 'summer';   // seeded per lot: summer | autumn | bare (item 28)
+let DOORFIN = 'panel';    // civic door finish: panel | bronze | glass (item 5)
 // a two-arc pointed arch spanning [cu-hw..cu+hw] at height sp, rising archH to a sharp apex (SR -> apex -> SL)
 function pointedArch(cu, sp, hw, archH, n = 6){
   if (archH <= hw * 1.02) return [[cu + hw, sp], [cu, sp + archH], [cu - hw, sp]];   // degenerate -> triangle
@@ -630,6 +631,9 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
     for (let k = 1; k < nv; k++){ const u = cu - hw + 2 * hw * k / nv; s += ink2([[u, cv - hh], [u, cv + hh]]); }
     const nh = kind === 'industrial' ? Math.max(1, Math.round(hh / M(0.5))) : 1;
     for (let k = 1; k < nh; k++){ const v = cv - hh + 2 * hh * k / nh; s += ink2([[cu - hw, v], [cu + hw, v]]); }
+    // operable transom bar over the fixed lower lights (school long window bands, item 4)
+    if (kind === 'band'){ const tv = cv + hh - hh * 0.42;
+      s += fill(pd(on(plane, rectUV(cu - hw, tv - M(0.07), cu + hw, tv + M(0.07)))), tone(nrm, CUR.trim)) + ink(pd(on(plane, [[cu - hw, tv], [cu + hw, tv]]), false), 0.6); }
   } else {
     s += ink2([[cu, cv - hh], [cu, cv + hh]]);             // centre mullion
     for (const fr of [0.32, 0.66]) s += ink2([[cu - hw, cv - hh + 2 * hh * fr], [cu + hw, cv - hh + 2 * hh * fr]]);
@@ -641,6 +645,9 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
     s += fill(pd(on(plane, rectUV(cu - hw, cv + hh - hh * 0.2, cu + hw, cv + hh))), cc, 'opacity="0.8"');
   }
   s += ink(pd(on(plane, out)), 0.9);
+  // keystone at the crown of round-arched civic windows (library / town hall / post, item 4)
+  if (kind === 'arched'){ const kz = cv + hh + tw;
+    s += shape(on(plane, [[cu - M(0.16), kz - M(0.15)], [cu + M(0.16), kz - M(0.15)], [cu + M(0.26), kz + M(0.5)], [cu - M(0.26), kz + M(0.5)]]), tone(nrm, CUR.trim), 0.6); }
   // stone sill ledge + a lintel/header sized to the window (item 17)
   s += shape(on(plane, rectUV(cu - hw - tw - M(0.1), cv - hh - M(0.26), cu + hw + tw + M(0.1), cv - hh)), mix(tcol, '#000000', 0.08), 0.7);
   if (kind !== 'arched' && kind !== 'lancet')
@@ -648,6 +655,27 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
   // weathering: faint grime streaks under the sill (day only, seeded) (item 20)
   if (NIGHTAMT < 0.3 && CWEAR > 0.5) for (const k of [-0.4, 0.4])
     s += `<path d="${pd(on(plane, [[cu + hw * k, cv - hh - M(0.26)], [cu + hw * k, cv - hh - M(1.4)]]), false)}" fill="none" stroke="#4a4236" stroke-width="1" stroke-linecap="round" opacity="${(0.05 + 0.1 * CWEAR).toFixed(2)}"/>`;
+  return s;
+}
+/* ---------- Palladian window: tall arched centre light flanked by two shorter flat lights (item 4) ---------- */
+function drawPalladian(plane, n, u, cv, hw, hh, lit){
+  const tcol = tone(n, CUR.trim), glass = lit ? '#ffe6a6' : tone(n, CUR.glass), cw = hw * 0.4, sw = hw * 0.46, sBot = cv - hh, imp = cv + hh * 0.28;
+  let s = '';
+  // two side lights (flat-topped, shorter), set at the impost line
+  for (const sgn of [-1, 1]){ const a = u + sgn * (cw + M(0.2)), bq = a + sgn * sw, lo = Math.min(a, bq), hi = Math.max(a, bq);
+    s += shape(on(plane, rectUV(lo - M(0.1), sBot - M(0.1), hi + M(0.1), imp + M(0.1))), tcol, 0.7);
+    s += fill(pd(on(plane, rectUV(lo, sBot, hi, imp))), glass) + ink(pd(on(plane, rectUV(lo, sBot, hi, imp))), 0.5);
+    s += ink(pd(on(plane, [[(lo + hi) / 2, sBot], [(lo + hi) / 2, imp]]), false), 0.4);
+  }
+  // centre arched light
+  const arch = [[u - cw, sBot], [u - cw, imp], ...arcUV(u, imp, cw, 0, 180, 10), [u + cw, sBot]];
+  const archF = [[u - cw - M(0.12), sBot - M(0.1)], [u - cw - M(0.12), imp], ...arcUV(u, imp, cw + M(0.12), 0, 180, 10), [u + cw + M(0.12), sBot - M(0.1)]];
+  s += fill(pd(on(plane, archF)), tcol);
+  s += fill(pd(on(plane, arch)), glass) + ink(pd(on(plane, arch)), 0.6);
+  s += ink(pd(on(plane, [[u, sBot], [u, imp + cw]]), false), 0.4);
+  // keystone at the crown + a continuous sill
+  s += shape(on(plane, [[u - M(0.16), imp + cw - M(0.15)], [u + M(0.16), imp + cw - M(0.15)], [u + M(0.26), imp + cw + M(0.5)], [u - M(0.26), imp + cw + M(0.5)]]), tcol, 0.5);
+  s += shape(on(plane, rectUV(u - hw - M(0.1), sBot - M(0.28), u + hw + M(0.1), sBot)), mix(tcol, '#000000', 0.08), 0.7);
   return s;
 }
 
@@ -899,12 +927,30 @@ function entryDoor(cu, cvBase, x1, arched){
     s += fill(pd(on(plane, rectUV(cu - hw, ty0, cu + hw, ty1))), lite) + ink(pd(on(plane, rectUV(cu - hw, ty0, cu + hw, ty1))), 0.6);
     for (const k of [-0.5, 0, 0.5]) s += ink(pd(on(plane, [[cu + hw * k, ty0], [cu + hw * k, ty1]]), false), 0.4);
   }
-  const dc = tone(n, cmat(CUR.doorHex));
-  s += shape(on(plane, rectUV(cu - hw, cvBase + M(0.1), cu + hw, cvBase + h)), dc, 0.9);
-  s += ink(pd(on(plane, [[cu, cvBase + M(0.1)], [cu, cvBase + h]]), false), 0.6);   // two leaves
-  for (const sx of [-0.5, 0.5]){ for (const vv of [0.25, 0.55, 0.82]) s += ink(pd(on(plane, rectUV(cu + sx * hw - hw * 0.28, cvBase + h * (vv - 0.1), cu + sx * hw + hw * 0.28, cvBase + h * (vv + 0.08))), true), 0.5); }
-  s += fill(pd(on(plane, ellUV(cu - M(0.18), cvBase + h * 0.5, M(0.09), M(0.09), 8))), '#d8b24a');
-  s += fill(pd(on(plane, ellUV(cu + M(0.18), cvBase + h * 0.5, M(0.09), M(0.09), 8))), '#d8b24a');
+  // civic double doors by finish (item 5): paneled | bronze (glazed upper light) | glass (full-vision)
+  const fin = DOORFIN, z0 = cvBase + M(0.1), z1 = cvBase + h;
+  const glassCol = litDoor ? '#ffe6a6' : tone(n, CUR.glass);
+  if (fin === 'panel'){
+    const dc = tone(n, cmat(CUR.doorHex));
+    s += shape(on(plane, rectUV(cu - hw, z0, cu + hw, z1)), dc, 0.9);
+    s += ink(pd(on(plane, [[cu, z0], [cu, z1]]), false), 0.6);   // two leaves
+    for (const sx of [-0.5, 0.5]) for (const vv of [0.25, 0.55, 0.82]) s += ink(pd(on(plane, rectUV(cu + sx * hw - hw * 0.28, cvBase + h * (vv - 0.1), cu + sx * hw + hw * 0.28, cvBase + h * (vv + 0.08))), true), 0.5);
+    s += fill(pd(on(plane, ellUV(cu - M(0.18), cvBase + h * 0.5, M(0.09), M(0.09), 8))), '#d8b24a');
+    s += fill(pd(on(plane, ellUV(cu + M(0.18), cvBase + h * 0.5, M(0.09), M(0.09), 8))), '#d8b24a');
+  } else {
+    const bronze = fin === 'bronze', frameCol = tone(n, cmat(bronze ? '#4f4330' : '#39392f'));
+    s += shape(on(plane, rectUV(cu - hw, z0, cu + hw, z1)), frameCol, 0.9);
+    for (const sx of [-0.5, 0.5]){ const lc = cu + sx * hw, lw = hw * 0.42;
+      const gTop = z1 - M(0.12), gBot = bronze ? cvBase + h * 0.32 : z0 + M(0.12);
+      s += fill(pd(on(plane, rectUV(lc - lw, gBot, lc + lw, gTop))), glassCol) + ink(pd(on(plane, rectUV(lc - lw, gBot, lc + lw, gTop)), false), 0.5);
+      s += ink(pd(on(plane, [[lc, gBot], [lc, gTop]]), false), 0.4);   // meeting mullion
+      if (bronze){ s += ink(pd(on(plane, [[lc - lw, (gBot + gTop) / 2], [lc + lw, (gBot + gTop) / 2]]), false), 0.4);
+        s += fill(pd(on(plane, rectUV(lc - lw, z0 + M(0.08), lc + lw, gBot - M(0.06)))), tone(n, cmat('#5a4a32'))); }   // bronze kick panel
+      // vertical pull bar
+      s += `<path d="${pd(on(plane, [[lc + (sx < 0 ? lw * 0.7 : -lw * 0.7), cvBase + h * 0.36], [lc + (sx < 0 ? lw * 0.7 : -lw * 0.7), cvBase + h * 0.66]]), false)}" fill="none" stroke="${bronze ? '#d8b24a' : '#c9ccce'}" stroke-width="1.4" stroke-linecap="round"/>`;
+    }
+    s += ink(pd(on(plane, [[cu, z0], [cu, z1]]), false), 0.6);
+  }
   return s;
 }
 // entry lantern/sconce — glows at dusk
@@ -1062,9 +1108,58 @@ function towerSpire(T){
   return s;
 }
 
-/* ---------- roof cupola with optional clock (town hall) ---------- */
+/* ---------- front arcade: a row of round arches on piers + entablature (town hall variant, item 2) ---------- */
+function drawArcade(A){
+  const px1 = A.x1 + A.proj, px0 = A.x1 - M(0.2), cy = A.cy, half = A.half, span = 2 * half, n = A.nArch, pierW = M(0.5);
+  const col = cmat(CUR.trimHex), plane = PX(px1 + 0.02), nrm = [1, 0, 0];
+  const archTop = A.top - M(0.6), sp = A.deck + M(2.3);
+  let s = box(px0, cy - half, GZ, px1, cy + half, A.deck, cmat('#c3bcab'), tone, 1.1);   // stylobate
+  for (let i = 0; i <= n; i++){ const yy = cy - half + span * i / n; s += box(px1 - M(0.7), yy - pierW / 2, A.deck, px1, yy + pierW / 2, archTop, col, tone, 0.9); }   // piers
+  if (facing(nrm)){
+    for (let i = 0; i < n; i++){ const ya = cy - half + span * i / n + pierW / 2, yb = cy - half + span * (i + 1) / n - pierW / 2, yc = (ya + yb) / 2, rr = (yb - ya) / 2;
+      const arc = [[ya, A.deck], [ya, sp], ...arcUV(yc, sp, rr, 0, 180, 10), [yb, A.deck]];
+      s += fill(pd(on(plane, arc)), GLOW > 0.2 ? '#ffe6a6' : tone(nrm, CUR.glass)) + ink(pd(on(plane, arc)), 0.6);
+      s += fill(pd(on(plane, [[yc - M(0.18), sp + rr - M(0.15)], [yc + M(0.18), sp + rr - M(0.15)], [yc + M(0.26), sp + rr + M(0.45)], [yc - M(0.26), sp + rr + M(0.45)]])), tone(nrm, col)) + ink(pd(on(plane, [[yc - M(0.18), sp + rr - M(0.15)], [yc + M(0.18), sp + rr - M(0.15)], [yc + M(0.26), sp + rr + M(0.45)], [yc - M(0.26), sp + rr + M(0.45)]]), false), 0.4);   // keystone
+    }
+  }
+  s += box(px0, cy - half, archTop, px1 + M(0.15), cy + half, A.top, cmat(CUR.trimHex), tone, 1.1);   // entablature
+  s += box(px0, cy - half, A.top, px1 + M(0.15), cy + half, A.top + M(0.3), CUR.roof, tone, 1.0);       // cap
+  A.topZ = A.top + M(0.3);
+  return s;
+}
+/* ---------- library reading-room bay: a projecting one-storey bay with tall arched windows (item 2) ---------- */
+function drawReadingBay(B, model){
+  const found = M(model.foundationM);
+  let s = box(B.x0, B.y0, B.z0, B.x1, B.y1, B.z1, CUR.wall, tone, 1.15);
+  s += bandsOf(B, model);
+  const plane = PX(B.x1 + 0.02), n = [1, 0, 0];
+  if (facing(n)){
+    const nW = 3, span = B.y1 - B.y0, hh = (B.z1 - B.z0 - found - M(1.5)) / 2, cv = B.z0 + found + M(0.9) + hh;
+    for (let i = 0; i < nW; i++){ const u = B.y0 + span * (i + 0.5) / nW; s += civWin(plane, n, u, cv, M(0.58), hh, 'arched', litNow({ onAt: 0.4 })); }
+  }
+  s += box(B.x0 - M(0.1), B.y0 - M(0.1), B.z1, B.x1 + M(0.1), B.y1 + M(0.1), B.z1 + M(0.35), cmat(CUR.trimHex), tone, 1.0);   // cornice cap
+  return s;
+}
+
+/* ---------- roof cupola (dome) or square clock tower (town hall variants, item 2) ---------- */
 function cupola(C){
-  // C: {cx, cy, baseZ, model}
+  // C: {cx, cy, baseZ, kind}
+  if (C.kind === 'clockTower'){
+    const hw = M(2.1), shaftZ = C.baseZ + M(5.5), cz0 = shaftZ, cz1 = shaftZ + M(3.0);
+    let s = box(C.cx - hw - M(0.3), C.cy - hw - M(0.3), C.baseZ, C.cx + hw + M(0.3), C.cy + hw + M(0.3), C.baseZ + M(0.4), cmat(CUR.trimHex), tone, 1.0);  // base
+    s += box(C.cx - hw, C.cy - hw, C.baseZ + M(0.4), C.cx + hw, C.cy + hw, cz0, CUR.wall, tone, 1.1);                                                      // shaft
+    s += box(C.cx - hw - M(0.15), C.cy - hw - M(0.15), cz0, C.cx + hw + M(0.15), C.cy + hw + M(0.15), cz1, cmat(CUR.trimHex), tone, 1.0);                   // clock stage
+    if (facing([1, 0, 0])) s += clockFace(PX(C.cx + hw + 0.02), C.cy, (cz0 + cz1) / 2, hw * 0.7);
+    // pyramidal cap
+    const capZ = cz1 + M(0.3), apex = [C.cx, C.cy, capZ + M(2.6)], bc = [[C.cx - hw, C.cy - hw, capZ], [C.cx + hw, C.cy - hw, capZ], [C.cx + hw, C.cy + hw, capZ], [C.cx - hw, C.cy + hw, capZ]];
+    s += box(C.cx - hw, C.cy - hw, cz1, C.cx + hw, C.cy + hw, capZ, cmat(CUR.trimHex), tone, 0.9);
+    const faces = []; for (let i = 0; i < 4; i++) faces.push([[bc[i], bc[(i + 1) % 4], apex], (bc[i][0] + bc[(i + 1) % 4][0]) / 2 + (bc[i][1] + bc[(i + 1) % 4][1]) / 2]);
+    faces.sort((a, b) => a[1] - b[1]); for (const [pts] of faces) s += poly3(pts, CUR.roof, 1.0, [C.cx, C.cy, capZ]);
+    s += ink(pd([bc[1], apex], false), 0.7) + ink(pd([bc[2], apex], false), 0.7);
+    s += fill(pd(on(PZ(apex[2] + 0.02), ellUV(C.cx, C.cy, M(0.14), M(0.14), 8))), '#d8c06a');
+    C.topZ = apex[2];
+    return s;
+  }
   let s = '';
   const r = M(1.9), h = M(2.8), drumZ = C.baseZ + h;
   s += box(C.cx - r - M(0.3), C.cy - r - M(0.3), C.baseZ, C.cx + r + M(0.3), C.cy + r + M(0.3), C.baseZ + M(0.4), cmat(CUR.trimHex), tone, 1.0); // base plinth
@@ -1135,6 +1230,29 @@ function drawButtresses(model){
   for (const xc of pos){ if (xc < b.x0 + M(0.4) || xc > b.x1 - M(0.4)) continue;
     s += box(xc - bw / 2, b.y1, GZ, xc + bw / 2, b.y1 + proj, topZ, CUR.wall, tone, 1.0);
     s += poly3([[xc - bw / 2, b.y1, topZ], [xc + bw / 2, b.y1, topZ], [xc + bw / 2, b.y1 + proj, topZ - M(0.5)], [xc - bw / 2, b.y1 + proj, topZ - M(0.5)]], CUR.roof, 0.9, [xc, b.y1, topZ]);
+  }
+  return s;
+}
+
+/* ---------- church side aisle: a low lean-to flanking the nave, with its own window row; the clerestory
+   lights the nave above it (item 2). Drawn per side so occlusion is correct. ---------- */
+function drawAisleSide(model, sideY){
+  const b = model.mainBox, A = model.feat.aisle, found = M(model.foundationM), z0 = GZ, naveTop = GZ + model.wallH;
+  const aTop = z0 + found + (naveTop - z0 - found) * A.hRatio, roofHi = aTop + M(1.3);
+  const inner = sideY > 0 ? b.y1 : b.y0, outer = inner + sideY * A.proj;
+  const yLo = Math.min(inner, outer), yHi = Math.max(inner, outer), ref = [(b.x0 + b.x1) / 2, (yLo + yHi) / 2, aTop];
+  let s = box(b.x0, yLo, z0, b.x1, yHi, aTop, CUR.wall, tone, 1.1);
+  // foundation band on the outer wall
+  const foundM = cmat('#8f877c'), oPlane = PY(outer + (sideY > 0 ? 0.01 : -0.01)), oN = sideY > 0 ? [0, 1, 0] : [0, -1, 0];
+  if (facing(oN)) s += shape(on(oPlane, rectUV(b.x0, z0, b.x1, z0 + found)), tone(oN, foundM), 0.8);
+  // shed roof: high at the nave wall (inner), low at the outer eave
+  s += poly3([[b.x0, inner, roofHi], [b.x1, inner, roofHi], [b.x1, outer, aTop], [b.x0, outer, aTop]], CUR.roof, 1.0, ref);
+  s += poly3([[b.x0, outer, aTop], [b.x1, outer, aTop], [b.x1, outer, aTop - M(0.18)], [b.x0, outer, aTop - M(0.18)]], cmat(mix(CUR.roof.d, '#000000', 0.12)), 0.7, ref);   // fascia
+  // aisle windows on the outer wall
+  if (facing(oN)){
+    const nW = Math.max(3, Math.round(U(b.x1 - b.x0) / 3));
+    for (let i = 0; i < nW; i++){ const u = b.x0 + M(1.2) + (b.x1 - b.x0 - M(2.4)) * (i + 0.5) / nW;
+      s += civWin(oPlane, oN, u, z0 + found + M(1.5), M(0.42), M(0.75), 'lancet', litNow({ onAt: 0.4 })); }
   }
   return s;
 }
@@ -1286,6 +1404,16 @@ function plaques(model){
   return s;
 }
 
+/* ---------- seeded brick chimney/flue on a pitched civic roof (item 8) ---------- */
+function chimneyPart(c){
+  const w = c.w;
+  let s = box(c.x - w / 2, c.y - w / 2, c.z0, c.x + w / 2, c.y + w / 2, c.top, cmat('#8a4a38'), tone, 1.0);
+  if (facing([1, 0, 0])) for (let v = c.z0 + M(0.3); v < c.top - M(0.2); v += M(0.3)) s += ink(pd(on(PX(c.x + w / 2 + 0.01), [[c.y - w / 2, v], [c.y + w / 2, v]]), false), 0.3);
+  s += box(c.x - w / 2 - M(0.1), c.y - w / 2 - M(0.1), c.top, c.x + w / 2 + M(0.1), c.y + w / 2 + M(0.1), c.top + M(0.25), cmat('#9a938a'), tone, 0.9);   // cap
+  s += cyl(c.x, c.y, c.top + M(0.25), c.top + M(0.6), M(0.12), cmat('#6a4a3a'), tone, 0.7, 8);   // flue pot
+  return s;
+}
+
 /* ---------- rooftop mechanical units + a vent, standing on a flat deck inside the parapet ---------- */
 function rooftopUnits(b){
   const z = b.z1, du0 = b.x0 + M(1.4), du1 = b.x1 - M(1.4), dv0 = b.y0 + M(1.4), dv1 = b.y1 - M(1.4);
@@ -1345,14 +1473,25 @@ function apparatusBays(B){
   const plane = PX(B.x1 + 0.02), n = [1, 0, 0];
   if (!facing(n)) return s;
   const span = B.y1 - B.y0, gap = M(0.5), bw = (span - gap * (B.n + 1)) / B.n;
+  const night = GLOW > 0.2, g = GLOW, segs = 6;
   for (let i = 0; i < B.n; i++){
-    const u0 = B.y0 + gap + i * (bw + gap), u1 = u0 + bw;
-    s += shape(on(plane, rrUV(u0 - M(0.12), B.z0, u1 + M(0.12), B.z1 + M(0.12), 0)), tone(n, CUR.trim), 1.0);
-    s += shape(on(plane, rectUV(u0, B.z0, u1, B.z1)), tone(n, cmat('#b63a2e')), 0.9);   // red door
-    for (let k = 1; k < 7; k++) s += ink(pd(on(plane, [[u0, B.z0 + k * (B.z1 - B.z0) / 7], [u1, B.z0 + k * (B.z1 - B.z0) / 7]]), false), 0.45);
-    // row of lights/windows near the top
-    const wy = B.z1 - M(0.5); const lite = GLOW > 0.2 ? '#ffe6a6' : tone(n, CUR.glass);
-    for (let k = 0; k < 4; k++){ const wu = u0 + (k + 0.5) * bw / 4; s += fill(pd(on(plane, rectUV(wu - M(0.28), wy, wu + M(0.28), wy + M(0.35)))), lite) + ink(pd(on(plane, rectUV(wu - M(0.28), wy, wu + M(0.28), wy + M(0.35)))), 0.4); }
+    const u0 = B.y0 + gap + i * (bw + gap), u1 = u0 + bw, cu = (u0 + u1) / 2;
+    s += shape(on(plane, rrUV(u0 - M(0.12), B.z0, u1 + M(0.12), B.z1 + M(0.12), 0)), tone(n, CUR.trim), 1.0);   // frame
+    s += shape(on(plane, rectUV(u0, B.z0, u1, B.z1)), tone(n, cmat('#b63a2e')), 0.9);   // red roll-up door
+    // segment lines + a row of GLAZED vision panels that glow with the lit apparatus floor at night (item 6)
+    for (let k = 1; k < segs; k++) s += ink(pd(on(plane, [[u0, B.z0 + k * (B.z1 - B.z0) / segs], [u1, B.z0 + k * (B.z1 - B.z0) / segs]]), false), 0.45);
+    const za = B.z0 + (segs - 2) * (B.z1 - B.z0) / segs, zb = B.z0 + (segs - 1) * (B.z1 - B.z0) / segs;
+    const glaze = night ? mix('#ffcf7a', '#fff2cf', 0.35 * g) : tone(n, CUR.glass);
+    for (let w = 0; w < 4; w++){ const wu0 = u0 + (w + 0.22) * bw / 4, wu1 = u0 + (w + 0.78) * bw / 4;
+      s += fill(pd(on(plane, rectUV(wu0, za + M(0.08), wu1, zb - M(0.08)))), glaze) + ink(pd(on(plane, rectUV(wu0, za + M(0.08), wu1, zb - M(0.08))), false), 0.4); }
+    // apparatus-floor glow leaking under the door at night (ISO-GLOW bloom)
+    if (night){ const spill = on(plane, rectUV(u0 - M(0.2), B.z0 - M(0.1), u1 + M(0.2), B.z0 + (B.z1 - B.z0) * 0.3));
+      s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffce73', `opacity="${(0.42 * g).toFixed(2)}"`)}</g>`; }
+    // red alarm lamp on a bracket above each bay (ISO-GLOW when on at night)
+    const lampZ = B.z1 + M(0.55);
+    if (night){ const halo = on(plane, ellUV(cu, lampZ, M(0.6), M(0.6), 14));
+      s += `<g filter="url(#${WARM_ID})">${fill(pd(halo), '#ff5a3c', `opacity="${(0.6 * g).toFixed(2)}"`)}</g>`; }
+    s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.17), M(0.17), 10))), night ? '#ff6a44' : tone(n, cmat('#8a2b22'))) + ink(pd(on(plane, ellUV(cu, lampZ, M(0.17), M(0.17), 10)), false), 0.4);
   }
   return s;
 }
@@ -1441,17 +1580,20 @@ function buildCivic(seed, typeKey){
   const r = mulberry32((seed >>> 0) ^ 0x51ed2c3b);
   const R = CIVIC_RULES[typeKey];
   const pal = pickPal(r, R);
-  const floors = rPick(r, R.floors);
+  // post office variant (item 2): a small single-storey hip-roofed BRANCH vs the big flat federal block
+  const postBranch = typeKey === 'post' && rChance(r, 0.5);
+  const schoolGym = typeKey === 'school' && rChance(r, 0.55);   // a tall gym block behind one end (item 2)
+  const floors = postBranch ? 1 : rPick(r, R.floors);
   const f2fM = r2(rRange(r, R.f2f[0], R.f2f[1]));
   const floorH = M(f2fM);
   const foundationM = r2(rRange(r, 0.3, 0.5));
   const found = M(foundationM);
   const wallH = floors * floorH + found;
-  const wM = r2(rRange(r, R.foot.w[0], R.foot.w[1]));     // width along the front (y)
-  const dM = r2(rRange(r, R.foot.d[0], R.foot.d[1]));     // depth (x)
+  const wM = postBranch ? r2(rRange(r, 12, 16)) : r2(rRange(r, R.foot.w[0], R.foot.w[1]));     // width along the front (y)
+  const dM = postBranch ? r2(rRange(r, 10, 13)) : r2(rRange(r, R.foot.d[0], R.foot.d[1]));     // depth (x)
   const mainW = M(wM), mainD = M(dM);
-  const entry = rPick(r, R.entries);
-  let roof = rPick(r, R.roofs);
+  const entry = postBranch ? 'modern' : rPick(r, R.entries);
+  let roof = postBranch ? 'hip' : rPick(r, R.roofs);
   // a columned civic building gets its pediment from the portico, so keep its roof flat (no second gable)
   if (roof === 'gable' && entry === 'columned' && typeKey !== 'church') roof = 'flat';
   // a civic gable facing the street reads as a house. Keep the steep gable for the church; everything else is a low hip.
@@ -1470,7 +1612,7 @@ function buildCivic(seed, typeKey){
   if (entry === 'columned') frontProj = M(3.6);
   else if (entry === 'modern') frontProj = M(2.4);
 
-  const lotD = mainD + yardFront + yardBack + frontProj;
+  const lotD = mainD + yardFront + yardBack + frontProj + (schoolGym ? M(11) : 0);   // deeper back yard for a gym
   const lotW = mainW + 2 * yardSide + (typeKey === 'post' ? M(5) : 0) + (typeKey === 'fire' ? M(4) : 0);
   const x1 = lotD - yardFront - frontProj;                // front face of the main block
   const x0 = x1 - mainD;
@@ -1480,42 +1622,56 @@ function buildCivic(seed, typeKey){
 
   // ---- type-specific massing & features ----
   if (typeKey === 'church'){
-    // nave is the main (long, steep gable). A slender tower stands at a front CORNER on its own
-    // footprint — fully outside the nave in y, and held clear of the nave's deep eave by a reveal
-    // GAP equal to that overhang, so no nave rake/eave can ever pass through the tower (item 2/4).
+    // nave is the main (long, steep gable). A slender tower stands on its OWN footprint, either at a
+    // front corner (clear of the nave's deep eave by a reveal gap) or centred/engaged on the west
+    // front. Seeded: spire vs square belfry, tower position, clerestory (item 2).
     const towerW = M(rRange(r, 3.6, 4.4));
     const navEave = M(0.75) + M(0.1);              // church-main eave overhang (see drawRoof) + margin
-    const tx1 = x1 + M(1.0), tx0 = tx1 - towerW;    // projects a little forward of the west front -> reads as a corner tower
-    const side = rChance(r, 0.5) ? 'right' : 'left';
-    const ty0 = side === 'right' ? (y0 - navEave - towerW) : (y1 + navEave);
-    const ty1 = ty0 + towerW;
+    // seeded low side AISLES flanking the nave (item 2); they carry the aisle windows while a clerestory
+    // lights the nave above. With aisles the tower goes CENTRED so it never clashes with a side aisle.
+    const aisle = rChance(r, 0.45) ? { proj: M(rRange(r, 2.4, 3.2)), hRatio: 0.56 } : null;
     const spire = rChance(r, 0.68) ? 'spire' : 'flat';
     const navePeak = roofPeak(blocks[0]);
-    // shaft clears the nave ridge; belfry stage sits above that; a tall slender spire crowns it
     const shaftTop = navePeak + M(rRange(r, 2.5, 5));
     const belfryTop = shaftTop + M(rRange(r, 3.2, 4.2));
     const spireH = spire === 'spire' ? M(rRange(r, 9, 14)) : 0;
+    const cy = (y0 + y1) / 2, towerPos = aisle ? 'centered' : rPick(r, ['corner', 'corner', 'centered']);
+    let tx0, tx1, ty0, ty1, side = 'left';
+    if (towerPos === 'centered'){ tx1 = x1 + M(0.3); tx0 = tx1 - towerW; ty0 = cy - towerW / 2; ty1 = cy + towerW / 2; }
+    else { side = rChance(r, 0.5) ? 'right' : 'left'; tx1 = x1 + M(1.0); tx0 = tx1 - towerW;
+      ty0 = side === 'right' ? (y0 - navEave - towerW) : (y1 + navEave); ty1 = ty0 + towerW; }
     feat.tower = { x0: tx0, y0: ty0, x1: tx1, y1: ty1, baseZ: GZ, shaftTop, belfryTop, spire, spireH, cross: spire === 'spire' && rChance(r, 0.7) };
+    feat.towerPos = towerPos;
     feat.entry = 'arched';
-    feat.buttress = true;          // piers between the nave lancets
+    feat.aisle = aisle;
+    feat.buttress = !aisle;        // piers between the nave lancets (hidden behind aisles, so only without them)
     feat.towerSide = side;
+    feat.clerestory = aisle ? true : rChance(r, 0.5);   // aisles always pair with a clerestory (item 2)
     // projecting west portal, centred on the short gable, so the door cannot read as sitting on the long wall
     const nw = Math.min((y1 - y0) * 0.46, M(5.2));
     const rise = (nw / 2) * Math.tan(36 * PI / 180);
     const eaveZ = GZ + wallH;
     const zWall = Math.min(GZ + found + M(4.2), eaveZ - rise - M(0.4));
-    const cy = (y0 + y1) / 2;
     feat.narthex = { x0: x1, x1: x1 + M(2.5), y0: cy - nw / 2, y1: cy + nw / 2, zWall, rise, doorU: cy };
   } else if (typeKey === 'school'){
-    // two classroom wings at the ends, SET BACK behind the projecting central entry (item 5):
-    // the wings project only modestly forward; the entry + its canopy reach further out.
+    // classroom wings set back behind the projecting central entry; plan seeded bar / L / U (item 2).
+    const plan = rPick(r, ['bar', 'L', 'U', 'U']);
     const wingD = M(rRange(r, 1.8, 2.8)), wingW = M(rRange(r, 6, 9));
     const wingH = GZ + floorH * Math.min(floors, 2) + found - M(0.3);
-    const lw = { id: 1, x0: x1 - M(0.4), y0: y0, x1: x1 - M(0.4) + wingD, y1: y0 + wingW, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1, wing: true };
-    const rw = { id: 2, x0: x1 - M(0.4), y0: y1 - wingW, x1: x1 - M(0.4) + wingD, y1: y1, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1, wing: true };
-    blocks.push(lw, rw);
-    feat.wings = 2;
+    const mkWing = (id, a, b) => ({ id, x0: x1 - M(0.4), y0: a, x1: x1 - M(0.4) + wingD, y1: b, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1, wing: true });
+    if (plan === 'L') blocks.push(mkWing(1, y0, y0 + wingW));
+    else if (plan === 'U') blocks.push(mkWing(1, y0, y0 + wingW), mkWing(2, y1 - wingW, y1));
+    feat.wings = plan === 'U' ? 2 : plan === 'L' ? 1 : 0;
+    feat.schoolPlan = plan;
     feat.entry = entry;
+    // tall windowless gymnasium block behind one end (item 2)
+    if (schoolGym){
+      const gymW = M(rRange(r, 11, 15)), gymD = M(rRange(r, 9, 13)), gSide = rChance(r, 0.5) ? 'left' : 'right';
+      const gy1 = gSide === 'left' ? y1 : y0 + gymW, gy0 = gy1 - gymW;
+      const gx1 = x0 + M(0.4), gx0 = gx1 - gymD;
+      feat.gym = { id: blocks.length, x0: gx0, y0: gy0, x1: gx1, y1: gy1, z0: GZ, z1: GZ + found + floorH * 1.85, roof: 'flat', ridge: 'y', pitchDeg: 3, noString: true, gym: true };
+      blocks.push(feat.gym);
+    }
     // dominant central entry bay with a projecting flat canopy; clamp its half-width + canopy so the
     // canopy can NEVER reach the wing roofs (item 5): hold a >=1 m gap from each wing's inner edge.
     const canopyProj = M(1.6), canopyOver = M(0.5);
@@ -1528,37 +1684,59 @@ function buildCivic(seed, typeKey){
     feat.wantsFlag = true;
     feat.flagH = rRange(r, 10, 12);
   } else if (typeKey === 'post'){
-    // loading dock at the BACK of the +y side: roll-up door in the main wall, lean-to canopy anchored to it
-    const dockW = M(rRange(r, 5, 6.5)), dockD = M(rRange(r, 5, 6.5));
+    feat.branch = postBranch;
+    // loading dock at the BACK of the +y side: roll-up door in the main wall, lean-to canopy anchored to it.
+    // the small branch gets a smaller dock.
+    const dockW = M(rRange(r, postBranch ? 4 : 5, postBranch ? 5 : 6.5)), dockD = M(rRange(r, postBranch ? 4 : 5, postBranch ? 5 : 6.5));
     feat.dock = { x0: x0 + M(0.6), x1: x0 + M(0.6) + dockD, wallY: y1, outY: y1 + dockW, deckZ: GZ + M(1.2), doorZ1: GZ + M(4.2) };
     feat.wantsFlag = true;
-    feat.flagH = rRange(r, 12, 14);
+    feat.flagH = rRange(r, postBranch ? 9 : 12, postBranch ? 11 : 14);
     feat.entry = entry;
   } else if (typeKey === 'fire'){
-    // apparatus bays across the front of a tall ground storey; hose tower at a back corner
-    const nBay = rInt(r, 2, 3);
+    // apparatus bays across the front of a tall ground storey; hose tower optional (item 2)
+    const nBay = rInt(r, 1, 3);
     const bayZ1 = GZ + found + M(rRange(r, 3.8, 4.6));
-    // leave room at the +y end for a pedestrian man-door + accessible ramp
-    feat.bays = { x1, y0: y0 + M(0.6), y1: y1 - M(3.2), z0: GZ + found, z1: Math.min(bayZ1, GZ + wallH - M(0.6)), n: nBay };
+    // bays occupy a realistic width (~4.5 m each) from the -y end; the +y end keeps a man-door + ramp
+    const bayGap = M(0.5), bayW = M(4.5), bayRegion = nBay * bayW + (nBay + 1) * bayGap;
+    const bY0 = y0 + M(0.6), bY1 = Math.min(y1 - M(3.2), bY0 + bayRegion);
+    feat.bays = { x1, y0: bY0, y1: bY1, z0: GZ + found, z1: Math.min(bayZ1, GZ + wallH - M(0.6)), n: nBay };
     feat.manDoor = { cu: y1 - M(1.6), deckZ: GZ + found };
-    // apron (item 3): paved drive = exactly the bay width, straight from the bay doors (x1) to the front
-    // lot edge (lotD). It is reserved footprint — trees, flag, plantings and the ramp all stay off it.
-    feat.apron = { x0: x1, x1: lotD, y0: y0 + M(0.6), y1: y1 - M(3.2) };
-    const twW = M(rRange(r, 3, 3.8));
-    const side = rChance(r, 0.5) ? 'right' : 'left';
-    // hose tower at a BACK corner (x0 side) so it follows the same footprint rules and never sits on the apron
-    const ty0 = side === 'right' ? y0 - twW - M(0.3) : y1 + M(0.3), ty1 = ty0 + twW;
-    const twTop = GZ + wallH + M(rRange(r, 4, 8));
-    feat.hoseTower = { x0: x0 + M(0.3), y0: ty0, x1: x0 + M(0.3) + twW, y1: ty1, top: twTop };
+    // apron (item 3): paved drive = exactly the bay width, straight from the bay doors to the front lot edge
+    feat.apron = { x0: x1, x1: lotD, y0: bY0, y1: bY1 };
+    // hose tower: left / right / none — at a BACK corner so it follows footprint rules and never blocks the apron
+    const towerMode = rPick(r, ['left', 'right', 'none']);
+    if (towerMode !== 'none'){
+      const twW = M(rRange(r, 3, 3.8));
+      const ty0 = towerMode === 'right' ? y0 - twW - M(0.3) : y1 + M(0.3), ty1 = ty0 + twW;
+      const twTop = GZ + wallH + M(rRange(r, 4, 8));
+      feat.hoseTower = { x0: x0 + M(0.3), y0: ty0, x1: x0 + M(0.3) + twW, y1: ty1, top: twTop };
+    }
+    // living-quarters wing: a 2-storey residential block beside the bays, on the side away from the hose tower (item 2)
+    if (rChance(r, 0.5)){
+      const qSide = towerMode === 'left' ? 'right' : 'left';   // opposite the tower (right = -y, left = +y)
+      const qW = M(rRange(r, 4, 5)), qD = M(rRange(r, 7, 10)), qH = GZ + found + floorH * 1.85;
+      const qx1 = x1 - M(rRange(r, 1, 2.5)), qx0 = qx1 - qD;
+      const qy0 = qSide === 'right' ? y0 - qW - M(0.3) : y1 + M(0.3), qy1 = qy0 + qW;
+      feat.quarters = { id: blocks.length, x0: qx0, y0: qy0, x1: qx1, y1: qy1, z0: GZ, z1: qH, roof: 'hip', ridge: 'x', pitchDeg: 20, wing: true, quarters: true };
+      blocks.push(feat.quarters);
+    }
     feat.entry = 'bays';
-    feat._minY = Math.min(y0, ty0); feat._maxY = Math.max(y1, ty1);
   } else if (typeKey === 'town'){
-    feat.cupola = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, baseZ: roofPeak(blocks[0]) };
-    feat.entry = 'columned';
+    feat.cupola = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, baseZ: roofPeak(blocks[0]), kind: rChance(r, 0.5) ? 'dome' : 'clockTower' };
+    feat.entry = rChance(r, 0.35) ? 'arcade' : 'columned';
   } else { // library
     feat.entry = entry;
     // a freestanding book-return box beside the entrance walk (clear of the walk and the entry)
     feat.bookReturn = { x: x1 + M(5), y: (y0 + y1) / 2 + M(4) };
+    // reading-room bay: a projecting one-storey bay with tall windows at one end of the front, kept
+    // clear of the central entry (item 2)
+    if (rChance(r, 0.55)){
+      const bw = M(rRange(r, 3.5, 5)), cyC = (y0 + y1) / 2, entryHalf = M(5);
+      let by0 = null, by1 = null;
+      if (y1 - M(1.2) - bw > cyC + entryHalf + M(1)){ by1 = y1 - M(1.2); by0 = by1 - bw; }
+      else if (cyC - entryHalf - M(1) > y0 + M(1.2) + bw){ by0 = y0 + M(1.2); by1 = by0 + bw; }
+      if (by0 != null) feat.readingBay = { x0: x1 - M(0.3), x1: x1 + M(2.0), y0: by0, y1: by1, z0: GZ, z1: GZ + found + floorH * 0.98 };
+    }
   }
 
   // projecting modern glazed entrance (schools use their dominant entry bay instead)
@@ -1573,6 +1751,19 @@ function buildCivic(seed, typeKey){
     const colTop = GZ + found + (twoStorey ? Math.min(wallH - found - M(0.4), floorH * 1.9) : floorH * 1.1);
     feat.portico = { x1, cy, half, proj: frontProj - M(0.4), deck: GZ + found, colTop, entH: M(1.2),
       nCol: rPick(r, [4, 6]), pedi: rChance(r, typeKey === 'town' ? 0.85 : 0.6), clock: typeKey === 'town' && rChance(r, 0.6), model: null };
+  }
+  // front arcade entry (town hall variant): a row of round arches on piers (item 2)
+  if (feat.entry === 'arcade'){
+    const cy = (y0 + y1) / 2, half = Math.min((y1 - y0) * 0.34, M(5));
+    feat.arcade = { x1, cy, half, proj: frontProj - M(0.4), deck: GZ + found, top: GZ + found + Math.min(wallH - found - M(0.4), floorH * 1.4), nArch: rPick(r, [3, 5]) };
+  }
+  // seeded brick chimney/flue on a hip-roofed post office / library (item 8); cupolas stay town-only
+  if (blocks[0].roof === 'hip' && (typeKey === 'post' || typeKey === 'library') && rChance(r, 0.6)){
+    feat.chimney = { x: x0 + (x1 - x0) * 0.32, y: y0 + (y1 - y0) * 0.28, z0: blocks[0].z1, top: roofPeak(blocks[0]) + M(1.6), w: M(0.75) };
+  }
+  // Palladian window on the +y side wall of a two-storey library / town hall (item 4)
+  if ((typeKey === 'library' || typeKey === 'town') && floors === 2 && rChance(r, 0.55)){
+    feat.palladian = { u: (x0 + x1) / 2, y1, cv: GZ + found + floorH + floorH * 0.52, hw: M(1.8), hh: M(1.3) };
   }
 
   // door/entry lanterns position (centred on the short front); accessible ramp beside it (at the man-door for fire)
@@ -1590,6 +1781,9 @@ function buildCivic(seed, typeKey){
   if (feat.apron) featFeet.push(feat.apron);
   if (feat.dock) featFeet.push({ x0: feat.dock.x0, x1: feat.dock.x1, y0: feat.dock.wallY, y1: feat.dock.outY });
   if (feat.portico) featFeet.push({ x0: x1, x1: x1 + feat.portico.proj, y0: feat.portico.cy - feat.portico.half, y1: feat.portico.cy + feat.portico.half });
+  if (feat.arcade) featFeet.push({ x0: x1, x1: x1 + feat.arcade.proj, y0: feat.arcade.cy - feat.arcade.half, y1: feat.arcade.cy + feat.arcade.half });
+  if (feat.readingBay) featFeet.push({ x0: feat.readingBay.x0, x1: feat.readingBay.x1, y0: feat.readingBay.y0, y1: feat.readingBay.y1 });
+  if (feat.aisle) featFeet.push({ x0, x1, y0: y0 - feat.aisle.proj, y1: y1 + feat.aisle.proj });
   if (feat.modernEntry) featFeet.push({ x0: x1, x1: x1 + feat.modernEntry.proj, y0: feat.modernEntry.cy - feat.modernEntry.half, y1: feat.modernEntry.cy + feat.modernEntry.half });
   if (feat.entryBay) featFeet.push({ x0: x1, x1: x1 + feat.entryBay.proj + feat.entryBay.canopyProj, y0: feat.entryBay.cy - feat.entryBay.canopyHalf, y1: feat.entryBay.cy + feat.entryBay.canopyHalf });
   // TYPE PROPS (item 13): one signature site object per type, set in the front yard, off the walk
@@ -1681,6 +1875,8 @@ function buildCivic(seed, typeKey){
     name: seededName(seed), year: 1890 + ((seed >>> 0) % 120),
     // seeded roof material (item 18): churches are slate; others shingle / slate / standing seam
     roofMat: typeKey === 'church' ? 'slate' : ['shingle', 'slate', 'seam'][(seed >>> 0) % 3],
+    // civic bronze/glass double doors (item 5); churches keep paneled wood
+    doorFinish: typeKey === 'church' ? 'panel' : (feat.entry === 'modern' ? 'glass' : ((seed >>> 0) % 3 === 0 ? 'glass' : 'bronze')),
     wear: r2(0.15 + 0.85 * (((seed >>> 0) % 1000) / 1000)),   // seeded weathering amount (item 20)
     season: ['summer', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'bare'][(seed >>> 0) % 7],   // seeded, subtle (item 28)
     rnd: mulberry32((seed >>> 0) ^ 0x1b56c4e9),
@@ -1690,7 +1886,7 @@ function buildCivic(seed, typeKey){
   let maxZ = maxZ0;
   if (feat.tower) maxZ = Math.max(maxZ, feat.tower.belfryTop + M(0.3) + feat.tower.spireH + M(1.6), feat.tower.belfryTop + M(3.3));
   if (feat.hoseTower) maxZ = Math.max(maxZ, feat.hoseTower.top + M(1.2));
-  if (feat.cupola) maxZ = Math.max(maxZ, feat.cupola.baseZ + M(7.2));
+  if (feat.cupola) maxZ = Math.max(maxZ, feat.cupola.baseZ + M(feat.cupola.kind === 'clockTower' ? 12 : 7.2));
   if (feat.entryBay) maxZ = Math.max(maxZ, feat.entryBay.top + M(0.6));
   if (feat.narthex) maxZ = Math.max(maxZ, feat.narthex.zWall + feat.narthex.rise + M(0.4));
   for (const t of treeSpots) maxZ = Math.max(maxZ, GZ + M(t.h));
@@ -1721,6 +1917,8 @@ function planCivicWindows(model, r){
   };
   const big = ['library', 'town', 'post'].includes(model.typeKey);   // tall reading-room / lobby windows
   for (const b of model.blocks){
+    if (b.gym) continue;                                             // windowless gymnasium (item 2)
+    if (b.id === 0 && model.feat.aisle) continue;                    // nave windows move to the aisles (item 2)
     const bw = U(b.y1 - b.y0), bd = U(b.x1 - b.x0);
     const winH = tall ? Math.min(5.5, model.floorToFloorM - 1.2) : Math.min(big ? 3.6 : 2.8, model.floorToFloorM - (big ? 0.9 : 1.1));
     const sillBase = tall ? 1.4 : (big ? 0.95 : 1.0);
@@ -1737,9 +1935,18 @@ function planCivicWindows(model, r){
       } else {
         addRow(b, 'front', b.y0 + M(1), b.y1 - M(1), z0, winH, 0, kind, sillBase, 'hall');
       }
-      // side (+y)
-      addRow(b, 'side', b.x0 + M(1), b.x1 - M(1), z0, winH, 0, kind === 'lancet' ? 'lancet' : (model.typeKey === 'school' ? 'band' : kind), sillBase, 'room');
+      // side (+y). church lancets drop to leave room for a clerestory band above when present
+      const clere = model.typeKey === 'church' && model.feat.clerestory;
+      const sideH = clere ? Math.min(winH, 3.4) : winH;
+      addRow(b, 'side', b.x0 + M(1), b.x1 - M(1), z0, sideH, 0, kind === 'lancet' ? 'lancet' : (model.typeKey === 'school' ? 'band' : kind), sillBase, 'room');
     }
+  }
+  // church clerestory: a high row of small round-arched windows near the nave eave (item 2)
+  if (model.typeKey === 'church' && model.feat.clerestory){
+    const b = model.blocks[0], cz = b.z1 - M(1.4), n = Math.max(3, Math.round(U(b.x1 - b.x0) / 3.2));
+    for (let i = 0; i < n; i++){ const u = b.x0 + M(1.4) + (b.x1 - b.x0 - M(2.8)) * (i + 0.5) / n;
+      wins.push({ block: 0, face: 'side', u, cv: cz, hw: M(0.38), hh: M(0.5), kind: 'arched', floor: 1, room: 'nave',
+        sillM: r2(U(cz - M(0.5) - b.z0)), headM: r2(U(cz + M(0.5) - b.z0)), wM: 0.76, hM: 1.0, onAt: onAtFor() }); }
   }
   model.wins = wins; model.rooms = rooms;
   model.winTypes = [...new Set(wins.map(w => w.kind))];
@@ -1773,7 +1980,7 @@ function drawCivic(model){
   const p = model.pal;
   CUR = { wall: cmat(p.wall), trim: cmat(p.trim), roof: cmat(p.roof), glass: cmat('#cfe6ee'),
     doorHex: p.door, trimHex: p.trim, accentHex: p.accent };
-  CWEAR = model.wear || 0; CSEASON = model.season || 'summer';
+  CWEAR = model.wear || 0; CSEASON = model.season || 'summer'; DOORFIN = model.doorFinish || 'panel';
   const feat = model.feat, b0 = model.mainBox;
   let s = '';
   // lawn + front plaza paving, then shadows multiply over both
@@ -1795,6 +2002,9 @@ function drawCivic(model){
     s += ink(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 0.5, ap.y0, ap.x0, ap.y1))), 0.5);
     // centre-line joints down the apron
     for (let yy = ap.y0 + M(1.6); yy < ap.y1 - M(0.5); yy += M(1.6)) s += ink(pd(on(PZ(GZ + 0.17), [[ap.x0, yy], [model.lotD - 0.5, yy]]), false), 0.35);
+    // lit apparatus floor spilling warm light out onto the apron at night (ISO-GLOW) (item 6)
+    if (GLOW > 0.2){ const pool = on(PZ(GZ + 0.18), rectUV(ap.x0, ap.y0 + M(0.3), ap.x0 + M(5.5), ap.y1 - M(0.3)));
+      s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffca6e', `opacity="${(0.4 * GLOW).toFixed(2)}"`)}</g>`; }
   }
   s += fill(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 0.4, pcy - M(2), walkX, pcy + M(2)))), walkCol);   // walk reaches the lot edge
   s += ink(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 0.4, pcy - M(2), walkX, pcy + M(2)))), 0.5);
@@ -1828,17 +2038,26 @@ function drawCivic(model){
   // ---- building geometry (ordered back-to-front), wrapped in the ink silhouette filter ----
   const bparts = [];
   const blockParts = model.blocks.slice().sort((a, b) => (a.x0 + a.x1 + a.y0 + a.y1) - (b.x0 + b.x1 + b.y0 + b.y1));
-  for (const b of blockParts) bparts.push({ at: [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.z1], svg: drawBlock(b, model) });
+  for (const b of blockParts){ let bsvg = drawBlock(b, model); if (b.id === 0 && feat.chimney) bsvg += chimneyPart(feat.chimney); bparts.push({ at: [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.z1], svg: bsvg }); }
   // features
-  if (feat.tower) bparts.push({ at: [(feat.tower.x0 + feat.tower.x1) / 2, (feat.tower.y0 + feat.tower.y1) / 2, feat.tower.bodyTop], svg: towerSpire(feat.tower) });
+  // Towers sort by FOOTPRINT like every other part (item 1): anchor at the footprint centroid at
+  // BASE z — NOT the tower top — so a tower behind the nave/main block is drawn first (occluded),
+  // and one projecting forward is drawn last (in front). (The old `bodyTop`/`top` anchors were
+  // undefined / too-high, which forced towers on top of the roof even when behind it.)
+  if (feat.tower) bparts.push({ at: [(feat.tower.x0 + feat.tower.x1) / 2, (feat.tower.y0 + feat.tower.y1) / 2, feat.tower.baseZ || GZ], svg: towerSpire(feat.tower) });
   if (feat.hoseTower){ const t = feat.hoseTower; let hv = box(t.x0, t.y0, GZ, t.x1, t.y1, t.top, CUR.wall, tone, 1.2);
     hv += box(t.x0 - M(0.15), t.y0 - M(0.15), t.top, t.x1 + M(0.15), t.y1 + M(0.15), t.top + M(0.4), CUR.roof, tone, 1.0);
     // small windows near the top on the viewer faces
     if (facing([1, 0, 0])) hv += civWin(PX(t.x1 + 0.02), [1, 0, 0], (t.y0 + t.y1) / 2, t.top - M(1.3), M(0.4), M(0.6), 'tall', GLOW > 0.3);
-    bparts.push({ at: [(t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2, t.top], svg: hv }); }
+    bparts.push({ at: [(t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2, GZ], svg: hv }); }
   if (feat.bays) bparts.push({ at: [feat.bays.x1, (feat.bays.y0 + feat.bays.y1) / 2, feat.bays.z1], svg: apparatusBays(feat.bays) });
   if (feat.dock) bparts.push({ at: [(feat.dock.x0 + feat.dock.x1) / 2, (feat.dock.wallY + feat.dock.outY) / 2, feat.dock.doorZ1], svg: loadingDock(feat.dock) });
   if (feat.buttress) bparts.push({ at: [(b0.x0 + b0.x1) / 2, b0.y1, GZ + M(2)], svg: drawButtresses(model) });
+  if (feat.aisle){ const p = feat.aisle.proj;
+    bparts.push({ at: [b0.x1 + p, b0.y1 + p, GZ], svg: drawAisleSide(model, 1) });     // +y aisle: in front of the nave
+    bparts.push({ at: [b0.x0, b0.y0 - p, GZ], svg: drawAisleSide(model, -1) }); }        // -y aisle: behind
+  if (feat.readingBay){ const B = feat.readingBay; bparts.push({ at: [(B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2, B.z1], svg: drawReadingBay(B, model) }); }
+  if (feat.palladian){ const P = feat.palladian; bparts.push({ at: [P.u, P.y1 + M(0.3), P.cv], svg: facing([0, 1, 0]) ? drawPalladian(PY(P.y1 + 0.03), [0, 1, 0], P.u, P.cv, P.hw, P.hh, GLOW > 0.2) : '' }); }
   // entrance: door + lanterns + steps (not on fire station, which has bays)
   if (model.entry !== 'bays'){
     const dz = GZ + M(model.foundationM);
@@ -1849,6 +2068,7 @@ function drawCivic(model){
     else {
       ev = steps(feat.doorU, M(1.8), b0.x1, 4, dz + 0.4);
       if (feat.portico){ feat.portico.model = model; ev += portico(feat.portico); }
+      else if (feat.arcade){ ev += drawArcade(feat.arcade); }
       ev += entryDoor(feat.doorU, dz, b0.x1, model.entry === 'arched');
       ev += sconce(feat.doorU - M(1.5), dz + M(2.2), b0.x1) + sconce(feat.doorU + M(1.5), dz + M(2.2), b0.x1);
     }
