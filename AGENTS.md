@@ -5,6 +5,11 @@ Read this before changing anything. It records every decision Dean has made abou
 ## What this is
 Seeded isometric generators for fictional but believable buildings: `houses/index.html` and `civic/index.html` (separate parallel generators, shared rendering and day/night). Building + lot only. No street, no neighborhood layout.
 
+## Composition lock (round 11+) — non-negotiable
+HARD CONSTRAINT for round 11: framing and composition must not change at all. The round is only about adding liveliness and interactivity. Don't shift the layout, change the camera or perspective, or move any house, civic building, road or tree. Everything new has to sit on top of the existing composition: the season toggle, the seasonal props, drifts, the snowman, icicles, snow angels, and the fall and spring props. The carried-over tree item now means fixing the shape and size of the existing trees in place, not moving them or adding new ones.
+
+Verification: round 11 shots must be compared against round 10 shots with the SAME seeds to confirm house, building, road and tree positions match.
+
 ## Look (non-negotiable)
 - Realistic proportions. No cartoon exaggeration. Style comes from rendering, materials and detail.
 - Fictional but believable; never modeled on a real place.
@@ -25,7 +30,8 @@ Seeded isometric generators for fictional but believable buildings: `houses/inde
 
 ## Page controls
 - Only: time-of-day slider, per-lot reroll, reroll all, hand-drawn wobble slider. A play button on the time slider is allowed (round 10).
-- No customizer controls (no style pickers, color pickers, toggles, option panels).
+- A season toggle is allowed from round 11 (Dean approved). This supersedes round 10's "weather/season is not a control" for SEASON only; weather stays seeded, not a control.
+- No other customizer controls (no style pickers, color pickers, toggles, option panels).
 
 ## Structural generation rules (enforced in code)
 1. **Depth order:** every part (walls, wings, porches, steps, bays, oriels, turrets, towers, chimneys, dormers, courtyard walls, hedges, shrubs, fences, walks, drives, trees, mailbox) sorts by the far corner of its footprint via iso-figure depth. Towers are not special-cased; split into pieces if needed for correct occlusion. Anything that moves in an animation is re-sorted every frame.
@@ -94,3 +100,4 @@ Motion stays small and slow. Everything runs on one core.js-style `~33 ms setTim
 - 2026-10-19: houses + parallel civic generator; realistic, fictional, no street.
 - 2026-10-20: engine base rules mandatory; no tests/audits/sweeps, rules in generator; no customizer controls; same seed day/night; 8 new house styles; variation components per style/type; window and door conventions; tower depth fix; systemic depth order and wall-attached parts; porch beams from columns; tree/chimney/tower/lot rules; liveliness + weather direction.
 - 2026-10-20 (round 10, built): liveliness + weather + animated reroll on both pages (see "Liveliness and weather"). Page-seeded SEASON (spring/summer/autumn/winter) and WEATHER from season-legal pools; `?season=`/`?weather=` are screenshot-only overrides, never controls. Single `CLOCK` clock on a ~33 ms setTimeout loop (not rAF); model/frame cached per seed, ambient redraw staggered a few cards/tick, cards mid-reroll redraw every tick. One new control only: a time-lapse Play button beside the time slider (stops on slider touch). Lit windows on a seeded per-window on/off schedule; porch lamps eased on at dusk; drifting cloud shadows (seeded wind, reduced under cloud, none at night); per-species tree sway about the trunk base (bare winter trees still); chimney smoke only in autumn/winter or at night and only where a real chimney exists (civic = `feat.chimney`). Weather geometry: `snowFace` snow caps follow each visible roof slope (civic: MAIN roofs only; smaller roofs read snowy by tint) with eave lip + icicles, snow on decks/hedges/shrubs/ground; falling snow/rain/leaves are per-card screen-space overlays; rain adds wet sheen + puddles that carry a crisp warm ISO-GLOW reflection of lit windows at night; leaves = recolored canopies + scattered + drifting; overcast/fog greyed + dulled + haze veil. Reroll assembly reveals foundation → walls → roof → lot items (rise+fade via core `ease`, ~1.2 s, slight cascade on reroll-all); initial load and headless shots render fully assembled (no first-load animation).
+- 2026-10-20 (round 11 lock): added "Composition lock (round 11+)" as a non-negotiable rule — round 11 is liveliness/interactivity only; framing, camera/perspective, and every house, civic building, road and tree stay exactly in place; all new content (season toggle, seasonal props, drifts, snowman, icicles, snow angels, fall/spring props) sits on top of the existing composition; the carried-over tree item means fixing existing trees' shape/size in place, not moving or adding any. Round 11 shots are compared to round 10 shots at the same seeds to confirm positions match. A season toggle is now an allowed control from round 11 (SEASON only; weather stays seeded).
