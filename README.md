@@ -2,8 +2,8 @@
 
 Seeded isometric generators for fictional but believable buildings. Realistic proportions; the style comes from rendering, materials and detail.
 
-- `houses/index.html`: ranch, cape, colonial, craftsman and modern houses, with a time-of-day slider. Round 4.
-- `civic/index.html`: church, library, school, post office, fire station and town hall. Round 3, final pass pending.
+- `houses/index.html`: ranch, cape, colonial, craftsman and modern houses, with a time-of-day slider. Round 5.
+- `civic/index.html`: church, library, school, post office, fire station and town hall. Round 5.
 
 Open either file in a browser. Reroll any lot, or scrub the time of day.
 

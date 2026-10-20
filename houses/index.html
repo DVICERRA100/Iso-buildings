@@ -436,16 +436,16 @@ const STYLE_RULES = {
     windows:['ribbon','clerestory','picture'], winShapes:['ribbon','picture'], chimney:['none','metal'], porch:['none','slab'],
     porchPosts:['none','square'], dormers:[0,0], shutters:false, symmetric:false, doorCentered:false,
     garage:['none','attached','setback'], eave:'shallow', long:false, wainscot:['none'], shingleGable:false,
-    pals:[ ['#ece9e3','#3b3a38','#2f2e2c','#c06a2e','#c06a2e'],
-           ['#3f4448','#e9e6df','#2b2e30','#d8a24a','#d8a24a'],
-           ['#c9b79c','#2f2e2c','#3a3936','#4f7d6a','#4f7d6a'] ] },
+    pals:[ ['#ece9e3','#6d685e','#2a2826','#c06a2e','#c06a2e'],
+           ['#5c636a','#f3f0e7','#1b1e21','#d8a24a','#d8a24a'],
+           ['#c9b79c','#f7f4ee','#3c3832','#4f7d6a','#4f7d6a'] ] },
   cape: {
     roofs:['gable'], pitch:[45,52], floors:[1], footprints:['rect','L','T'],
     windows:['double-hung','casement','bay'], winShapes:['double','multi'], chimney:['none','brick'], porch:['none','gable','shed'],
     porchPosts:['none','square'], dormers:[1,3], shutters:true, symmetric:true, doorCentered:true,
     garage:['none','setback'], eave:'medium', long:false, wainscot:['none','brick'], shingleGable:true,
     pals:[ ['#cfd6d8','#ffffff','#5a6468','#36506e','#2f6d92'],
-           ['#e7e3d6','#ffffff','#6a6f72','#6e2f2a','#6e2f2a'],
+           ['#ddd4c0','#ffffff','#5e6366','#6e2f2a','#6e2f2a'],
            ['#8fb0c2','#f6f6f2','#4f5e66','#243743','#243743'] ] },
   craftsman: {
     roofs:['gable','cross'], pitch:[18,27], floors:[1,2], footprints:['rect','L','offset'],
@@ -461,7 +461,7 @@ const STYLE_RULES = {
     windows:['double-hung','casement','bay'], winShapes:['grid'], chimney:['none','brick'], porch:['none','portico'],
     porchPosts:['none','square'], dormers:[0,0], shutters:true, symmetric:true, doorCentered:true,
     garage:['none'], eave:'shallow', long:false, wainscot:['none','brick'], shingleGable:false,
-    pals:[ ['#f2efe6','#ffffff','#454a4d','#1f2a22','#6e2f2a'],
+    pals:[ ['#e4dcc8','#ffffff','#3e4448','#1f2a22','#6e2f2a'],
            ['#e9cf7e','#fbf8ef','#4a4e52','#7a2521','#7a2521'],
            ['#b23c33','#f6f2e8','#3b3f42','#24303a','#24303a'],
            ['#9fae95','#f4f1e7','#44484a','#6e2f2a','#2e322d'] ] },
@@ -581,18 +581,27 @@ function buildHouse(seed){
     blocks.push({ x0: x1 - M(0.4), y0: cwy0, x1: x1 + cd, y1: cwy1, z0: GZ, z1: GZ + floorH + (floors === 2 ? M(0.8) : 0), roof: 'gable', ridge: 'x', pitchDeg: pitchMain, wing: true, cross: true, eave, floorH, floors: (floors === 2 ? 2 : 1) });
   }
 
-  // ---- BUILDABILITY: every appendage roof must sit at/below the main eave, so it dies into the main
-  //      WALL instead of poking through the main roof (no gable-end triangle above the main slope). ----
+  // ---- BUILDABILITY: a wing whose plan overlaps the main (a cross-gable buried in the front) is
+  //      lowered, and its pitch eased, so it cannot poke through the main slope. Side wings only
+  //      TOUCH the main; they keep their height and meet it at a valley (see roofCuts). ----
   const mainEaveZ = blocks[0].z1;
-  for (let i = 1; i < blocks.length; i++){
-    const B = blocks[i]; if (B.split) continue;        // split wing is INTENTIONALLY taller than the main (separate mass, no plan overlap)
-    const pk = roofHeight(B);
-    if (B.z1 + pk > mainEaveZ - 1) B.z1 = Math.max(GZ + M(1.4), mainEaveZ - 1 - pk);
-  }
-  // validation pass: count roofs that still intersect another roof; nudge once more if needed
+  const tuck = B => {
+    if (B.split) return;
+    const ox = Math.min(B.x1, blocks[0].x1) - Math.max(B.x0, blocks[0].x0);
+    const oy = Math.min(B.y1, blocks[0].y1) - Math.max(B.y0, blocks[0].y0);
+    if (!(ox > 1 && oy > 1)) return;
+    let guard = 0;
+    while (B.z1 + roofHeight(B) > mainEaveZ + 0.35 && guard++ < 14){
+      const room = mainEaveZ - 1 - roofHeight(B);
+      if (B.z1 > GZ + M(2.3) && room < B.z1) B.z1 = Math.max(GZ + M(2.3), room);
+      else if (B.pitchDeg > 12) B.pitchDeg -= 2;
+      else { B.z1 = Math.max(GZ + M(2.05), mainEaveZ - roofHeight(B) - 1); break; }
+    }
+  };
+  for (let i = 1; i < blocks.length; i++) tuck(blocks[i]);
   let rerolls = 0;
   let inter = roofIntersections(blocks);
-  if (inter > 0){ rerolls = 1; for (let i = 1; i < blocks.length; i++){ const B = blocks[i]; if (B.split) continue; B.z1 = Math.max(GZ + M(1.4), mainEaveZ - 2 - roofHeight(B)); } inter = roofIntersections(blocks); }
+  if (inter > 0){ rerolls = 1; for (let i = 1; i < blocks.length; i++) tuck(blocks[i]); inter = roofIntersections(blocks); }
 
   // ---- add-ons, strictly within the style's lists ----
   const dormers = rInt(r, R.dormers[0], R.dormers[1]);
@@ -640,6 +649,8 @@ function buildHouse(seed){
   };
   planWindows(model, r);                                 // floor plan -> rooms, windows, clutter, dormers
   model.roofCheck = { intersections: inter, rerolls };
+  layoutSite(model);
+  model.audit = auditHouse(model);
   model.parts = buildParts(model);
   return model;
 }
@@ -784,6 +795,7 @@ function buildParts(model){
     eave: model.R.eave, length: r2d(U(b0.y1 - b0.y0)), depth: r2d(U(b0.x1 - b0.x0)),
     shadowMode: 'multiply', shedHighFace: model.shedHighFace,
     roofCheck: model.roofCheck,
+    checks: model.audit || null,
     hipInset: b0.roof === 'hip' ? r2d(U(hg.inset)) : null,
     ridgeLength: b0.roof === 'hip' ? r2d(U(hg.ridgeLen)) : null,
     windowsUsed: model.windowsUsed,
@@ -803,12 +815,15 @@ let LIGHTSON = false;     // porch lights + interior lamps lit (dusk onward)
 let SHLEN = 0.45;         // cast-shadow length factor (longer at low sun)
 let NIGHT = false;        // derived: is it dark enough to read as night (two-state choices)
 let AZ_OVERRIDE = null;   // ?sun= pins the azimuth independent of TIME
-const NIGHTBLUE = '#263050';
+const NIGHTBLUE = '#263050';   // sky only — materials never mix toward this (it turned walls navy/lavender)
+const COOL = '#2a3344';
 const clamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x;
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
-const dim = (hex, t) => mix(hex, NIGHTBLUE, t);
-// material under current light: dim toward night-blue by nightT, scaled by how dark it actually is (NT)
-function matN(hex, nightT){ const m = matOf(hex), k = NT * nightT; return k <= 0 ? m : { l: dim(m.l, k), m: dim(m.m, k), d: dim(m.d, k) }; }
+const luma = hex => { const n = parseInt(hex.slice(1, 7), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
+// Night keeps each material's hue: darken toward black, then a small cool tint. Same amount for wall, trim and roof.
+function nightHex(hex, k){ if (!(k > 0)) return hex; return mix(mix(hex, '#000000', 0.40 * k), COOL, 0.08 * k); }
+function matN(hex, nightT){ const m = matOf(hex), k = NT * nightT; return k <= 0 ? m : { l: nightHex(m.l, k), m: nightHex(m.m, k), d: nightHex(m.d, k) }; }
+const CONTRAST_MIN = { day: 0.12, night: 0.06 };
 function fmtTime(t){ let h = Math.floor(t), m = Math.round((t - h) * 60); if (m === 60){ h++; m = 0; } const ap = h < 12 ? 'am' : 'pm'; let hh = h % 12; if (hh === 0) hh = 12; return hh + ':' + String(m).padStart(2, '0') + ' ' + ap; }
 function setTime(t){
   TIME = Math.max(5, Math.min(23, t));
@@ -850,11 +865,189 @@ function poly3(pts, mat, w, ref, shade){
   return shape(pts, col, w);
 }
 
+/* ---------- roof clipping: an eave stops at a neighbour wall instead of running through it ---------- */
+function clipPolyHalf(pts, axis, lim, keepGE){
+  const out = [], coord = p => p[axis];
+  const ok = p => keepGE ? coord(p) >= lim - 0.05 : coord(p) <= lim + 0.05;
+  const cut = (a, b) => { const da = coord(a), db = coord(b), t = (lim - da) / ((db - da) || 1e-9);
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
+  for (let i = 0; i < pts.length; i++){
+    const a = pts[i], b = pts[(i + 1) % pts.length], ai = ok(a), bi = ok(b);
+    if (ai && bi) out.push(a);
+    else if (ai && !bi){ out.push(a); out.push(cut(a, b)); }
+    else if (!ai && bi){ out.push(cut(a, b)); out.push(b); }
+  }
+  return out.filter((p, i, arr) => { const q = arr[(i + 1) % arr.length]; return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 0.25; });
+}
+// Cuts that keep a roof on its own side of a neighbour. Wings that stick into a host are clipped
+// back to the host's outer face; the host itself is not notched.
+function roofCuts(b, blocks){
+  const cuts = [], near = M(1.2);
+  for (const o of blocks){
+    if (o === b) continue;
+    const xOv = Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0);
+    const yOv = Math.min(b.y1, o.y1) - Math.max(b.y0, o.y0);
+    if (xOv > M(0.3) && o.y1 <= b.y0 + M(0.08) && b.y0 - o.y1 <= near) cuts.push({ axis: 1, lim: o.y1, keepGE: true });
+    if (xOv > M(0.3) && b.y1 <= o.y0 + M(0.08) && o.y0 - b.y1 <= near) cuts.push({ axis: 1, lim: o.y0, keepGE: false });
+    if (yOv > M(0.3) && o.x1 <= b.x0 + M(0.08) && b.x0 - o.x1 <= near) cuts.push({ axis: 0, lim: o.x1, keepGE: true });
+    if (yOv > M(0.3) && b.x1 <= o.x0 + M(0.08) && o.x0 - b.x1 <= near) cuts.push({ axis: 0, lim: o.x0, keepGE: false });
+    if (b.wing && yOv > M(0.3) && b.x0 < o.x1 - M(0.05) && b.x1 > o.x1) cuts.push({ axis: 0, lim: o.x1, keepGE: true });
+    if (b.wing && xOv > M(0.3) && b.y0 < o.y1 - M(0.05) && b.y1 > o.y1) cuts.push({ axis: 1, lim: o.y1, keepGE: true });
+  }
+  return cuts;
+}
+function applyCuts(pts, cuts){
+  let p = pts;
+  for (const c of cuts){ if (p.length < 3) return []; p = clipPolyHalf(p, c.axis, c.lim, c.keepGE); }
+  return p.length >= 3 ? p : [];
+}
+function valleyStrips(pts, cuts){
+  if (!cuts.length) return '';
+  const flash = matN('#d4cfc2', 0.4); let s = '';
+  for (let i = 0; i < pts.length; i++){
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1) continue;
+    for (const c of cuts){
+      const ca = c.axis === 0 ? a[0] : a[1], cb = c.axis === 0 ? b[0] : b[1];
+      if (Math.abs(ca - c.lim) < 0.45 && Math.abs(cb - c.lim) < 0.45)
+        s += poly3([a, b, [b[0], b[1], b[2] + M(0.12)], [a[0], a[1], a[2] + M(0.12)]], flash, 0.55, a);
+    }
+  }
+  return s;
+}
+// A wing eave corner, after the cuts the drawer applies, must not sit inside another block.
+function eaveIntrudes(blocks){
+  let n = 0;
+  for (const b of blocks){
+    const over = EAVE_OVER[b.eave] || M(0.4);
+    const cuts = roofCuts(b, blocks);
+    const corners = [[b.x0 - over, b.y0 - over], [b.x1 + over, b.y0 - over], [b.x1 + over, b.y1 + over], [b.x0 - over, b.y1 + over]];
+    for (const [x, y] of corners){
+      let xx = x, yy = y;
+      for (const c of cuts){
+        if (c.axis === 0) xx = c.keepGE ? Math.max(xx, c.lim) : Math.min(xx, c.lim);
+        else yy = c.keepGE ? Math.max(yy, c.lim) : Math.min(yy, c.lim);
+      }
+      for (const o of blocks){
+        if (o === b) continue;
+        if (xx > o.x0 + 1.2 && xx < o.x1 - 1.2 && yy > o.y0 + 1.2 && yy < o.y1 - 1.2) n++;
+      }
+    }
+  }
+  return n;
+}
+
+/* ---------- lot layout shared by the drawer and the audits (walk, drive, hedge, fence, trees) ---------- */
+const TREE_SPECIES = [
+  { h: [6, 8], r: [1.5, 2.1], col: ['#5c8a3c', '#6a9444'] },
+  { h: [9, 12], r: [2.2, 3.1], col: ['#4e7c38', '#5d8a42'] },
+  { h: [12, 15], r: [3.0, 4.0], col: ['#3f6e34', '#4e7d3c'] },
+];
+function layoutSite(model){
+  const b = model.blocks[0], door = model.doorU;
+  const porch = model.porchKind !== 'none';
+  model.porchProj = porch ? (model.styleKey === 'craftsman' ? M(2.05) : model.styleKey === 'modern' ? M(1.4) : M(1.65)) : 0;
+  const outer = porch ? b.x1 + model.porchProj : b.x1;
+  model.stepBox = (model.addons.includes('front-steps') || porch) ? { x0: outer, x1: outer + M(0.72), y0: door - M(0.65), y1: door + M(0.65) } : null;
+  const walkHalf = M(0.65);
+  // the walk runs to the door plane; porch and steps sit on its near end
+  model.walk = { x0: b.x1, x1: model.lotD - M(0.05), y0: door - walkHalf, y1: door + walkHalf };
+  model.walkReachesDoor = model.walk.y0 <= door && door <= model.walk.y1 && model.walk.x0 <= b.x1 + M(0.15);
+  const gar = model.blocks.find(x => x.isGarage);
+  model.drive = gar ? { x0: gar.x1 - M(0.15), x1: model.lotD - M(0.05), y0: gar.y0 + M(0.2), y1: gar.y1 - M(0.2) } : null;
+  // dormers only on a front slope — a gable-end dormer is a stray triangle
+  if (b.ridge !== 'y' || b.roof !== 'gable'){
+    model.dormerArr = [];
+    model.winList = model.winList.filter(w => w.bi !== -1);
+  }
+  const cutsY = [[door - M(1.35), door + M(1.35)]];
+  if (model.bay && model.bayU != null) cutsY.push([model.bayU - M(1.15), model.bayU + M(1.15)]);
+  cutsY.sort((p, q) => p[0] - q[0]);
+  model.hedgeSegs = [];
+  if (model.hedge){
+    const hx = b.x1 + M(0.48);
+    let y = b.y0 + M(0.3), yEnd = b.y1 - M(0.3);
+    const push = (y0, y1) => {
+      if (y1 - y0 < M(0.4)) return;
+      const crosses = !(y1 < model.walk.y0 || y0 > model.walk.y1);
+      model.hedgeSegs.push({ x: hx, y0, y1, crossesEntry: crosses });
+    };
+    for (const [c0, c1] of cutsY){ if (c0 > y) push(y, Math.min(c0, yEnd)); y = Math.max(y, c1); }
+    if (y < yEnd) push(y, yEnd);
+  }
+  model.fenceSegs = [];
+  model.gate = null;
+  if (model.fence){
+    const gaps = [[model.walk.y0 - M(0.1), model.walk.y1 + M(0.1)]];
+    if (model.drive) gaps.push([model.drive.y0 - M(0.15), model.drive.y1 + M(0.15)]);
+    gaps.sort((p, q) => p[0] - q[0]);
+    const fx = model.lotD - M(0.4);
+    let y = M(0.45), yEnd = model.lotW - M(0.45);
+    const push = (y0, y1) => {
+      if (y1 - y0 < M(0.35)) return;
+      const crossesEntry = !(y1 < model.walk.y0 || y0 > model.walk.y1);
+      const crossesDrive = !!(model.drive && !(y1 < model.drive.y0 || y0 > model.drive.y1));
+      model.fenceSegs.push({ x: fx, y0, y1, crossesEntry, crossesDrive });
+    };
+    for (const [c0, c1] of gaps){ if (c0 > y) push(y, Math.min(c0, yEnd)); y = Math.max(y, c1); }
+    if (y < yEnd) push(y, yEnd);
+    model.gate = { x: fx, y0: model.walk.y0, y1: model.walk.y1 };
+  }
+  const roofs = model.blocks.map(bb => {
+    const over = (EAVE_OVER[bb.eave] || M(0.4)) + M(0.15);
+    return { x0: bb.x0 - over, x1: bb.x1 + over, y0: bb.y0 - over, y1: bb.y1 + over };
+  });
+  const hitRoof = (x, y, rad) => roofs.some(r => x > r.x0 - rad && x < r.x1 + rad && y > r.y0 - rad && y < r.y1 + rad);
+  model.treeSpots = [];
+  const r2 = model.r2;
+  const cand = [[model.lotD - M(1.5), M(1.6)], [model.lotD - M(1.5), model.lotW - M(1.6)], [M(1.7), M(1.6)], [M(1.7), model.lotW - M(1.6)]];
+  for (let i = 0; i < model.trees; i++){
+    const sp = TREE_SPECIES[Math.floor(r2() * TREE_SPECIES.length)];
+    const h = rRange(r2, sp.h[0], sp.h[1]), radM = rRange(r2, sp.r[0], sp.r[1]), rad = M(radM);
+    let x = cand[i % cand.length][0] + rRange(r2, -M(0.3), M(0.3));
+    let y = cand[i % cand.length][1] + rRange(r2, -M(0.3), M(0.3));
+    x = Math.max(rad + M(0.3), Math.min(model.lotD - rad - M(0.3), x));
+    y = Math.max(rad + M(0.3), Math.min(model.lotW - rad - M(0.3), y));
+    if (y > model.walk.y0 - rad * 0.4 && y < model.walk.y1 + rad * 0.4 && x > b.x1) continue;
+    if (model.drive && y > model.drive.y0 - rad * 0.4 && y < model.drive.y1 + rad * 0.4 && x > b.x0) continue;
+    if (hitRoof(x, y, rad)) continue;
+    model.treeSpots.push({ x, y, h, rad, col: rPick(r2, sp.col), hitsRoof: hitRoof(x, y, rad * 0.92) });
+  }
+  // Contact geometry the drawer is required to use. z0 === grade, or x0 on the main wall.
+  const pw = Math.max(M(2.3), Math.min(model.styleKey === 'craftsman' ? M(3.4) : M(2.7), Math.max(M(2.3), 2 * Math.min(door - (b.y0 + M(0.15)), (b.y1 - M(0.15)) - door))));
+  model.porchGeo = porch ? { x0: b.x1, x1: b.x1 + model.porchProj, z0: GZ, y0: door - pw / 2, y1: door + pw / 2 } : null;
+  model.bayGeo = (model.bay && model.bayU != null) ? { x0: b.x1, z0: GZ, y: model.bayU } : null;
+  model.acGeo = model.clutter.includes('ac-condenser') ? { z0: GZ, x: b.x0 + (b.x1 - b.x0) * 0.28, y: b.y1 } : null;
+  model.meterGeo = model.clutter.includes('electric-meter') ? { x: b.x0 + M(0.7), y: b.y1, z: b.z0 + M(1.35) } : null;
+}
+function contrastOf(pal){
+  const n = hex => nightHex(hex, 1);
+  const g = (a, b, c) => Math.min(Math.abs(luma(a) - luma(b)), Math.abs(luma(a) - luma(c)), Math.abs(luma(b) - luma(c)));
+  return { day: r2d(g(pal.wall, pal.trim, pal.roof)), night: r2d(g(n(pal.wall), n(pal.trim), n(pal.roof))) };
+}
+function auditHouse(model){
+  const v = [];
+  if ((model.roofCheck && model.roofCheck.intersections) > 0) v.push('roof-intersect');
+  if (eaveIntrudes(model.blocks) > 0) v.push('wing-eave');
+  const wallX = model.blocks[0].x1;
+  if (model.porchGeo && (model.porchGeo.z0 > GZ + 0.2 || model.porchGeo.x0 > wallX + 0.2)) v.push('floating-porch');
+  if (model.bayGeo && (model.bayGeo.z0 > GZ + 0.2 || model.bayGeo.x0 > wallX + 0.2)) v.push('floating-bay');
+  if (model.acGeo && model.acGeo.z0 > GZ + 0.2) v.push('floating-ac');
+  if (model.meterGeo && model.meterGeo.y < model.blocks[0].y1 - 0.2) v.push('floating-meter');
+  if ((model.hedgeSegs || []).some(s => s.crossesEntry)) v.push('planting-entry');
+  if ((model.fenceSegs || []).some(s => s.crossesEntry || s.crossesDrive)) v.push('fence-entry');
+  if (!model.walkReachesDoor) v.push('walk-door');
+  if ((model.treeSpots || []).some(t => t.hitsRoof)) v.push('tree-roof');
+  const contrast = contrastOf(model.pal);
+  if (contrast.day < CONTRAST_MIN.day) v.push('contrast-day');
+  if (contrast.night < CONTRAST_MIN.night) v.push('contrast-night');
+  return { violations: v, contrast, wingEaves: eaveIntrudes(model.blocks), walk: !!model.walkReachesDoor };
+}
+
 /* ---------- roofs ----------
-   Pitch is per block (degrees). Eave overhang is per style (chunkier for craftsman), and every visible
-   horizontal eave gets a FASCIA band (a short vertical board) for the thick cartoon roof edge. No
-   explicit ridge ink line is drawn — the visible slope/gable faces already ink the ridge, and an extra
-   ridge stroke was the source of the cape cross-gable "peak-to-ridge" stray line. */
+   Pitch is per block (degrees). Eave overhang is per style. Every visible horizontal eave gets a
+   fascia shaded by the SAME sun as the walls. No extra ridge stroke — slope edges already ink the ridge.
+   Gable-end infill sits on the wall plane; the rake overhang is roof only, so no floating triangle. */
 // real ridge height above the eave (no cartoon exaggeration). Hip height comes from the SHORT span so
 // all four slopes share the pitch; gable/shed from the span perpendicular to the ridge.
 function roofHeight(b){
@@ -885,12 +1078,14 @@ function roofOf(b, model){
   const peak = peakOf(b);
   const x0 = b.x0 - over, x1 = b.x1 + over, y0 = b.y0 - over, y1 = b.y1 + over;
   const ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, z];
-  const fas = mix(m.d, '#000000', .12);                               // dark fascia band colour
+  const fasMat = matOf(mix(m.d, '#000000', .12));                     // fascia follows the same sun as the walls
+  const fas = fasMat.m;
   const drop = b.eave === 'deep' ? 2.8 : b.eave === 'medium' ? 2.2 : 1.8;
-  const gutCol = NIGHT ? mix(tone([0, 0, 1], CUR.trim), '#000000', .2) : '#eceae2';   // white/metal gutter
-  // fascia board + a visible gutter lip hanging at the eave
-  const fascia = (a, bb) => poly3([a, bb, [bb[0], bb[1], bb[2] - drop], [a[0], a[1], a[2] - drop]], fas, 1.0, ref)
-    + poly3([[a[0], a[1], a[2] - drop], [bb[0], bb[1], bb[2] - drop], [bb[0], bb[1], bb[2] - drop - M(0.13)], [a[0], a[1], a[2] - drop - M(0.13)]], gutCol, .7, ref);
+  const gutMat = matOf(nightHex('#e4e2da', NT * 0.45));
+  const gutCol = gutMat.l;
+  // fascia board + a visible gutter lip hanging at the eave (shaded, not a flat colour)
+  const fascia = (a, bb) => poly3([a, bb, [bb[0], bb[1], bb[2] - drop], [a[0], a[1], a[2] - drop]], fasMat, 1.0, ref)
+    + poly3([[a[0], a[1], a[2] - drop], [bb[0], bb[1], bb[2] - drop], [bb[0], bb[1], bb[2] - drop - M(0.13)], [a[0], a[1], a[2] - drop - M(0.13)]], gutMat, .7, ref);
   // craftsman cue: evenly-spaced rafter tails poking below the deep gable eave
   const rtails = (plane, u0, u1, v) => { if (model.styleKey !== 'craftsman') return ''; let t = ''; const n = Math.max(5, Math.round(Math.abs(u1 - u0) / 4)); for (let i = 0; i <= n; i++){ const u = u0 + (u1 - u0) * i / n; t += ink(pd(on(plane, [[u, v],[u, v - 2.2]]), false), 1.0); } return t; };
   // ---- roof surface texture: shingle courses (pitched) or standing seams (modern) + drip edge ----
@@ -945,6 +1140,13 @@ function roofOf(b, model){
     return t;
   };
   let s = '';
+  const cuts = roofCuts(b, model.blocks || [b]);
+  const face = (pts, mat, w) => { const c = applyCuts(pts, cuts); return c.length >= 3 ? poly3(c, mat, w, ref) + valleyStrips(c, cuts) : ''; };
+  const endInside = (axis, val) => (model.blocks || []).some(o => {
+    if (o === b) return false;
+    if (axis === 'y') return val > o.y0 + M(0.2) && val < o.y1 - M(0.2) && Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0) > M(0.4);
+    return val > o.x0 + M(0.2) && val < o.x1 - M(0.2) && Math.min(b.y1, o.y1) - Math.max(b.y0, o.y0) > M(0.4);
+  });
   if (b.roof === 'flat'){
     // ONE continuous parapet ring: the two viewer-facing outer faces continue the wall (no corner seam,
     // no per-box outlines); the coping is a single frame (outer minus inner, evenodd); the far two inner
@@ -953,7 +1155,7 @@ function roofOf(b, model){
     const X0 = b.x0, X1 = b.x1, Y0 = b.y0, Y1 = b.y1;
     const cWall = CUR.wall, cTop = tone([0, 0, 1], cWall), cIn = mix(tone([0, 1, 0], cWall), '#000000', .1);
     // recessed roof deck: a mid-tone membrane/gravel grey (darker than the coping, not black), lightly flecked
-    const deckCol = NIGHT ? mix('#4a4e54', NIGHTBLUE, .4) : mix('#6b6c68', m.d, .25);
+    const deckCol = nightHex(mix('#6e706c', m.d, .22), NT * 0.75);
     s += fill(pd([[X0, Y0, z],[X1, Y0, z],[X1, Y1, z],[X0, Y1, z]]), deckCol);
     { let g = ''; for (let gx = X0 + 3; gx < X1 - 2; gx += 5) for (let gy = Y0 + 3; gy < Y1 - 2; gy += 5) g += pd(on(PZ(z + .02), ellUV(gx + (gy % 7) * .3, gy, .5, .5, 6))); s += `<path d="${g}" fill="${mix(deckCol, '#000000', .25)}" opacity=".35"/>`; }
     { let sm = ''; for (let sy = Y0 + M(0.9); sy < Y1 - M(0.5); sy += M(0.9)) sm += pd([[X0 + t, sy, z + .03],[X1 - t, sy, z + .03]], false); s += `<path d="${sm}" fill="none" stroke="${mix(deckCol, '#ffffff', .12)}" stroke-width=".45" opacity=".5"/>`; }   // membrane seams
@@ -967,30 +1169,45 @@ function roofOf(b, model){
     const outer = [[X0, Y0, cz],[X1, Y0, cz],[X1, Y1, cz],[X0, Y1, cz]];
     const inner = [[X0 + t, Y0 + t, cz],[X1 - t, Y0 + t, cz],[X1 - t, Y1 - t, cz],[X0 + t, Y1 - t, cz]];
     s += `<path d="${pd(outer)}${pd(inner)}" fill="${cTop}" fill-rule="evenodd"/>` + ink(pd(outer), 1.0) + ink(pd(inner), .8);
+    // scuppers: a slot through the front parapet and a short metal spout
+    if (facing([1, 0, 0])){
+      for (const fr of [0.28, 0.74]){
+        const uy = Y0 + (Y1 - Y0) * fr, sz0 = z + M(0.05), sz1 = sz0 + M(0.12);
+        s += fill(pd([[X1 + 0.05, uy - M(0.15), sz0], [X1 + 0.05, uy + M(0.15), sz0], [X1 + 0.05, uy + M(0.15), sz1], [X1 + 0.05, uy - M(0.15), sz1]]), mix(deckCol, '#000000', .4));
+        s += box(X1 - M(0.02), uy - M(0.13), sz0 - M(0.05), X1 + M(0.24), uy + M(0.13), sz0 + M(0.02), matN('#8e9296', .5), tone, 0.5);
+      }
+    }
+    // rooftop unit on a pad. Wing and main share CUR.roof; the unit is the same metal on every flat block.
+    if ((X1 - X0) > M(2.4) && (Y1 - Y0) > M(2.2)){
+      const ux = X0 + (X1 - X0) * 0.64, uy = Y0 + (Y1 - Y0) * 0.58, uh = M(0.62);
+      s += box(ux - M(0.55), uy - M(0.36), z, ux + M(0.55), uy + M(0.36), z + M(0.07), matN('#c5c0b4', .5), tone, 0.5);
+      s += box(ux - M(0.4), uy - M(0.26), z + M(0.07), ux + M(0.4), uy + M(0.26), z + M(0.07) + uh, matN('#8c9194', .5), tone, 0.7);
+    }
     return s;
   }
   if (b.roof === 'shed'){
     if (b.ridge === 'y'){
       const zl = z, zh = z + peak;
-      s += poly3([[x0, y0, zl],[x0, y1, zl],[x1, y1, zh],[x1, y0, zh]], CUR.roof, 1.4, ref);        // top slab
-      s += poly3([[x0, y0, zl],[x0, y1, zl],lerp3([x1, y1, zh],[x0, y1, zl],.65),lerp3([x1, y0, zh],[x0, y0, zl],.65)], mix(m.d, '#000000', .22), 0, ref); // tone ramp: darker toward the low eave
-      s += roofTex([x0, y0, zl],[x0, y1, zl],[x1, y0, zh],[x1, y1, zh]);                             // standing seams up the slope
-      s += dripEdge([x0, y0, zl],[x0, y1, zl]);                                                      // metal drip at low eave
-      s += poly3([[x0, y1, zl],[x1, y1, zh],[x1, y1, z],[x0, y1, z]], CUR.wall, 1.0, ref);          // +y end wall
-      s += poly3([[x0, y0, zl],[x1, y0, zh],[x1, y0, z],[x0, y0, z]], CUR.wall, 1.0, ref);          // -y end wall
-      s += poly3([[x1, y0, z],[x1, y1, z],[x1, y1, zh],[x1, y0, zh]], CUR.wall, 1.0, ref);          // high clerestory wall (front)
-      s += ink(pd([[x0, y1, zl],[x1, y1, zh]], false), 1.2);                                        // visible slanted rake on the end wall
-      if (b.main && facing([1, 0, 0])) for (let cy = y0 + 5; cy < y1 - 4; cy += 9) s += windowOn(PX(x1 + .02), [1, 0, 0], cy, zh - M(0.45), M(0.75), Math.min(M(0.32), (zh - z) / 2 - 1), 'clerestory', 'none');
-      s += fascia([x0, y0, zl],[x0, y1, zl]);                                                       // low eave fascia
+      const zAt = x => zl + (zh - zl) * ((x - x0) / ((x1 - x0) || 1));
+      s += face([[x0, y0, zl],[x0, y1, zl],[x1, y1, zh],[x1, y0, zh]], CUR.roof, 1.4);
+      s += face([[x0, y0, zl],[x0, y1, zl],lerp3([x1, y1, zh],[x0, y1, zl],.65),lerp3([x1, y0, zh],[x0, y0, zl],.65)], matOf(mix(m.d, '#000000', .22)), 0);
+      s += roofTex([x0, y0, zl],[x0, y1, zl],[x1, y0, zh],[x1, y1, zh]);
+      s += dripEdge([x0, y0, zl],[x0, y1, zl]);
+      if (!endInside('y', b.y1)) s += poly3([[b.x0, b.y1, z],[b.x1, b.y1, z],[b.x1, b.y1, zAt(b.x1)],[b.x0, b.y1, zAt(b.x0)]], CUR.wall, 1.0, ref);
+      if (!endInside('y', b.y0)) s += poly3([[b.x0, b.y0, z],[b.x1, b.y0, z],[b.x1, b.y0, zAt(b.x1)],[b.x0, b.y0, zAt(b.x0)]], CUR.wall, 1.0, ref);
+      s += poly3([[b.x1, b.y0, z],[b.x1, b.y1, z],[b.x1, b.y1, zAt(b.x1)],[b.x1, b.y0, zAt(b.x1)]], CUR.wall, 1.0, ref);
+      s += ink(pd([[b.x0, b.y1, zAt(b.x0)],[b.x1, b.y1, zAt(b.x1)]], false), 1.2);
+      if (b.main && facing([1, 0, 0])) for (let cy = b.y0 + 5; cy < b.y1 - 4; cy += 9) s += windowOn(PX(b.x1 + .02), [1, 0, 0], cy, zAt(b.x1) - M(0.45), M(0.75), Math.min(M(0.32), (zAt(b.x1) - z) / 2 - 1), 'clerestory', 'none');
+      s += fascia([x0, y0, zl],[x0, y1, zl]);
     } else {
       const zl = z, zh = z + peak;
-      s += poly3([[x0, y0, zh],[x0, y1, zl],[x1, y1, zl],[x1, y0, zh]], CUR.roof, 1.4, ref);        // top slab
-      s += roofTex([x0, y1, zl],[x1, y1, zl],[x0, y0, zh],[x1, y0, zh]);                             // standing seams up the slope
-      s += dripEdge([x0, y1, zl],[x1, y1, zl]);                                                      // metal drip at low eave
-      s += poly3([[x1, y0, zh],[x1, y1, zl],[x1, y1, z],[x1, y0, z]], CUR.wall, 1.0, ref);          // +x end wall (front)
-      s += poly3([[x0, y0, zh],[x0, y1, zl],[x0, y1, z],[x0, y0, z]], CUR.wall, 1.0, ref);          // -x end wall
-      s += poly3([[x0, y0, z],[x1, y0, z],[x1, y0, zh],[x0, y0, zh]], CUR.wall, 1.0, ref);          // high clerestory wall (-y)
-      s += fascia([x0, y1, zl],[x1, y1, zl]);                                                       // low eave fascia (front-left)
+      const zAt = y => zh + (zl - zh) * ((y - y0) / ((y1 - y0) || 1));
+      s += face([[x0, y0, zh],[x0, y1, zl],[x1, y1, zl],[x1, y0, zh]], CUR.roof, 1.4);
+      s += roofTex([x0, y1, zl],[x1, y1, zl],[x0, y0, zh],[x1, y0, zh]);
+      s += dripEdge([x0, y1, zl],[x1, y1, zl]);
+      if (!endInside('x', b.x1)) s += poly3([[b.x1, b.y0, z],[b.x1, b.y1, z],[b.x1, b.y1, zAt(b.y1)],[b.x1, b.y0, zAt(b.y0)]], CUR.wall, 1.0, ref);
+      if (!endInside('x', b.x0)) s += poly3([[b.x0, b.y0, z],[b.x0, b.y1, z],[b.x0, b.y1, zAt(b.y1)],[b.x0, b.y0, zAt(b.y0)]], CUR.wall, 1.0, ref);
+      s += fascia([x0, y1, zl],[x1, y1, zl]);
     }
     return s;
   }
@@ -1014,7 +1231,7 @@ function roofOf(b, model){
       faces.push([[[x0, y0, z],[x0, y1, z], R0], (x0 + cy) / 2]);            // -x end triangle
     }
     faces.sort((p, q) => p[1] - q[1]);                  // back-to-front
-    for (const [pts] of faces) s += poly3(pts, CUR.roof, 1.3, ref);
+    for (const [pts] of faces) s += face(pts, CUR.roof, 1.3);
     s += fascia([x1, y0, z],[x1, y1, z]);                                                           // front eave fascia
     s += fascia([x0, y1, z],[x1, y1, z]);                                                           // left eave fascia
     const rc = hg.axis === 'y' ? [[cx, y0 + inset, zp],[cx, y1 - inset, zp]] : [[x0 + inset, cy, zp],[x1 - inset, cy, zp]];
@@ -1034,14 +1251,14 @@ function roofOf(b, model){
   // gable
   if (b.ridge === 'y'){
     const xm = (x0 + x1) / 2, zp = z + peak;
-    s += poly3([[x0, y0, z],[x0, y1, z],[xm, y1, zp],[xm, y0, zp]], CUR.roof, 1.4, ref);   // -x slope
-    s += poly3([[x1, y0, z],[x1, y1, z],[xm, y1, zp],[xm, y0, zp]], CUR.roof, 1.4, ref);   // +x slope (front)
-    s += roofTex([x1, y0, z],[x1, y1, z],[xm, y0, zp],[xm, y1, zp]);                        // shingle courses / seams on front slope
-    s += moss([x1, y0, z],[x1, y1, z],[xm, y0, zp],[xm, y1, zp],[1, 0, 1]);                 // moss (self-gates to shaded only)
-    s += poly3([[x0, y1, z],[x1, y1, z],[xm, y1, zp]], CUR.wall, 1.1, ref);                // +y gable end
-    s += poly3([[x0, y0, z],[x1, y0, z],[xm, y0, zp]], CUR.wall, 1.1, ref);                // -y gable end
-    s += gableShingles(PY(y1), [0, 1, 0], x0, x1, xm, zp);                                  // shingled gable end (cape/craftsman)
-    s += gableEnd(PY(y1), x1, x0, xm);                                                      // cornice returns / knee braces
+    s += face([[x0, y0, z],[x0, y1, z],[xm, y1, zp],[xm, y0, zp]], CUR.roof, 1.4);
+    s += face([[x1, y0, z],[x1, y1, z],[xm, y1, zp],[xm, y0, zp]], CUR.roof, 1.4);
+    s += roofTex([x1, y0, z],[x1, y1, z],[xm, y0, zp],[xm, y1, zp]);
+    s += moss([x1, y0, z],[x1, y1, z],[xm, y0, zp],[xm, y1, zp],[1, 0, 1]);
+    const xmW = (b.x0 + b.x1) / 2;
+    if (!endInside('y', b.y1)) s += poly3([[b.x0, b.y1, z],[b.x1, b.y1, z],[xmW, b.y1, zp]], CUR.wall, 1.1, ref);
+    if (!endInside('y', b.y0)) s += poly3([[b.x0, b.y0, z],[b.x1, b.y0, z],[xmW, b.y0, zp]], CUR.wall, 1.1, ref);
+    if (!endInside('y', b.y1)){ s += gableShingles(PY(b.y1), [0, 1, 0], b.x0, b.x1, xmW, zp); s += gableEnd(PY(b.y1), b.x1, b.x0, xmW); }
     s += fascia([x1, y0, z],[x1, y1, z]);                                                   // front eave fascia
     s += dripEdge([x1, y0, z],[x1, y1, z]);                                                 // metal drip at front eave
     s += eaveShadow(PX(b.x1), b.y0, b.y1);                                                  // eave shadow on front wall
@@ -1049,14 +1266,14 @@ function roofOf(b, model){
     s += ink(pd([[xm, y0, zp],[xm, y1, zp]], false), 1.1);                                  // ridge cap
   } else {
     const ym = (y0 + y1) / 2, zp = z + peak;
-    s += poly3([[x0, y0, z],[x1, y0, z],[x1, ym, zp],[x0, ym, zp]], CUR.roof, 1.4, ref);   // -y slope
-    s += poly3([[x0, y1, z],[x1, y1, z],[x1, ym, zp],[x0, ym, zp]], CUR.roof, 1.4, ref);   // +y slope (left)
-    s += roofTex([x0, y1, z],[x1, y1, z],[x0, ym, zp],[x1, ym, zp]);                        // shingle courses / seams on left slope
-    s += moss([x0, y1, z],[x1, y1, z],[x0, ym, zp],[x1, ym, zp],[0, 1, 1]);                 // moss on shaded left slope
-    s += poly3([[x1, y0, z],[x1, y1, z],[x1, ym, zp]], CUR.wall, 1.1, ref);                // +x gable end (front)
-    s += poly3([[x0, y0, z],[x0, y1, z],[x0, ym, zp]], CUR.wall, 1.1, ref);                // -x gable end
-    s += gableShingles(PX(x1), [1, 0, 0], y0, y1, ym, zp);                                  // shingled gable end (cape/craftsman)
-    s += gableEnd(PX(x1), y0, y1, ym);                                                      // cornice returns / knee braces
+    s += face([[x0, y0, z],[x1, y0, z],[x1, ym, zp],[x0, ym, zp]], CUR.roof, 1.4);
+    s += face([[x0, y1, z],[x1, y1, z],[x1, ym, zp],[x0, ym, zp]], CUR.roof, 1.4);
+    s += roofTex([x0, y1, z],[x1, y1, z],[x0, ym, zp],[x1, ym, zp]);
+    s += moss([x0, y1, z],[x1, y1, z],[x0, ym, zp],[x1, ym, zp],[0, 1, 1]);
+    const ymW = (b.y0 + b.y1) / 2;
+    if (!endInside('x', b.x1)) s += poly3([[b.x1, b.y0, z],[b.x1, b.y1, z],[b.x1, ymW, zp]], CUR.wall, 1.1, ref);
+    if (!endInside('x', b.x0)) s += poly3([[b.x0, b.y0, z],[b.x0, b.y1, z],[b.x0, ymW, zp]], CUR.wall, 1.1, ref);
+    if (!endInside('x', b.x1)){ s += gableShingles(PX(b.x1), [1, 0, 0], b.y0, b.y1, ymW, zp); s += gableEnd(PX(b.x1), b.y0, b.y1, ymW); }
     s += fascia([x0, y1, z],[x1, y1, z]);                                                   // left eave fascia
     s += dripEdge([x0, y1, z],[x1, y1, z]);                                                 // metal drip at left eave
     s += eaveShadow(PY(b.y1), b.x0, b.x1);                                                  // eave shadow on left wall
@@ -1072,7 +1289,7 @@ function roofOf(b, model){
 // shaded jamb (flipped by the sun azimuth) + a bright jamb opposite, a sill ledge and a soft contact shadow.
 function windowOn(plane, nrm, cu, cv, hw, hh, type, muntins){
   let s = '';
-  const tl = tone(nrm, CUR.trim), tw = Math.min(1.0, hw * .22);
+  let tl = tone(nrm, CUR.trim); const tw = Math.min(1.0, hw * .22);
   // as it darkens the glass cools toward night; lit rooms warm up (ramped by winLit), halo spills around
   let glass = '#b9d6e2';
   const lit = winLit(cu, cv);
@@ -1080,7 +1297,12 @@ function windowOn(plane, nrm, cu, cv, hw, hh, type, muntins){
     const cool = mix('#8aa7b2', '#2b3440', clamp01(NT));
     glass = lit > 0 ? mix(cool, winWarm(cu, cv), lit) : cool;
   }
-  if (lit > 0) s += fill(pd(on(plane, rrUV(cu - hw - 2.0, cv - hh - 2.0, cu + hw + 2.0, cv + hh + 2.0, 1.8))), '#ffdf9e', `opacity="${(0.4 * lit).toFixed(3)}"`);
+  // ISO-GLOW: a blurred warm spill just under the sill, plus a warm rim on the trim. Not a disc on the lawn.
+  if (lit > 0){
+    const spill = on(plane, rectUV(cu - hw * 0.72, cv - hh - M(0.62), cu + hw * 0.72, cv - hh + M(0.02)));
+    s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffc56a', `opacity="${(0.72 * lit).toFixed(3)}"`)}</g>`;
+    tl = mix(tl, '#ffd7a2', 0.28 * lit);
+  }
   s += shape(on(plane, rrUV(cu - hw - tw, cv - hh - tw, cu + hw + tw, cv + hh + tw, .5)), tl, .9);   // trim frame
   s += fill(pd(on(plane, rectUV(cu - hw, cv - hh, cu + hw, cv + hh))), glass);
   // faked reveals: head always in shadow; one jamb dark, the other bright, flipped by the sun azimuth
@@ -1148,7 +1370,12 @@ function doorOn(plane, nrm, cu, cvBase, model, fx){
 }
 // porch light (sconce) beside the door
 function sconceOn(plane, nrm, cu, cv){
-  return shape(on(plane, rrUV(cu - .9, cv - 1.4, cu + .9, cv + 1.4, .8)), NIGHT ? '#ffdf8a' : tone(nrm, matN('#d8b24a', .4)), .7);
+  let s = shape(on(plane, rrUV(cu - M(0.11), cv - M(0.16), cu + M(0.11), cv + M(0.16), M(0.05))), LIGHTSON ? '#ffe3a8' : tone(nrm, matN('#d8b24a', .4)), .7);
+  if (LIGHTSON){
+    const spill = on(plane, rectUV(cu - M(0.28), cv - M(0.85), cu + M(0.28), cv - M(0.05)));
+    s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffc56a', 'opacity="0.75"')}</g>`;
+  }
+  return s;
 }
 // house number plate above the door (front plane only)
 function numberOn(plane, cu, cv, model){
@@ -1225,8 +1452,18 @@ function bandsOf(b, model, planeF, planeL, nF, nL, useBrick){
 /* ---------- a little mechanical clutter, mostly on the side / at grade ---------- */
 function clutterOf(b, model, planeF, planeL, nF, nL){
   let s = '', cl = model.clutter;
-  if (cl.includes('ac-condenser')){ const cx = b.x0 + (b.x1 - b.x0) * .25; s += box(cx - M(0.3), b.y1 + M(0.1), GZ, cx + M(0.3), b.y1 + M(0.7), GZ + M(0.7), matN('#9aa0a2', .5), tone, .9); }
-  if (cl.includes('electric-meter') && facing(nL)) s += shape(on(planeL, ellUV(b.x0 + M(0.6), b.z0 + M(1.4), M(0.16), M(0.16), 12)), tone(nL, matN('#8f9396', .4)), .7);
+  if (cl.includes('ac-condenser') && model.acGeo){
+    const cx = model.acGeo.x, yA = b.y1, yB = b.y1 + M(0.72);
+    s += box(cx - M(0.42), yA, GZ, cx + M(0.42), yB, GZ + M(0.08), matN('#c8c2b6', .5), tone, 0.6);   // pad on grade
+    s += box(cx - M(0.32), yA + M(0.06), GZ + M(0.08), cx + M(0.32), yB - M(0.06), GZ + M(0.7), matN('#9aa0a2', .5), tone, 0.8);
+    s += surfShadow([[cx - M(0.32), yA, GZ + M(0.7)],[cx + M(0.32), yB, GZ + M(0.7)],[cx, (yA + yB) / 2, GZ + M(0.2)]], GZ, null);
+  }
+  if (cl.includes('electric-meter') && model.meterGeo && facing(nL)){
+    const mx = model.meterGeo.x, mz = model.meterGeo.z;
+    s += shape(on(planeL, rectUV(mx - M(0.22), mz - M(0.28), mx + M(0.22), mz + M(0.28))), tone(nL, matN('#d5d0c6', .45)), 0.6);   // backboard on the wall
+    s += shape(on(planeL, ellUV(mx, mz + M(0.02), M(0.14), M(0.14), 12)), tone(nL, matN('#8f9396', .4)), .7);
+    s += fill(pd(on(planeL, rectUV(mx - M(0.18), mz - M(0.34), mx + M(0.18), mz - M(0.28)))), '#000000', 'opacity=".18"');   // contact shadow under the board
+  }
   if (cl.includes('hose-bib') && facing(nF)) s += fill(pd(on(planeF, ellUV(b.y0 + M(0.5), b.z0 + M(0.5), M(0.08), M(0.08), 8))), '#6c6c6c');
   if (cl.includes('satellite-dish')) s += `<g opacity=".9">` + fill(pd(on(PZ(b.z1 + M(0.3)), ellUV(b.x1 - M(0.4), b.y0 + M(0.5), M(0.35), M(0.22), 12))), '#dadada') + ink(pd(on(PZ(b.z1 + M(0.3)), ellUV(b.x1 - M(0.4), b.y0 + M(0.5), M(0.35), M(0.22), 12))), .6) + `</g>`;
   return s;
@@ -1299,64 +1536,76 @@ function drawBlock(b, model, bi){
 }
 
 
-/* ---------- porch: deck + posts (square or tapered-on-pier) + roof slab ---------- */
+/* ---------- porch: deck on grade, posts to the beam, roof tied to the wall at a flashing line ---------- */
 function drawPorch(model){
-  const b = model.mainBox;
-  const deep = model.styleKey === 'craftsman';
-  const px0 = b.x1 - .5, px1 = b.x1 + (deep ? 15 : 12);
-  // centre the porch on the DOOR (model.doorU), shrinking symmetrically so it stays over the facade
-  const pcy = model.doorU, maxHalf = Math.min(pcy - (b.y0 - M(1)), (b.y1 + M(1)) - pcy);
-  const pw = Math.max(M(2.2), Math.min(deep ? 30 : 20, 2 * maxHalf)), py0 = pcy - pw / 2, py1 = pcy + pw / 2;
-  const deck = GZ + M(model.foundationM), postTop = GZ + model.floorH * 0.82;   // deck at the door sill height
-  let s = fill(pd(on(PX(b.x1), rectUV(py0, deck, py1, postTop + 1))), '#000000', 'opacity=".24"');  // porch ceiling shadow on the door wall
-  s += box(px0, py0, GZ, px1, py1, deck, matN('#cdbfa6', .5), tone, 1.2);        // deck
-  const postMat = matN(model.pal.trim === '#ffffff' ? '#efe9dc' : model.pal.trim, .5);
-  const stoneMat = matN('#9a8f7c', .5), pxp = px1 - 2;
-  for (const py of [py0 + 2.4, py1 - 2.4]){
-    if (model.porchPosts === 'tapered'){                 // craftsman: stone pier + tapered column
-      const pierH = deck + 6;
-      s += box(pxp - 2, py - 2, deck, pxp + 2, py + 2, pierH, stoneMat, tone, 1.0);
-      s += rod([pxp, py, pierH], [pxp, py, postTop], 2.2, postMat, toneI, 1.0, 1.3);
-    } else {                                             // square column
-      s += box(pxp - 1.6, py - 1.6, deck, pxp + 1.6, py + 1.6, postTop, postMat, tone, 1.0);
+  const G = model.porchGeo; if (!G) return '';
+  const b = model.mainBox, pcy = model.doorU;
+  const px0 = G.x0, px1 = G.x1, py0 = G.y0, py1 = G.y1;   // x0 is the wall — the roof cannot float off it
+  const deck = GZ + M(model.foundationM);
+  const wallTop = GZ + model.wallH;
+  const sill2 = model.floors >= 2 ? GZ + model.floorH + M(NORM_SILL) - M(0.2) : wallTop - M(0.15);
+  const beamZ = Math.max(deck + M(2.05), Math.min(deck + M(2.28), sill2));
+  const refP = [(px0 + px1) / 2, pcy, deck];
+  let s = fill(pd(on(PX(b.x1 + 0.02), rectUV(py0, deck, py1, beamZ))), '#000000', 'opacity=".16"');
+  s += box(px0, py0, GZ, px1, py1, deck, matN('#cdbfa6', .5), tone, 1.1);   // deck sits on grade
+  const postMat = matN(model.pal.trim === '#ffffff' ? '#efe9dc' : model.pal.trim, .45);
+  const stoneMat = matN('#9a8f7c', .5), pxp = px1 - M(0.16);
+  const posts = model.porchPosts === 'none' ? 'square' : model.porchPosts;
+  for (const py of [py0 + M(0.2), py1 - M(0.2)]){
+    if (posts === 'tapered'){
+      const pierH = deck + M(0.48);
+      s += box(pxp - M(0.18), py - M(0.18), GZ, pxp + M(0.18), py + M(0.18), pierH, stoneMat, tone, 0.9);
+      s += rod([pxp, py, pierH], [pxp, py, beamZ], M(0.15), postMat, tone, 0.9, M(0.1));
+    } else {
+      s += box(pxp - M(0.11), py - M(0.11), deck, pxp + M(0.11), py + M(0.11), beamZ, postMat, tone, 0.9);
     }
   }
-  // porch roof: a front gable (ridge out toward the street) where the style calls for it, else a shallow shed slab
-  const rpx0 = px0, rpx1 = px1 + 1, rpy0 = py0 - 1.5, rpy1 = py1 + 1.5, refP = [(rpx0 + rpx1) / 2, pcy, deck];
-  if (model.porchKind === 'gable'){
-    const ridgeZ = postTop + Math.max(3.5, (rpy1 - rpy0) / 2 * 0.42);    // modest matching pitch
-    s += poly3([[rpx0, rpy0, postTop],[rpx1, rpy0, postTop],[rpx1, pcy, ridgeZ],[rpx0, pcy, ridgeZ]], CUR.roof, 1.3, refP);  // -y slope
-    s += poly3([[rpx0, rpy1, postTop],[rpx1, rpy1, postTop],[rpx1, pcy, ridgeZ],[rpx0, pcy, ridgeZ]], CUR.roof, 1.3, refP);  // +y slope
-    s += poly3([[rpx1, rpy0, postTop],[rpx1, rpy1, postTop],[rpx1, pcy, ridgeZ]], CUR.trim, 1.0, refP);                      // front pediment (gable end)
-    s += ink(pd([[rpx0, pcy, ridgeZ],[rpx1, pcy, ridgeZ]], false), 1.0);                                                    // ridge
+  const oy0 = py0 - M(0.06), oy1 = py1 + M(0.06), ox1 = px1 + M(0.08);
+  if (model.porchKind === 'gable' || model.porchKind === 'portico'){
+    const rise = Math.min((oy1 - oy0) / 2 * Math.tan(22 * Math.PI / 180), M(0.72));
+    const ridgeZ = beamZ + rise;
+    // slopes and the front gable share edges, so the gable cannot float and there is no extra ridge stroke
+    s += poly3([[px0, oy0, beamZ],[ox1, oy0, beamZ],[ox1, pcy, ridgeZ],[px0, pcy, ridgeZ]], CUR.roof, 1.15, refP);
+    s += poly3([[px0, oy1, beamZ],[ox1, oy1, beamZ],[ox1, pcy, ridgeZ],[px0, pcy, ridgeZ]], CUR.roof, 1.15, refP);
+    s += poly3([[ox1, oy0, beamZ],[ox1, oy1, beamZ],[ox1, pcy, ridgeZ]], CUR.roof, 0.9, refP);
+    s += poly3([[ox1, oy0, beamZ],[ox1, oy1, beamZ],[ox1, oy1, beamZ - M(0.1)],[ox1, oy0, beamZ - M(0.1)]], matOf(mix(CUR.roof.d, '#000000', .12)), 0.7, refP);
   } else {
-    s += poly3([[px0, rpy0, postTop],[px0, rpy1, postTop + 2],[rpx1, rpy1, postTop - 2],[rpx1, rpy0, postTop]], CUR.roof, 1.3, refP);
-    s += box(px0, rpy0, postTop, rpx1, rpy1, postTop + 1.6, CUR.roof, tone, 1.1);
+    // shed / modern slab: a thin canopy that starts ON the wall and slopes down to the posts
+    const zW = beamZ + M(0.06), zF = beamZ - M(0.05);
+    s += poly3([[px0, oy0, zW],[px0, oy1, zW],[ox1, oy1, zF],[ox1, oy0, zF]], CUR.roof, 1.1, refP);
+    s += poly3([[ox1, oy0, zF],[ox1, oy1, zF],[ox1, oy1, zF - M(0.08)],[ox1, oy0, zF - M(0.08)]], matOf(mix(CUR.roof.d, '#000000', .12)), 0.7, refP);
   }
-  // ledger flashing where the porch roof abuts the house wall (dims toward night with the rest of the house)
-  const flashCol = mix('#eceae2', NIGHTBLUE, NT * 0.6);
-  s += fill(pd(on(PX(b.x1), rectUV(rpy0, postTop, rpy1, postTop + M(0.14)))), flashCol) + ink(pd([[b.x1, rpy0, postTop],[b.x1, rpy1, postTop]], false), .6);
+  const flash = nightHex('#d9d5cb', NT * 0.4);
+  s += fill(pd(on(PX(b.x1 + 0.03), rectUV(oy0, beamZ - M(0.02), oy1, beamZ + M(0.1)))), flash);
+  s += ink(pd([[b.x1, oy0, beamZ],[b.x1, oy1, beamZ]], false), .65);
   return s;
 }
 
-/* ---------- bay window (small box bump on front) ---------- */
-// a projecting 3-sided bay on the ground-floor living room (angled sides + front, its own little roof)
+/* ---------- bay window: foundation to grade, house trim, roof tucked under the floor above ---------- */
 function drawBay(model){
-  if (model.bayU == null) return '';
-  const b = model.mainBox, by = model.bayU, bw = M(1.8), proj = M(0.7), chamf = M(0.45);
-  const z0 = GZ + M(model.foundationM), z1 = GZ + M(2.4);
-  const bx0 = b.x1 - .4, bx1 = bx0 + proj;
+  const G = model.bayGeo; if (!G) return '';
+  const b = model.mainBox, by = G.y, bw = M(1.6), proj = M(0.58), chamf = M(0.34);
+  const zF = GZ + M(model.foundationM);
+  const sill2 = model.floors >= 2 ? GZ + model.floorH + M(NORM_SILL) : (GZ + model.wallH - M(0.42));
+  const zCap = Math.min(zF + M(2.15), sill2 - M(0.06));
+  const z1 = zCap - M(0.2);
+  if (z1 < zF + M(1.15)) return '';
+  const bx0 = b.x1, bx1 = bx0 + proj;
   const wt = WIN_TYPE[model.winShape] || WIN_TYPE.double;
-  const refIn = [b.x1 - 10, by, z0];
-  // three faces: left chamfer, front, right chamfer
-  const fL = [[bx0, by - bw / 2, z0],[bx1, by - bw / 2 + chamf, z0],[bx1, by - bw / 2 + chamf, z1],[bx0, by - bw / 2, z1]];
-  const fF = [[bx1, by - bw / 2 + chamf, z0],[bx1, by + bw / 2 - chamf, z0],[bx1, by + bw / 2 - chamf, z1],[bx1, by - bw / 2 + chamf, z1]];
-  const fR = [[bx1, by + bw / 2 - chamf, z0],[bx0, by + bw / 2, z0],[bx0, by + bw / 2, z1],[bx1, by + bw / 2 - chamf, z1]];
-  let s = poly3(fL, CUR.wall, 1.0, refIn) + poly3(fF, CUR.wall, 1.0, refIn) + poly3(fR, CUR.wall, 1.0, refIn);
-  // a window on the front face
-  s += windowOn(PX(bx1 + .01), [1, 0, 0], by, (z0 + z1) / 2 + M(0.1), M(0.75), M(0.6), wt.type, wt.muntins);
-  // sloped bay roof cap
-  s += poly3([[bx0, by - bw / 2, z1],[bx1, by - bw / 2 + chamf, z1 + M(0.35)],[bx1, by + bw / 2 - chamf, z1 + M(0.35)],[bx0, by + bw / 2, z1]], CUR.roof, 1.0, refIn);
+  const refIn = [b.x1 - 4, by, zF];
+  const yL = by - bw / 2, yR = by + bw / 2, yLi = yL + chamf, yRi = yR - chamf;
+  let s = box(bx0, yL, GZ, bx1, yR, zF, matN('#9a938a', .5), tone, 0.85);   // foundation, on grade
+  const fL = [[bx0, yL, zF],[bx1, yLi, zF],[bx1, yLi, z1],[bx0, yL, z1]];
+  const fF = [[bx1, yLi, zF],[bx1, yRi, zF],[bx1, yRi, z1],[bx1, yLi, z1]];
+  const fR = [[bx1, yRi, zF],[bx0, yR, zF],[bx0, yR, z1],[bx1, yRi, z1]];
+  s += poly3(fL, CUR.wall, 1.0, refIn) + poly3(fF, CUR.wall, 1.0, refIn) + poly3(fR, CUR.wall, 1.0, refIn);
+  const tc = tone([1, 0, 0], CUR.trim);
+  s += fill(pd(on(PX(bx1 + 0.02), rectUV(yLi - M(0.04), z1 - M(0.06), yRi + M(0.04), z1))), tc);   // trim head, matches the house
+  const hh = Math.min(M(0.52), (z1 - zF) * 0.28);
+  s += windowOn(PX(bx1 + 0.03), [1, 0, 0], by, zF + (z1 - zF) * 0.55, M(0.55), hh, wt.type, wt.muntins);
+  s += poly3([[bx0, yL, z1],[bx1, yLi, zCap],[bx1, yRi, zCap],[bx0, yR, z1]], CUR.roof, 1.0, refIn);
+  s += poly3([[bx1, yLi, z1],[bx1, yRi, z1],[bx1, yRi, zCap],[bx1, yLi, zCap]], CUR.roof, 0.75, refIn);
+  s += fill(pd(on(PX(bx0 + 0.03), rectUV(yL, z1, yR, z1 + M(0.07)))), nightHex('#d8d4c8', NT * 0.45));
   return s;
 }
 
@@ -1366,8 +1615,8 @@ function drawChimney(model){
   const cx = b.x0 + (b.x1 - b.x0) * .32, cy = b.y0 + (b.y1 - b.y0) * .3, base = GZ + model.wallH;
   if (model.chimneyKind === 'metal'){
     const top = base + 12;
-    return cyl(cx, cy, base, top, 1.5, matN('#6b6f72', .5), toneI, 1.1, 14) +
-           cyl(cx, cy, top, top + 1.4, 1.9, matN('#4e5255', .5), toneI, 1.0, 14);
+    return cyl(cx, cy, base, top, 1.5, matN('#6b6f72', .5), tone, 1.1, 14) +
+           cyl(cx, cy, top, top + 1.4, 1.9, matN('#4e5255', .5), tone, 1.0, 14);
   }
   const top = base + 18;
   let s = box(cx - 3.4, cy - 3.4, base, cx + 3.4, cy + 3.4, top, matN('#9a6a56', .5), tone, 1.2);
@@ -1380,110 +1629,130 @@ function drawChimney(model){
 }
 // front steps / stoop at the door
 function drawSteps(model){
-  const b = model.mainBox, cy = model.doorU, x0 = b.x1 + (model.porchKind !== 'none' ? 12.5 : .4);   // centred on the door
-  const top = GZ + M(model.foundationM);                // steps rise to the door sill
+  const boxS = model.stepBox; if (!boxS) return '';
+  const top = GZ + M(model.foundationM);
   let s = '';
-  for (let k = 0; k < 2; k++){ const xx = x0 + k * 2.4; s += box(xx, cy - 5, GZ, xx + 2.6, cy + 5, Math.max(GZ + .4, top - k * top / 2), matN('#b9b1a0', .5), tone, 1.0); }
+  for (let k = 0; k < 2; k++){
+    const xx = boxS.x0 + k * (boxS.x1 - boxS.x0) / 2;
+    const xw = (boxS.x1 - boxS.x0) / 2 + 0.2;
+    s += box(xx, boxS.y0, GZ, xx + xw, boxS.y1, Math.max(GZ + 0.4, top - k * top / 2), matN('#b9b1a0', .5), tone, 0.9);
+  }
   return s;
 }
 
-/* ---------- dormers: gabled box fully on the front slope, below ridge + above eave ---------- */
+/* ---------- dormers sit IN the front slope: base on the roof, head below the ridge, no loose triangle ---------- */
 function dormerParts(model){
-  const b = model.mainBox, parts = [];
+  const parts = [];
   const dl = model.winList.filter(w => w.bi === -1);
-  if (!dl.length) return parts;
-  const main = model.blocks[0], floorH = model.floorH, FFL = GZ + model.floors * floorH;
-  const eaveZ = main.z1, zp = roofPeak(main);
+  const main = model.blocks[0];
+  if (!dl.length || main.roof !== 'gable' || main.ridge !== 'y') return parts;
+  const over = EAVE_OVER[main.eave] || M(0.4);
+  const xE = main.x1 + over, xR = (main.x0 + main.x1) / 2;
+  const zE = main.z1, zR = roofPeak(main), span = xR - xE;
+  if (!(span < -1)) return parts;
+  const zAt = x => zE + (zR - zE) * ((x - xE) / span);
   for (const w of dl){
-    const cy = w.u, hw = M(w.wM) / 2, hh = M(w.hM) / 2;
-    const cv = FFL + M(w.sillM) + hh;
-    const dtop = Math.min(zp - M(0.8), cv + hh + M(0.35));   // keep the dormer under the ridge
-    const dbase = Math.max(eaveZ + 1, cv - hh - M(0.4));     // and above the eave
-    const dx1 = b.x1 - 1.5, dx0 = dx1 - 6, hy = hw + M(0.3);
-    let svg = box(dx0, cy - hy, dbase, dx1, cy + hy, dtop, CUR.wall, tone, 1.0);
-    // small front-facing gable cap on the dormer
-    const rz = dtop + M(0.5), rA = [dx1, cy, rz], rB = [dx0, cy, rz], refL = [dx0, cy, dbase];
-    svg += poly3([[dx1, cy - hy, dtop],[dx1, cy + hy, dtop], rA], CUR.wall, .9, refL);     // front gable end
-    svg += poly3([[dx1, cy - hy, dtop],[dx0, cy - hy, dtop], rB, rA], CUR.roof, .9, refL); // -y slope
-    svg += poly3([[dx1, cy + hy, dtop],[dx0, cy + hy, dtop], rB, rA], CUR.roof, .9, refL); // +y slope
-    svg += windowOn(PX(dx1 + .01), [1, 0, 0], cy, cv, hw, hh, w.type, w.muntins);
-    parts.push({ at: [dx1, cy, dtop], svg });
+    const cy = w.u, hy = M(0.58);
+    const xF = xE + span * 0.4, xB = xE + span * 0.68;
+    const zF = zAt(xF), zB = zAt(xB);
+    const top = Math.min(zF + M(0.95), zR - M(0.35));
+    if (top < zF + M(0.5)) continue;
+    const yL = cy - hy, yR = cy + hy, refL = [xF, cy, zF];
+    let svg = poly3([[xF, yL, zF],[xF, yR, zF],[xF, yR, top],[xF, yL, top]], CUR.wall, 0.9, refL);
+    svg += poly3([[xF, yL, zF],[xB, yL, zB],[xF, yL, top]], CUR.wall, 0.75, refL);
+    svg += poly3([[xF, yR, zF],[xB, yR, zB],[xF, yR, top]], CUR.wall, 0.75, refL);
+    // shed cap runs back into the slope and stays under the ridge — no second gable floating above it
+    svg += poly3([[xF, yL, top],[xF, yR, top],[xB, yR, zB + M(0.04)],[xB, yL, zB + M(0.04)]], CUR.roof, 0.85, refL);
+    const hh = Math.min(M(0.38), (top - zF) * 0.32), hw = Math.min(M(0.32), hy * 0.62);
+    svg += windowOn(PX(xF + 0.02), [1, 0, 0], cy, zF + (top - zF) * 0.52, hw, hh, w.type, w.muntins);
+    parts.push({ at: [xF, cy, (zF + top) / 2], svg });
   }
   return parts;
 }
 
-/* ---------- trees: rod trunk + lofted blob canopy ---------- */
-function treePart(x, y, scale, r){
-  const trunkTop = GZ + 10 * scale;
-  const cz = trunkTop + 10 * scale;
-  const canopyM = matN(rChance(r, .5) ? '#5c8f4a' : '#6ea152', .45);
-  let svg = rod([x, y, GZ], [x, y, trunkTop], 1.8 * scale, matN('#7a5a3c', .5), toneI, 1.1);
-  const rings = [];
-  const steps = [[0, 4],[5, 8],[10, 9.5],[15, 7.5],[19, 4]];
-  for (const [dz, rr] of steps) rings.push(on(PZ(trunkTop + dz * scale), ellUV(x, y, rr * scale, rr * scale, 14)));
+/* ---------- trees: species height 6–15 m. Anchor at grade so a canopy cannot sort on top of a roof. ---------- */
+function treePart(t){
+  const { x, y, h, rad, col } = t;
+  const trunkTop = GZ + M(h * 0.38), topZ = GZ + M(h);
+  const canopyM = matN(col, 0.45);
+  let svg = rod([x, y, GZ], [x, y, trunkTop], M(0.11) * Math.sqrt(h / 8), matN('#7a5a3c', .5), tone, 1.0);
+  const prof = [[0, 0.35], [0.18, 0.85], [0.45, 1], [0.72, 0.7], [1, 0.12]];
+  const rings = prof.map(([fz, fr]) => on(PZ(trunkTop + (topZ - trunkTop) * fz), ellUV(x, y, rad * fr, rad * fr, 14)));
   for (let i = 0; i < rings.length - 1; i++) svg += loft(rings[i], rings[i + 1], nr => tone(nr, canopyM));
-  svg += fill(pd(rings[rings.length - 1]), tone([0, 0, 1], canopyM));
-  svg += hullInk(rings.flat(), 2.0);
-  return { at: [x, y, cz], svg };
+  svg += fill(pd(rings[rings.length - 1]), tone([0, 0, 1], canopyM)) + hullInk(rings.flat(), 1.6);
+  return { at: [x, y, GZ + 1], svg };
 }
 
-/* ---------- fence segments along the lot edges ---------- */
+/* ---------- fence along the front line, with a gate swung aside at the walk and a gap at the drive ---------- */
 function fenceParts(model){
   const parts = [];
   if (!model.fence) return parts;
-  const fz = GZ, ft = GZ + 9, step = 7;
-  const seg = (x0, y0, x1, y1) => {
+  const fz = GZ, ft = GZ + M(1.05), postM = matN('#e9e3d2', .5);
+  const seg = (x, y0, y1) => {
     let svg = '';
-    const n = Math.max(2, Math.round(Math.hypot(x1 - x0, y1 - y0) / step));
-    for (let i = 0; i <= n; i++){ const x = x0 + (x1 - x0) * i / n, y = y0 + (y1 - y0) * i / n; svg += rod([x, y, fz], [x, y, ft], 1.1, matN('#e9e3d2', .5), toneI, .9); }
-    const rail = z => `<path d="${pd([[x0, y0, z],[x1, y1, z]], false)}" fill="none" stroke="${tone([0,0,1], matN('#e9e3d2', .5))}" stroke-width="2.2" stroke-linecap="round"/>` + ink(pd([[x0, y0, z],[x1, y1, z]], false), 1.0);
-    svg += rail(ft - 2) + rail(fz + 3);
+    const n = Math.max(2, Math.round((y1 - y0) / M(1.6)));
+    for (let i = 0; i <= n; i++){ const y = y0 + (y1 - y0) * i / n; svg += rod([x, y, fz], [x, y, ft], M(0.06), postM, tone, 0.8); }
+    const rail = z => ink(pd([[x, y0, z],[x, y1, z]], false), 1.3);
+    svg += rail(ft - M(0.18)) + rail(fz + M(0.35));
     return svg;
   };
-  // front fence with a gap for the path, left + right short returns
-  const midy = model.lotW / 2;
-  parts.push({ at: [model.lotD - 2, 6, 0], svg: seg(model.lotD - 2, 2, model.lotD - 2, midy - 7) });
-  parts.push({ at: [model.lotD - 2, model.lotW - 6, 0], svg: seg(model.lotD - 2, midy + 7, model.lotD - 2, model.lotW - 2) });
+  for (const g of model.fenceSegs) parts.push({ at: [g.x, (g.y0 + g.y1) / 2, GZ], svg: seg(g.x, g.y0, g.y1) });
+  if (model.gate){
+    const g = model.gate, x = g.x, leaf = M(0.85);
+    // gate leaf swung open along the fence, so the walk itself stays clear
+    let svg = rod([x, g.y0, fz], [x, g.y0, ft + M(0.12)], M(0.07), postM, tone, 0.8);
+    svg += rod([x, g.y1, fz], [x, g.y1, ft + M(0.12)], M(0.07), postM, tone, 0.8);
+    svg += ink(pd([[x, g.y1, ft - M(0.15)],[x, g.y1 + leaf, ft - M(0.15)]], false), 1.2);
+    svg += ink(pd([[x, g.y1, fz + M(0.32)],[x, g.y1 + leaf, fz + M(0.32)]], false), 1.2);
+    parts.push({ at: [x, g.y1, GZ], svg });
+  }
   return parts;
 }
 
 /* ---------- hedge, mailbox, driveway, path ---------- */
 function hedgePart(model){
-  if (!model.hedge) return null;
-  const b = model.mainBox;
-  const hy0 = b.y0 + 2, hy1 = b.y1 - 2, hx = b.x1 + 4;
+  if (!model.hedgeSegs.length) return null;
   const m = matN('#5f8a48', .45);
   let svg = '';
-  for (let y = hy0; y <= hy1; y += 6){ if (model.bay && model.bayU != null && Math.abs(y - model.bayU) < M(1.4)) continue;   // leave a gap for a bay window
-    const rr = 3.4; const A = on(PZ(GZ), ellUV(hx, y, rr, rr, 12)), B = on(PZ(GZ + 6), ellUV(hx, y, rr, rr, 12)); svg += loft(A, B, nr => tone(nr, m)) + fill(pd(B), tone([0,0,1], m)); svg += hullInk([...A, ...B], 1.4); }
-  return { at: [hx, (hy0 + hy1) / 2, GZ + 3], svg };
+  for (const g of model.hedgeSegs){
+    const h = M(0.85), w = M(0.32);
+    const A = on(PZ(GZ), rrUV(g.x - w, g.y0, g.x + w, g.y1, M(0.2)));
+    const B = on(PZ(GZ + h), rrUV(g.x - w, g.y0, g.x + w, g.y1, M(0.2)));
+    svg += loft(A, B, nr => tone(nr, m)) + fill(pd(B), tone([0, 0, 1], m)) + hullInk([...A, ...B], 1.2);
+  }
+  const g0 = model.hedgeSegs[0];
+  return { at: [g0.x, (g0.y0 + g0.y1) / 2, GZ + M(0.4)], svg };
 }
 function mailboxPart(model, treeSpots){
   const post = GZ + 13;
   // candidate posts along the front edge (avoiding the centred path); pick the one farthest, on screen, from any tree
   const cands = [0.18, 0.34, 0.66, 0.82].map(fr => [model.lotD - 4, model.lotW * fr]);
-  const score = c => Math.min(1e9, ...treeSpots.map(t => { const A = P(c[0], c[1], GZ), B = P(t[0], t[1], GZ + 18 * t[2]); return Math.hypot(A[0] - B[0], A[1] - B[1]); }));
+  const spots = treeSpots || [];
+  const score = c => Math.min(1e9, ...spots.map(t => {
+    const tx = t.x != null ? t.x : t[0], ty = t.y != null ? t.y : t[1], th = t.h != null ? M(t.h) : M(8);
+    const A = P(c[0], c[1], GZ), B = P(tx, ty, GZ + th * 0.55);
+    return Math.hypot(A[0] - B[0], A[1] - B[1]);
+  }));
   cands.sort((a, b) => score(b) - score(a));
   const x = cands[0][0], y = cands[0][1];
-  let svg = rod([x, y, GZ], [x, y, post], 1.2, matN('#8a6b47', .5), toneI, 1);
+  let svg = rod([x, y, GZ], [x, y, post], 1.2, matN('#8a6b47', .5), tone, 1);
   svg += box(x - 2, y - 3.5, post, x + 3, y + 3.5, post + 5, matN(model.pal.door, .5), tone, 1.1);
   svg += fill(pd(on(PX(x + 3.01), ellUV(y, post + 2.5, 2.4, 2.4, 10))), tone([1,0,0], matN(model.pal.door, .5)));
   return { at: [x, y, post], svg };
 }
 function drivewayPart(model){
   const b = model.mainBox;
-  const hasGar = model.garageKind !== 'none';
-  // the driveway runs to the garage (appendage is on +y), otherwise to a chosen side
-  const side = hasGar ? b.y1 + 13 : (model.drivewaySide === 'left' ? b.y1 - 12 : b.y0 + 12);
-  const w = hasGar ? 20 : 11;
-  const y0 = Math.max(3, side - w / 2), y1 = Math.min(model.lotW - 3, side + w / 2);
-  const col = hasGar ? (NIGHT ? '#3a3f44' : '#7c7f82') : (NIGHT ? '#4a443a' : '#b8a98c');
-  let svg = fill(pd(on(PZ(GZ + .15), rectUV(model.lotD - 1, y0, b.x1 - 2, y1))), col);
-  svg += ink(pd(on(PZ(GZ + .15), rectUV(model.lotD - 1, y0, b.x1 - 2, y1))), .7);
-  // front path to door
-  const pcy = (b.y0 + b.y1) / 2;
-  svg += fill(pd(on(PZ(GZ + .16), rectUV(model.lotD - 1, pcy - 3.5, b.x1 + (model.porchKind !== 'none' ? 13 : 3), pcy + 3.5))), NIGHT ? '#4a443a' : '#cdbfa0');
-  return { at: [(model.lotD + b.x1) / 2, side, GZ], svg };
+  let svg = '';
+  // a drive exists only when it ends at a garage
+  if (model.drive){
+    const d = model.drive, col = nightHex('#7c7f82', NT * 0.55);
+    svg += fill(pd(on(PZ(GZ + .15), rectUV(d.x0, d.y0, d.x1, d.y1))), col);
+    svg += ink(pd(on(PZ(GZ + .15), rectUV(d.x0, d.y0, d.x1, d.y1))), .6);
+  }
+  // walk centred on the door, from the lot edge to the threshold / steps
+  const w = model.walk, walkCol = nightHex('#cdbfa0', NT * 0.5);
+  svg += fill(pd(on(PZ(GZ + .16), rectUV(w.x0, w.y0, w.x1, w.y1))), walkCol);
+  return { at: [(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2, GZ], svg };
 }
 
 /* ---------- cast shadows: a MULTIPLY darken of whatever surface they fall on (no fixed blue) ---------- */
@@ -1502,37 +1771,16 @@ function houseShadow(model){
   }
   return surfShadow(pts, GZ, clip);
 }
-/* ---------- night light pools cast onto the ground + porch deck (screen-blended, on top) ---------- */
-function nightGlow(model){
-  if (GLOW <= 0) return '';
-  let s = '';
-  // warm pools spilling from lit ground-floor front windows onto the lawn/path
-  for (const w of model.winList){
-    if (w.face !== 'front' || w.floor !== 0 || w.bi < 0) continue;
-    const b = model.blocks[w.bi]; if (!b) continue;
-    const cv = b.z0 + M(w.sillM) + M(w.hM) / 2, lit = winLit(w.u, cv);
-    if (lit <= 0) continue;
-    s += fill(pd(on(PZ(GZ + .25), ellUV(b.x1 + M(1.6), w.u, M(2.6), M(1.6), 16))), winWarm(w.u, cv), `opacity="${(0.17 * lit).toFixed(3)}"`);
-  }
-  // porch / doorway light pool on the deck (or path) in front of the door
-  if (LIGHTSON){
-    const b = model.mainBox, hasPorch = model.porchKind !== 'none';
-    const px = b.x1 + (hasPorch ? M(2.6) : M(1.3)), pz = (hasPorch ? GZ + M(model.foundationM) : GZ) + .3;
-    const op = model.addons.includes('porch-light') ? 0.34 : 0.17;
-    s += fill(pd(on(PZ(pz), ellUV(px, model.doorU, M(3.0), M(2.0), 18))), '#ffe3a6', `opacity="${op.toFixed(2)}"`);
-  }
-  return s ? `<g style="mix-blend-mode:screen">${s}</g>` : '';
-}
+/* Night light is the ISO-GLOW spill drawn with each window and the porch sconce, on the wall. */
 
 /* ---------- assemble one house ---------- */
 function drawHouse(model){
-  CUR = { wall: matN(model.pal.wall, .6), trim: matN(model.pal.trim, .55), roof: matN(model.pal.roof, .5), door: matN(model.pal.door, .5) };
+  CUR = { wall: matN(model.pal.wall, 1), trim: matN(model.pal.trim, 1), roof: matN(model.pal.roof, 1), door: matN(model.pal.door, 1) };
   // light weathering: older styles read slightly faded (desaturated toward a warm grey)
   if (!NIGHT && (model.styleKey === 'colonial' || model.styleKey === 'cape')){
     const fade = m => ({ l: mix(m.l, '#8c887f', .1), m: mix(m.m, '#8c887f', .1), d: mix(m.d, '#8c887f', .1) });
     CUR.wall = fade(CUR.wall); CUR.roof = fade(CUR.roof);
   }
-  const r2 = model.r2;
   let s = '';
   // lawn, then the flat driveway/path, THEN the shadows (so they multiply-darken grass AND driveway)
   const lawn = matN('#8bbf63', .55);
@@ -1540,12 +1788,12 @@ function drawHouse(model){
   const clip = boardTop(0, 0, model.lotD, model.lotW, GZ, 6);
   const dpart = drivewayPart(model);
   s += dpart.svg;
-  const treeSpots = [];
-  const nT = model.trees;
-  const cand = [[model.lotD - 8, model.lotW - 10],[model.lotD - 10, 10],[14, model.lotW - 14],[18, 16],[12, model.lotW / 2]];
-  for (let i = 0; i < nT; i++){ const c = cand[i % cand.length]; treeSpots.push([c[0] + rRange(r2, -3, 3), c[1] + rRange(r2, -3, 3), rRange(r2, .8, 1.15)]); }
+  const treeSpots = model.treeSpots || [];
   s += houseShadow(model);
-  for (const [tx2, ty2, sc] of treeSpots){ const top = GZ + 20 * sc + 10 * sc; s += surfShadow([[tx2, ty2, GZ],[tx2 + 9 * sc, ty2, GZ],[tx2, ty2, top],[tx2 - 9 * sc, ty2, GZ],[tx2, ty2 + 9 * sc, GZ],[tx2, ty2 - 9 * sc, GZ]], GZ, clip); }
+  for (const t of treeSpots){
+    const top = GZ + M(t.h);
+    s += surfShadow([[t.x, t.y, GZ],[t.x + t.rad, t.y, GZ],[t.x, t.y, top],[t.x - t.rad, t.y, GZ],[t.x, t.y + t.rad, GZ],[t.x, t.y - t.rad, GZ]], GZ, clip);
+  }
 
   // collect upright parts for byDepth
   const parts = [];
@@ -1570,10 +1818,9 @@ function drawHouse(model){
   for (const fp of fenceParts(model)) parts.push(fp);
   const hp = hedgePart(model); if (hp) parts.push(hp);
   parts.push(mailboxPart(model, treeSpots));
-  for (const [tx2, ty2, sc] of treeSpots) parts.push(treePart(tx2, ty2, sc, r2));
+  for (const t of treeSpots) parts.push(treePart(t));
 
   s += byDepth(parts);
-  s += nightGlow(model);
   return inkScale(s);
 }
 
@@ -1627,7 +1874,8 @@ const CSS = `
   @media (max-width:820px){.grid{grid-template-columns:1fr}}`;
 
 let houses = [];               // current seeds
-let wobVal = 2.4, HOUSEINK_ID = 'houseink';
+let wobVal = 2.4, HOUSEINK_ID = 'houseink', WARM_ID = 'warm';
+let cardN = 4, AUDIT = false;
 const FRAME_K = [1, 1, 1, 1];                          // per-house INK_K (each house frames independently)
 
 function randSeed(){ return (Math.floor(Math.random() * 0xFFFFFFFF)) >>> 0; }
@@ -1645,14 +1893,15 @@ function rerollAll(){
 function renderHouse(i){
   const model = buildHouse(houses[i]);
   const fr = computeFrameFor(model);                    // sets OX, OY, INK_K, RC for THIS house
-  FRAME_K[i] = INK_K; HOUSEINK_ID = 'houseink' + i;
+  FRAME_K[i] = INK_K; HOUSEINK_ID = 'houseink' + i; WARM_ID = 'warm' + i;
   const hand = filterFor(INK_K).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"');
   const hink = `<filter id="houseink${i}" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">` +
     `<feMorphology in="SourceAlpha" operator="dilate" radius="${(2.1 * INK_K).toFixed(3)}" result="d"/>` +
     `<feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/>` +
     `<feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
+  const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${(3.4 * INK_K).toFixed(2)}"/></filter>`;
   const body = drawHouse(model);
-  const svg = `<svg viewBox="0 0 ${f(fr.vbW)} ${f(fr.vbH)}" role="img" aria-label="house ${i + 1}"><defs>${hand}${hink}</defs><g filter="url(#hand${i})">${body}</g></svg>`;
+  const svg = `<svg viewBox="0 0 ${f(fr.vbW)} ${f(fr.vbH)}" role="img" aria-label="house ${i + 1}"><defs>${hand}${hink}${warm}</defs><g filter="url(#hand${i})">${body}</g></svg>`;
   const card = document.getElementById('h' + i);
   card.querySelector('.wrap').innerHTML = svg;
   card.querySelector('.seed').textContent = '#' + houses[i].toString(16).padStart(8, '0');
@@ -1660,7 +1909,21 @@ function renderHouse(i){
   card.dataset.parts = JSON.stringify(model.parts);     // machine check reads #hN[data-parts]
   const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
 }
-function renderAll(){ setTime(TIME); for (let i = 0; i < 4; i++) renderHouse(i); }
+function publishAudit(){
+  let nan = 0;
+  document.querySelectorAll('svg *').forEach(el => { for (const a of [...el.attributes]) if (/NaN|Infinity/.test(a.value)) nan++; });
+  const rows = [];
+  document.querySelectorAll('.house').forEach(c => {
+    let parts = {};
+    try { parts = JSON.parse(c.dataset.parts || '{}'); } catch (e) { /* keep empty */ }
+    const checks = parts.checks || {};
+    rows.push({ seed: (c.querySelector('.seed') || {}).textContent || '', style: parts.style, violations: checks.violations || ['missing-checks'] });
+  });
+  const bad = rows.filter(r => r.violations.length);
+  document.documentElement.dataset.audit = JSON.stringify({ n: rows.length, nan, bad: bad.length, sample: bad.slice(0, 8) });
+  document.documentElement.dataset.ready = '1';
+}
+function renderAll(){ setTime(TIME); for (let i = 0; i < cardN; i++) renderHouse(i); if (AUDIT) publishAudit(); }
 
 function boot(){
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
@@ -1676,7 +1939,11 @@ function boot(){
   // #hand (wobble/grain) and #houseink (silhouette dilate) are generated PER HOUSE inside each svg,
   // because each house has its own viewBox/INK_K — see renderHouse.
   const grid = document.getElementById('grid');
-  for (let i = 0; i < 4; i++){
+  const q0 = new URLSearchParams(location.search);
+  AUDIT = q0.get('audit') === '1';
+  if (q0.has('seeds')){ houses = q0.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); }
+  if (AUDIT && houses.length) cardN = houses.length;
+  for (let i = 0; i < cardN; i++){
     const d = document.createElement('div'); d.className = 'house'; d.id = 'h' + i;
     d.innerHTML = `<div class="wrap"></div><div class="meta"><span class="style"></span><span class="seed"></span><button data-i="${i}">Reroll</button></div>`;
     grid.appendChild(d);
@@ -1696,8 +1963,8 @@ function boot(){
   if (q.has('sun')) AZ_OVERRIDE = +q.get('sun');                                       // alias: pin the sun azimuth
   document.getElementById('time').value = TIME;
   if (q.has('wb')){ wobVal = Math.max(0, +q.get('wb') || 0); document.getElementById('wb').value = wobVal; }
-  if (q.has('seeds')){ houses = q.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); while (houses.length < 4) houses.push(randSeed()); }
-  else rerollAll();
+  if (!houses.length) rerollAll();
+  while (houses.length < cardN) houses.push(randSeed());
   renderAll();
 }
 addEventListener('error', e => { document.documentElement.dataset.errors = (document.documentElement.dataset.errors || '') + ' ' + e.message + ';'; });

@@ -429,7 +429,7 @@ const CIVIC_RULES = {
     foot:{ w:[15,24], d:[12,19] }, floors:[1,2], f2f:[3.6,4.4],
     roofs:['flat','flat','flat','gable'], pitch:[12,18], entries:['columned','columned','modern'],
     windows:['arched','arched','tall'], feature:'entry',
-    pals:[ ['#d9cdb4','#f3efe3','#7d7366','#5a3b28','#9c6b3a'],
+    pals:[ ['#cfc3aa','#f3efe3','#7d7366','#5a3b28','#9c6b3a'],
            ['#c8b89a','#efe7d4','#6f6657','#3c4f6b','#b8863c'],
            ['#b7846a','#efe6d2','#5a4a3c','#324a40','#c0783a'] ] },
   church: {
@@ -459,7 +459,7 @@ const CIVIC_RULES = {
     windows:['tall','band'], feature:'hoseTower',
     pals:[ ['#9c3b2e','#f1e5d2','#4a2820','#2b2e33','#d8a24a'],
            ['#b0432f','#efe3cf','#512a20','#30343a','#e0b24a'],
-           ['#8a3328','#efe6d4','#43241c','#3a3f46','#d0983c'] ] },
+           ['#8a3328','#efe6d4','#321a14','#3a3f46','#d0983c'] ] },
   town: {
     foot:{ w:[18,28], d:[12,19] }, floors:[2], f2f:[4.0,4.8],
     roofs:['flat','flat','flat','gable'], pitch:[12,18], entries:['columned'],
@@ -591,7 +591,7 @@ function winOutline(cu, cv, hw, hh, kind){
 function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
   let s = '';
   const tw = Math.max(M(0.07), hw * 0.14);
-  const tcol = tone(nrm, CUR.trim);
+  let tcol = tone(nrm, CUR.trim);
   // glass colour by time
   let glass, haloOp = 0;
   if (GLOW > 0.04 && lit){ glass = mix('#4a3415', '#ffe6a6', clamp(0.3 + 0.7 * GLOW, 0, 1)); haloOp = 0.22 * GLOW; }
@@ -599,10 +599,11 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
   else { glass = tone(nrm, CUR.glass); }
   const out = winOutline(cu, cv, hw, hh, kind);
   const frame = winOutline(cu, cv, hw + tw, hh + tw, kind);
-  // warm light SPILL: a soft Gaussian bloom pooling around and below the lit window (not a flat ellipse)
+  // ISO-GLOW: a blurred warm spill just under the sill, plus a warm rim on the trim. Not a disc on the lawn.
   if (haloOp > 0){
-    const spill = winOutline(cu, cv - hh * 0.18, hw + M(0.7), hh + M(0.85), kind);
-    s += `<g filter="url(#${WARM_ID})">${fill(pd(on(plane, spill)), '#ffe3a0', `opacity="${(0.6 * GLOW).toFixed(2)}"`)}</g>`;
+    const spill = rectUV(cu - hw * 0.75, cv - hh - M(0.7), cu + hw * 0.75, cv - hh + M(0.04));
+    s += `<g filter="url(#${WARM_ID})">${fill(pd(on(plane, spill)), '#ffc56a', `opacity="${(0.7 * GLOW).toFixed(2)}"`)}</g>`;
+    tcol = mix(tcol, '#ffd7a2', 0.22 * GLOW);
   }
   s += shape(on(plane, frame), tcol, 0.9);                 // trim surround
   s += fill(pd(on(plane, out)), glass);
@@ -657,14 +658,84 @@ function bandsOf(b, model){
   return s;
 }
 
-/* ---------- roofs: flat (parapet + deck), hip, gable ---------- */
+/* ---------- roof clipping: an eave stops at a neighbour wall instead of running through it ---------- */
+function clipPolyHalf(pts, axis, lim, keepGE){
+  const out = [], coord = p => p[axis];
+  const ok = p => keepGE ? coord(p) >= lim - 0.05 : coord(p) <= lim + 0.05;
+  const cut = (a, b) => { const da = coord(a), db = coord(b), t = (lim - da) / ((db - da) || 1e-9);
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
+  for (let i = 0; i < pts.length; i++){
+    const a = pts[i], bq = pts[(i + 1) % pts.length], ai = ok(a), bi = ok(bq);
+    if (ai && bi) out.push(a);
+    else if (ai && !bi){ out.push(a); out.push(cut(a, bq)); }
+    else if (!ai && bi){ out.push(cut(a, bq)); out.push(bq); }
+  }
+  return out.filter((p, i, arr) => { const q = arr[(i + 1) % arr.length]; return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 0.25; });
+}
+function roofCuts(b, blocks){
+  const cuts = [], near = M(1.2);
+  for (const o of blocks){
+    if (o === b) continue;
+    const xOv = Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0);
+    const yOv = Math.min(b.y1, o.y1) - Math.max(b.y0, o.y0);
+    if (xOv > M(0.3) && o.y1 <= b.y0 + M(0.08) && b.y0 - o.y1 <= near) cuts.push({ axis: 1, lim: o.y1, keepGE: true });
+    if (xOv > M(0.3) && b.y1 <= o.y0 + M(0.08) && o.y0 - b.y1 <= near) cuts.push({ axis: 1, lim: o.y0, keepGE: false });
+    if (yOv > M(0.3) && o.x1 <= b.x0 + M(0.08) && b.x0 - o.x1 <= near) cuts.push({ axis: 0, lim: o.x1, keepGE: true });
+    if (yOv > M(0.3) && b.x1 <= o.x0 + M(0.08) && o.x0 - b.x1 <= near) cuts.push({ axis: 0, lim: o.x0, keepGE: false });
+    if (b.wing && yOv > M(0.3) && b.x0 < o.x1 - M(0.05) && b.x1 > o.x1) cuts.push({ axis: 0, lim: o.x1, keepGE: true });
+    if (b.wing && xOv > M(0.3) && b.y0 < o.y1 - M(0.05) && b.y1 > o.y1) cuts.push({ axis: 1, lim: o.y1, keepGE: true });
+  }
+  return cuts;
+}
+function applyCuts(pts, cuts){
+  let p = pts;
+  for (const c of cuts){ if (p.length < 3) return []; p = clipPolyHalf(p, c.axis, c.lim, c.keepGE); }
+  return p.length >= 3 ? p : [];
+}
+function valleyStrips(pts, cuts){
+  if (!cuts.length) return '';
+  const flash = cmat('#d4cfc2'); let s = '';
+  for (let i = 0; i < pts.length; i++){
+    const a = pts[i], bq = pts[(i + 1) % pts.length];
+    if (Math.hypot(a[0] - bq[0], a[1] - bq[1], a[2] - bq[2]) < 1) continue;
+    for (const c of cuts){
+      const ca = c.axis === 0 ? a[0] : a[1], cb = c.axis === 0 ? bq[0] : bq[1];
+      if (Math.abs(ca - c.lim) < 0.45 && Math.abs(cb - c.lim) < 0.45)
+        s += poly3([a, bq, [bq[0], bq[1], bq[2] + M(0.12)], [a[0], a[1], a[2] + M(0.12)]], flash, 0.55, a);
+    }
+  }
+  return s;
+}
+function eaveIntrudes(blocks){
+  let n = 0;
+  for (const b of blocks){
+    if (b.roof === 'flat') continue;
+    const over = M(0.5);
+    const cuts = roofCuts(b, blocks);
+    const corners = [[b.x0 - over, b.y0 - over], [b.x1 + over, b.y0 - over], [b.x1 + over, b.y1 + over], [b.x0 - over, b.y1 + over]];
+    for (const [x, y] of corners){
+      let xx = x, yy = y;
+      for (const c of cuts){
+        if (c.axis === 0) xx = c.keepGE ? Math.max(xx, c.lim) : Math.min(xx, c.lim);
+        else yy = c.keepGE ? Math.max(yy, c.lim) : Math.min(yy, c.lim);
+      }
+      for (const o of blocks){
+        if (o === b) continue;
+        if (xx > o.x0 + 1.2 && xx < o.x1 - 1.2 && yy > o.y0 + 1.2 && yy < o.y1 - 1.2) n++;
+      }
+    }
+  }
+  return n;
+}
+
+/* ---------- roofs: flat (parapet + deck), low hip, church gable ---------- */
 function drawRoof(b, model){
   const m = CUR.roof, z = b.z1, ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, z];
   let s = '';
   if (b.roof === 'flat'){
     const parH = M(0.6), cz = z + parH, t = M(0.25);
     const cWall = CUR.wall, cTop = tone([0, 0, 1], CUR.trim);
-    const deckCol = NIGHTAMT > 0.3 ? mix('#4a4e54', NIGHTBLUE, 0.4) : mix('#6b6c68', m.d, 0.3);
+    const deckCol = nightHex(mix('#6b6c68', m.d, 0.3));
     s += fill(pd([[b.x0, b.y0, z], [b.x1, b.y0, z], [b.x1, b.y1, z], [b.x0, b.y1, z]]), deckCol);   // clean membrane deck (no smudge blobs)
     s += rooftopUnits(b);                                              // mechanical units + vent, inside the parapet
     if (facing([1, 0, 0])) s += fill(pd([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x1, b.y0, cz]]), tone([1, 0, 0], cWall));
@@ -680,9 +751,13 @@ function drawRoof(b, model){
   }
   const over = M(model.typeKey === 'church' && b.main ? 0.75 : 0.45);   // churches get a real, deep eave overhang
   const x0 = b.x0 - over, x1 = b.x1 + over, y0 = b.y0 - over, y1 = b.y1 + over;
-  const drop = M(model.typeKey === 'church' && b.main ? 0.5 : 0.35);
-  const fascia = (a, bb) => poly3([a, bb, [bb[0], bb[1], bb[2] - drop], [a[0], a[1], a[2] - drop]], mix(m.d, '#000000', 0.12), 1.0, ref);
+  const drop = M(b.roof === 'hip' ? 0.42 : (model.typeKey === 'church' && b.main ? 0.5 : 0.35));
+  const fasMat = cmat(mix(m.d, '#000000', 0.12));   // fascia takes the same sun as the walls
+  const fascia = (a, bb) => poly3([a, bb, [bb[0], bb[1], bb[2] - drop], [a[0], a[1], a[2] - drop]], fasMat, 1.0, ref);
+  const cuts = roofCuts(b, model.blocks || [b]);
+  const face = (pts, mat, w) => { const c = applyCuts(pts, cuts); return c.length >= 3 ? poly3(c, mat, w, ref) + valleyStrips(c, cuts) : ''; };
   if (b.roof === 'hip'){
+    // ridge on the LONG axis, rise from the short span: a low civic hip, not a street-facing house gable
     const zp = z + roofRise(b), fx = b.x1 - b.x0, fy = b.y1 - b.y0, inset = Math.min(fx, fy) / 2;
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, faces = [];
     if (fy >= fx){ const R0 = [cx, y0 + inset, zp], R1 = [cx, y1 - inset, zp];
@@ -696,29 +771,31 @@ function drawRoof(b, model){
       faces.push([[[x1, y0, z], [x1, y1, z], R1], (x1 + cy) / 2]);
       faces.push([[[x0, y0, z], [x0, y1, z], R0], (x0 + cy) / 2]); }
     faces.sort((p, q) => p[1] - q[1]);
-    for (const [pts] of faces) s += poly3(pts, m, 1.3, ref);
+    for (const [pts] of faces) s += face(pts, m, 1.3);
     s += fascia([x1, y0, z], [x1, y1, z]) + fascia([x0, y1, z], [x1, y1, z]);
+    const rc = fy >= fx ? [[cx, y0 + inset, zp], [cx, y1 - inset, zp]] : [[x0 + inset, cy, zp], [x1 - inset, cy, zp]];
+    s += ink(pd(rc, false), 1.0);
     return s;
   }
-  // gable (ridge along y = perpendicular runs front/back)
+  // gable. Infill sits on the WALL plane; the rake overhang stays on the slopes, so no floating triangle.
   if (b.ridge === 'y'){
-    const xm = (x0 + x1) / 2, zp = z + roofRise(b);
-    s += poly3([[x0, y0, z], [x0, y1, z], [xm, y1, zp], [xm, y0, zp]], m, 1.4, ref);
-    s += poly3([[x1, y0, z], [x1, y1, z], [xm, y1, zp], [xm, y0, zp]], m, 1.4, ref);
-    s += poly3([[x0, y1, z], [x1, y1, z], [xm, y1, zp]], CUR.wall, 1.1, ref);
-    s += poly3([[x0, y0, z], [x1, y0, z], [xm, y0, zp]], CUR.wall, 1.1, ref);
+    const xm = (x0 + x1) / 2, zp = z + roofRise(b), xmW = (b.x0 + b.x1) / 2;
+    s += face([[x0, y0, z], [x0, y1, z], [xm, y1, zp], [xm, y0, zp]], m, 1.4);
+    s += face([[x1, y0, z], [x1, y1, z], [xm, y1, zp], [xm, y0, zp]], m, 1.4);
+    s += poly3([[b.x0, b.y1, z], [b.x1, b.y1, z], [xmW, b.y1, zp]], CUR.wall, 1.1, ref);
+    s += poly3([[b.x0, b.y0, z], [b.x1, b.y0, z], [xmW, b.y0, zp]], CUR.wall, 1.1, ref);
     s += fascia([x1, y0, z], [x1, y1, z]);
     s += ink(pd([[xm, y0, zp], [xm, y1, zp]], false), 1.0);
   } else {
-    const ym = (y0 + y1) / 2, zp = z + roofRise(b);
-    s += poly3([[x0, y0, z], [x1, y0, z], [x1, ym, zp], [x0, ym, zp]], m, 1.4, ref);
-    s += poly3([[x0, y1, z], [x1, y1, z], [x1, ym, zp], [x0, ym, zp]], m, 1.4, ref);
-    s += poly3([[x1, y0, z], [x1, y1, z], [x1, ym, zp]], CUR.wall, 1.1, ref);
-    s += poly3([[x0, y0, z], [x0, y1, z], [x0, ym, zp]], CUR.wall, 1.1, ref);
+    const ym = (y0 + y1) / 2, zp = z + roofRise(b), ymW = (b.y0 + b.y1) / 2;
+    s += face([[x0, y0, z], [x1, y0, z], [x1, ym, zp], [x0, ym, zp]], m, 1.4);
+    s += face([[x0, y1, z], [x1, y1, z], [x1, ym, zp], [x0, ym, zp]], m, 1.4);
+    s += poly3([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, ymW, zp]], CUR.wall, 1.1, ref);
+    s += poly3([[b.x0, b.y0, z], [b.x0, b.y1, z], [b.x0, ymW, zp]], CUR.wall, 1.1, ref);
     s += fascia([x0, y1, z], [x1, y1, z]);
     s += ink(pd([[x0, ym, zp], [x1, ym, zp]], false), 1.0);
-    // classical FRONT pediment on the gable end: horizontal entablature band + raking cornices + tympanum opening
-    if (b.pediment && facing([1, 0, 0])) s += pedimentFace(PX(x1 + 0.04), y0, y1, z, zp, model);
+    // classical FRONT pediment on the short gable end (churches only)
+    if (b.pediment && facing([1, 0, 0])) s += pedimentFace(PX(b.x1 + 0.04), b.y0, b.y1, z, zp, model);
   }
   return s;
 }
@@ -791,7 +868,12 @@ function entryDoor(cu, cvBase, x1, arched){
 // entry lantern/sconce — glows at dusk
 function sconce(cu, cv, x1){
   const plane = PX(x1 + 0.03), n = [1, 0, 0], on_ = GLOW > 0.22;
-  return shape(on(plane, rrUV(cu - M(0.18), cv - M(0.3), cu + M(0.18), cv + M(0.3), M(0.08))), on_ ? '#ffe39a' : tone(n, cmat('#cdb46a')), 0.7);
+  let s = shape(on(plane, rrUV(cu - M(0.18), cv - M(0.3), cu + M(0.18), cv + M(0.3), M(0.08))), on_ ? '#ffe39a' : tone(n, cmat('#cdb46a')), 0.7);
+  if (on_){
+    const spill = on(plane, rectUV(cu - M(0.32), cv - M(0.95), cu + M(0.32), cv - M(0.08)));
+    s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffc56a', 'opacity="0.7"')}</g>`;
+  }
+  return s;
 }
 
 /* ---------- entrance steps across the front ---------- */
@@ -960,7 +1042,7 @@ function flagPart(F){
   svg += fill(pd(pts), tone([1, 0, 0], cmat('#b63a2e'))) + ink(pd(pts), 0.9);
   svg += fill(pd(on(PX(F.x + 0.01), rectUV(F.y, fz - fh, F.y + fw * 0.42, fz - fh * 0.45))), tone([1, 0, 0], cmat('#2e3a5a')));  // canton
   svg += fill(pd(on(PZ(F.top), ellUV(F.x, F.y, M(0.18), M(0.18), 8))), '#d8c06a');  // finial
-  return { at: [F.x, F.y, F.top], svg };
+  return { at: [F.x, F.y, GZ + 1], svg };
 }
 
 /* ---------- loading dock (post office): raised platform against the back +y wall, roll-up door IN that
@@ -979,7 +1061,7 @@ function loadingDock(D){
   // lean-to canopy: high against the wall, sloping down to the platform edge
   const czHigh = D.doorZ1 + M(0.6), czLow = D.doorZ1 + M(0.05), ox0 = D.x0 - M(0.3), ox1 = D.x1 + M(0.3), oy = D.outY + M(0.4);
   s += poly3([[ox0, D.wallY, czHigh], [ox1, D.wallY, czHigh], [ox1, oy, czLow], [ox0, oy, czLow]], CUR.roof, 1.1, ref);
-  s += poly3([[ox0, oy, czLow], [ox1, oy, czLow], [ox1, oy, czLow - M(0.3)], [ox0, oy, czLow - M(0.3)]], mix(CUR.roof.d, '#000000', 0.12), 0.9, ref);   // fascia
+  s += poly3([[ox0, oy, czLow], [ox1, oy, czLow], [ox1, oy, czLow - M(0.3)], [ox0, oy, czLow - M(0.3)]], cmat(mix(CUR.roof.d, '#000000', 0.12)), 0.9, ref);   // fascia, same sun
   s += rod([D.x0 + M(0.2), D.outY, D.deckZ], [D.x0 + M(0.2), D.outY, czLow], M(0.1), cmat(CUR.trimHex), tone, 0.9);   // posts
   s += rod([D.x1 - M(0.2), D.outY, D.deckZ], [D.x1 - M(0.2), D.outY, czLow], M(0.1), cmat(CUR.trimHex), tone, 0.9);
   // bumper edge on the platform lip
@@ -1162,7 +1244,7 @@ function treePart(t){
   const rings = prof.map(([fz, fr]) => on(PZ(trunkTop + (topZ - trunkTop) * fz), ellUV(x, y, M(cr) * fr, M(cr) * fr, 16)));
   for (let i = 0; i < rings.length - 1; i++) svg += loft(rings[i], rings[i + 1], nr => tone(nr, canopyM));
   svg += fill(pd(rings[rings.length - 1]), tone([0, 0, 1], canopyM)) + hullInk(rings.flat(), 1.8);
-  return { at: [x, y, topZ], svg };
+  return { at: [x, y, GZ + 1], svg };
 }
 
 /* ---------- Sutherland–Hodgman clip of a polygon against a convex quad (screen space) ---------- */
@@ -1219,11 +1301,12 @@ function buildCivic(seed, typeKey){
   let roof = rPick(r, R.roofs);
   // a columned civic building gets its pediment from the portico, so keep its roof flat (no second gable)
   if (roof === 'gable' && entry === 'columned' && typeKey !== 'church') roof = 'flat';
+  // a civic gable facing the street reads as a house. Keep the steep gable for the church; everything else is a low hip.
+  if (roof === 'gable' && typeKey !== 'church') roof = 'hip';
   const pitch = Math.round(roof === 'flat' ? 3 : rRange(r, R.pitch[0], R.pitch[1]));
-  // church + any civic gable face the viewer: ridge runs along the depth so the narrow GABLE END is the front facade,
-  // and that front gable gets a classical pediment (cornice band + rose/lunette). Flat roofs read institutional.
-  const ridge = (typeKey === 'church' || roof === 'gable') ? 'x' : 'y';
-  const pediment = roof === 'gable';
+  // the church gable end is the SHORT front: ridge runs along the depth, pediment on that west wall.
+  const ridge = typeKey === 'church' ? 'x' : 'y';
+  const pediment = typeKey === 'church' && roof === 'gable';
   const winKind = rPick(r, R.windows);
 
   // lot = building + generous yard; front face toward viewer (+x)
@@ -1262,12 +1345,19 @@ function buildCivic(seed, typeKey){
     feat.entry = 'arched';
     feat.buttress = true;          // piers between the nave lancets
     feat.towerSide = side;
+    // projecting west portal, centred on the short gable, so the door cannot read as sitting on the long wall
+    const nw = Math.min((y1 - y0) * 0.46, M(5.2));
+    const rise = (nw / 2) * Math.tan(36 * PI / 180);
+    const eaveZ = GZ + wallH;
+    const zWall = Math.min(GZ + found + M(4.2), eaveZ - rise - M(0.4));
+    const cy = (y0 + y1) / 2;
+    feat.narthex = { x0: x1, x1: x1 + M(2.5), y0: cy - nw / 2, y1: cy + nw / 2, zWall, rise, doorU: cy };
   } else if (typeKey === 'school'){
     // two classroom wings projecting toward the viewer (+x), one at each end, abutting the main block
     const wingD = M(rRange(r, 5.5, 8)), wingW = M(rRange(r, 6, 9));
     const wingH = GZ + floorH * Math.min(floors, 2) + found - M(0.3);
-    const lw = { id: 1, x0: x1 - M(0.5), y0: y0, x1: x1 - M(0.5) + wingD, y1: y0 + wingW, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1 };
-    const rw = { id: 2, x0: x1 - M(0.5), y0: y1 - wingW, x1: x1 - M(0.5) + wingD, y1: y1, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1 };
+    const lw = { id: 1, x0: x1 - M(0.5), y0: y0, x1: x1 - M(0.5) + wingD, y1: y0 + wingW, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1, wing: true };
+    const rw = { id: 2, x0: x1 - M(0.5), y0: y1 - wingW, x1: x1 - M(0.5) + wingD, y1: y1, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1, wing: true };
     blocks.push(lw, rw);
     feat.wings = 2;
     feat.entry = entry;
@@ -1275,13 +1365,14 @@ function buildCivic(seed, typeKey){
     const bayHalf = Math.min((y1 - y0) * 0.16, M(4.5));
     feat.entryBay = { cy: (y0 + y1) / 2, half: bayHalf, x1, proj: Math.min(frontProj - M(0.4), M(1.9)),
       top: GZ + wallH + floorH * 0.5, deckZ: GZ + found, name: seededName(seed) };
-    // flagpole in the OPEN side-front yard, clear of every roof (never a banner draped on a roof)
-    feat.flag = { x: x1 + M(5), y: y1 + M(2), top: GZ + M(rRange(r, 10, 12)) };
+    feat.wantsFlag = true;
+    feat.flagH = rRange(r, 10, 12);
   } else if (typeKey === 'post'){
     // loading dock at the BACK of the +y side: roll-up door in the main wall, lean-to canopy anchored to it
     const dockW = M(rRange(r, 5, 6.5)), dockD = M(rRange(r, 5, 6.5));
     feat.dock = { x0: x0 + M(0.6), x1: x0 + M(0.6) + dockD, wallY: y1, outY: y1 + dockW, deckZ: GZ + M(1.2), doorZ1: GZ + M(4.2) };
-    feat.flag = { x: x1 + M(4.5), y: y0 + M(3.2), top: GZ + M(rRange(r, 12, 14)) };
+    feat.wantsFlag = true;
+    feat.flagH = rRange(r, 12, 14);
     feat.entry = entry;
   } else if (typeKey === 'fire'){
     // apparatus bays across the front of a tall ground storey; hose tower at a back corner
@@ -1320,9 +1411,20 @@ function buildCivic(seed, typeKey){
       nCol: rPick(r, [4, 6]), pedi: rChance(r, typeKey === 'town' ? 0.85 : 0.6), clock: typeKey === 'town' && rChance(r, 0.6), model: null };
   }
 
-  // door/entry lanterns position (centred on front); accessible ramp beside it (at the man-door for fire)
-  feat.doorU = (y0 + y1) / 2;
-  feat.ramp = feat.manDoor ? { cu: feat.manDoor.cu, deckZ: feat.manDoor.deckZ } : { cu: feat.doorU, deckZ: GZ + found };
+  // door/entry lanterns position (centred on the short front); accessible ramp beside it (at the man-door for fire)
+  feat.doorU = feat.narthex ? feat.narthex.doorU : (y0 + y1) / 2;
+  feat.ramp = feat.manDoor ? { cu: feat.manDoor.cu, deckZ: feat.manDoor.deckZ, xFace: x1 }
+    : feat.narthex ? { cu: feat.narthex.y1 + M(0.35), deckZ: GZ + found, xFace: feat.narthex.x1 }
+    : { cu: feat.doorU, deckZ: GZ + found, xFace: x1 };
+  if (feat.wantsFlag){
+    const feet = blocks.map(b => ({ x0: b.x0 - M(0.9), x1: b.x1 + M(0.9), y0: b.y0 - M(0.9), y1: b.y1 + M(0.9) }));
+    if (feat.dock) feet.push({ x0: feat.dock.x0 - M(0.4), x1: feat.dock.x1 + M(0.4), y0: feat.dock.wallY, y1: feat.dock.outY + M(0.5) });
+    const banner = M(3.0);
+    const hits = (x, y) => feet.some(fp => x > fp.x0 && x < fp.x1 && y < fp.y1 && y + banner > fp.y0);
+    const cands = [[lotD - M(1.7), lotW - M(1.7)], [lotD - M(1.7), M(1.7)], [M(2.2), lotW - M(1.7)], [M(2.2), M(1.7)]];
+    let spot = cands.find(([x, y]) => !hits(x, y)) || [lotD - M(1.2), M(1.2)];
+    feat.flag = { x: spot[0], y: spot[1], top: GZ + M(feat.flagH), onRoof: hits(spot[0], spot[1]) };
+  }
 
   // ---- validator: roof intersections must be 0 ----
   let rerolls = 0;
@@ -1335,16 +1437,22 @@ function buildCivic(seed, typeKey){
   const doorU = (y0 + y1) / 2;
   // candidates sit in the four lot corners (front corners at the y-extremes) — never the central walk or front-centre
   const cand = [[lotD - M(5.5), lotW - M(4)], [lotD - M(5.5), M(4)], [M(9), lotW - M(4)], [M(9), M(4)]];
-  const inFoot = (x, y) => blocks.some(b => x > b.x0 - M(1.5) && x < b.x1 + M(1.5) && y > b.y0 - M(1.5) && y < b.y1 + M(1.5));
+  const extraFeet = [];
+  if (feat.tower) extraFeet.push(feat.tower);
+  if (feat.hoseTower) extraFeet.push(feat.hoseTower);
+  if (feat.narthex) extraFeet.push(feat.narthex);
+  if (feat.dock) extraFeet.push({ x0: feat.dock.x0, x1: feat.dock.x1, y0: feat.dock.wallY, y1: feat.dock.outY });
+  const inFoot = (x, y, rad) => [...blocks, ...extraFeet].some(b => x > b.x0 - rad - M(0.55) && x < b.x1 + rad + M(0.55) && y > b.y0 - rad - M(0.55) && y < b.y1 + rad + M(0.55));
   const inWalk = (x, y, cr) => x > x1 - M(1) && Math.abs(y - doorU) < M(2) + M(cr) + M(0.9);
   for (let i = 0; i < nT; i++){
     const c = cand[i % cand.length];
     const front = c[0] > lotD * 0.5;                                   // big shade trees only in the BACK corners
     const sp = TREE_SPECIES[front ? Math.floor(r() * 2) : Math.floor(r() * 3)];
     const h = r2(rRange(r, sp.h[0], sp.h[1])), cr = rRange(r, sp.r[0], sp.r[1]);
-    const x = clamp(c[0] + rRange(r, -3, 3), M(cr) + 2, lotD - M(cr) - 2), y = clamp(c[1] + rRange(r, -3, 3), M(cr) + 2, lotW - M(cr) - 2);
-    if (inFoot(x, y) || inWalk(x, y, cr)) continue;
-    treeSpots.push({ x, y, h, r: cr, col: rPick(r, sp.col) });
+    const rad = M(cr);
+    const x = clamp(c[0] + rRange(r, -3, 3), rad + 2, lotD - rad - 2), y = clamp(c[1] + rRange(r, -3, 3), rad + 2, lotW - rad - 2);
+    if (inFoot(x, y, rad) || inWalk(x, y, cr)) continue;
+    treeSpots.push({ x, y, h, r: cr, col: rPick(r, sp.col), hitsRoof: inFoot(x, y, rad * 0.9) });
   }
 
   // foundation shrubs along the front facade + an optional low boundary hedge — BOTH kept clear of the entrance
@@ -1386,12 +1494,44 @@ function buildCivic(seed, typeKey){
   if (feat.hoseTower) maxZ = Math.max(maxZ, feat.hoseTower.top + M(1.2));
   if (feat.cupola) maxZ = Math.max(maxZ, feat.cupola.baseZ + M(7.2));
   if (feat.entryBay) maxZ = Math.max(maxZ, feat.entryBay.top + M(0.6));
+  if (feat.narthex) maxZ = Math.max(maxZ, feat.narthex.zWall + feat.narthex.rise + M(0.4));
   for (const t of treeSpots) maxZ = Math.max(maxZ, GZ + M(t.h));
   if (feat.flag) maxZ = Math.max(maxZ, feat.flag.top);
   if (feat.portico && feat.portico.pedi) maxZ = Math.max(maxZ, feat.portico.colTop + feat.portico.entH + feat.portico.half * 0.5);
   model.maxZ = maxZ + M(0.5);
+  model.audit = auditCivic(model);
   model.parts = buildParts(model);
   return model;
+}
+function auditCivic(model){
+  const v = [], blocks = model.blocks, door = model.feat.doorU, walkHalf = M(2), over = M(0.7);
+  if ((model.roofCheck && model.roofCheck.intersections) > 0) v.push('roof-intersect');
+  if (eaveIntrudes(blocks) > 0) v.push('wing-eave');
+  const hit = (x, y, rad) => blocks.some(b => x > b.x0 - over - rad && x < b.x1 + over + rad && y > b.y0 - over - rad && y < b.y1 + over + rad);
+  if ((model.treeSpots || []).some(t => t.hitsRoof || hit(t.x, t.y, M(t.r) * 0.85))) v.push('tree-roof');
+  if ((model.plantings || []).some(p => Math.abs(p.y - door) < walkHalf + M(p.r) && p.x > model.mainBox.x1 - M(0.3))) v.push('planting-entry');
+  const fence = model.feat.fence;
+  if (fence && fence.present && fence.segs.some(([a, b]) => !(b < door - walkHalf || a > door + walkHalf))) v.push('fence-entry');
+  const face = model.feat.narthex ? model.feat.narthex.x1 : model.mainBox.x1;
+  if (!(face > 0 && face < model.lotD)) v.push('walk-door');
+  const pal = model.pal;
+  const nightFull = hex => mix(mix(hex, '#000000', 0.46), '#2b3442', 0.14);
+  const minGap = (a, b, c) => Math.min(Math.abs(a - b), Math.abs(a - c), Math.abs(b - c));
+  const contrast = {
+    day: minGap(luma(pal.wall), luma(pal.trim), luma(pal.roof)),
+    night: minGap(luma(nightFull(pal.wall)), luma(nightFull(pal.trim)), luma(nightFull(pal.roof))),
+  };
+  if (contrast.day < 0.12) v.push('contrast-day');
+  if (contrast.night < 0.06) v.push('contrast-night');
+  if (model.feat.tower && model.feat.tower.baseZ > GZ + 0.2) v.push('floating-tower');
+  if (model.feat.narthex && model.feat.narthex.x0 > model.mainBox.x1 + 0.3) v.push('floating-entry');
+  if (model.typeKey === 'church'){
+    const b = blocks[0];
+    if ((b.y1 - b.y0) + M(0.2) >= (b.x1 - b.x0)) v.push('church-long-front');
+    if (!model.feat.narthex) v.push('church-entry');
+  }
+  if (model.feat.flag && model.feat.flag.onRoof) v.push('flag-roof');
+  return { violations: v, contrast: { day: r2(contrast.day), night: r2(contrast.night) }, wingEaves: eaveIntrudes(blocks), walk: true };
 }
 
 /* ---------- plan windows: real metric sills/heads, one row per storey ---------- */
@@ -1484,7 +1624,25 @@ function buildParts(model){
     },
     windows, rooms: model.rooms, shadowMode: 'multiply-green',
     roofCheck: model.roofCheck,
+    checks: model.audit || null,
   };
+}
+
+/* ---------- church west portal: a projecting narthex on the SHORT gable, roof dying into that wall ---------- */
+function drawNarthex(N){
+  const ref = [(N.x0 + N.x1) / 2, N.doorU, N.zWall];
+  let s = box(N.x0, N.y0, GZ, N.x1, N.y1, N.zWall, CUR.wall, tone, 1.15);
+  const ym = N.doorU, zp = N.zWall + N.rise;
+  s += poly3([[N.x0, N.y0, N.zWall], [N.x1, N.y0, N.zWall], [N.x1, ym, zp], [N.x0, ym, zp]], CUR.roof, 1.1, ref);
+  s += poly3([[N.x0, N.y1, N.zWall], [N.x1, N.y1, N.zWall], [N.x1, ym, zp], [N.x0, ym, zp]], CUR.roof, 1.1, ref);
+  s += poly3([[N.x1, N.y0, N.zWall], [N.x1, N.y1, N.zWall], [N.x1, ym, zp]], CUR.wall, 1.0, ref);
+  s += poly3([[N.x1, N.y0, N.zWall], [N.x1, N.y1, N.zWall], [N.x1, N.y1, N.zWall - M(0.16)], [N.x1, N.y0, N.zWall - M(0.16)]], cmat(mix(CUR.roof.d, '#000000', 0.12)), 0.7, ref);
+  s += fill(pd(on(PX(N.x0 + 0.04), [[N.y0, N.zWall], [ym, zp], [N.y1, N.zWall]])), nightHex('#d9d4c8'));
+  s += ink(pd([[N.x0, N.y0, N.zWall], [N.x0, ym, zp], [N.x0, N.y1, N.zWall]], false), 0.7);
+  s += steps(ym, (N.y1 - N.y0) * 0.38, N.x1, 4, GZ + M(0.45));
+  s += entryDoor(ym, GZ + M(0.32), N.x1, true);
+  s += sconce(ym - M(1.35), GZ + M(2.4), N.x1) + sconce(ym + M(1.35), GZ + M(2.4), N.x1);
+  return s;
 }
 
 /* ============================================================
@@ -1502,9 +1660,10 @@ function drawCivic(model){
   s += board(0, 0, model.lotD, model.lotW, GZ, 6, lawn);
   const clip = boardTop(0, 0, model.lotD, model.lotW, GZ, 6);
   // front walk/plaza
-  const pcy = feat.doorU, walkCol = NIGHTAMT > 0.4 ? '#4a463c' : '#cfc3a4';
-  s += fill(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 1, pcy - M(2), b0.x1 - M(1), pcy + M(2)))), walkCol);
-  s += ink(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 1, pcy - M(2), b0.x1 - M(1), pcy + M(2)))), 0.5);
+  const pcy = feat.doorU, walkCol = nightHex('#cfc3a4');
+  const walkX = feat.narthex ? feat.narthex.x1 : b0.x1;
+  s += fill(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 1, pcy - M(2), walkX, pcy + M(2)))), walkCol);
+  s += ink(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 1, pcy - M(2), walkX, pcy + M(2)))), 0.5);
 
   const treeSpots = model.treeSpots;
 
@@ -1535,7 +1694,8 @@ function drawCivic(model){
   if (model.entry !== 'bays'){
     const dz = GZ + M(model.foundationM);
     let ev;
-    if (feat.entryBay){ ev = schoolEntryBay(feat.entryBay); }
+    if (feat.narthex){ ev = drawNarthex(feat.narthex); }
+    else if (feat.entryBay){ ev = schoolEntryBay(feat.entryBay); }
     else if (feat.modernEntry){ ev = drawModernEntry(feat.modernEntry); }
     else {
       ev = steps(feat.doorU, M(1.8), b0.x1, 4, dz + 0.4);
@@ -1551,18 +1711,21 @@ function drawCivic(model){
   }
   if (feat.cupola) bparts.push({ at: [feat.cupola.cx, feat.cupola.cy, feat.cupola.baseZ + M(5)], svg: cupola(feat.cupola) });
   // accessible ramp + handrails, and the carved name plate + dated cornerstone (every civic building)
-  if (feat.ramp) bparts.push({ at: [b0.x1 + M(2), feat.ramp.cu + M(3), GZ + M(0.5)], svg: entryRamp(feat.ramp.cu, b0.x1, feat.ramp.deckZ) });
+  if (feat.ramp) bparts.push({ at: [(feat.ramp.xFace || b0.x1) + M(2), feat.ramp.cu + M(3), GZ + M(0.5)], svg: entryRamp(feat.ramp.cu, feat.ramp.xFace || b0.x1, feat.ramp.deckZ) });
   bparts.push({ at: [b0.x1, feat.doorU, GZ + M(3)], svg: plaques(model) });
 
   const buildingSvg = byDepth(bparts);
-  // only front-yard trees are drawn AFTER the building; side/back trees go before it (occluded), so none lands on a roof
-  const inFront = t => t.x > b0.x1 + M(0.5);
-  s += byDepth(treeSpots.filter(t => !inFront(t)).map(treePart));
+  // a tree or flag is drawn after the building only when its whole canopy sits in front of every roof
+  const frontX = Math.max(...model.blocks.map(b => b.x1), feat.narthex ? feat.narthex.x1 : 0);
+  const inFront = t => (t.x - M(t.r)) > frontX + M(0.25);
+  const before = treeSpots.filter(t => !inFront(t)).map(treePart);
+  if (feat.flag && feat.flag.x < frontX + M(0.8)) before.push(flagPart(feat.flag));
+  s += byDepth(before);
   s += `<g filter="url(#${CIVICINK_ID})">${buildingSvg}</g>`;
 
   // flag + book-return + foundation shrubs + boundary hedge + front-yard trees as separate depth-sorted parts
   const loose = [];
-  if (feat.flag) loose.push(flagPart(feat.flag));
+  if (feat.flag && feat.flag.x >= frontX + M(0.8)) loose.push(flagPart(feat.flag));
   if (feat.bookReturn) loose.push(bookReturnPart(feat.bookReturn));
   for (const p of model.plantings) loose.push(shrubPart(p));
   if (feat.fence.present) loose.push(hedgePart(feat.fence));
@@ -1620,7 +1783,7 @@ const CSS = `
   @media (max-width:1100px){.grid{grid-template-columns:repeat(2,1fr)}}
   @media (max-width:720px){.grid{grid-template-columns:1fr}input[type=range]{width:160px}}`;
 
-let seeds = [], types = TYPES.slice(), wobVal = 2.4;
+let seeds = [], types = TYPES.slice(), wobVal = 2.4, cardN = 6, AUDIT = false;
 const FRAME_K = [1, 1, 1, 1, 1, 1];
 function randSeed(){ return (Math.floor(Math.random() * 0xFFFFFFFF)) >>> 0; }
 
@@ -1644,7 +1807,21 @@ function renderCard(i){
   card.dataset.parts = JSON.stringify(model.parts);
   const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
 }
-function renderAll(){ setTime(TIMEH); applySky(); for (let i = 0; i < 6; i++) renderCard(i); }
+function publishAudit(){
+  let nan = 0;
+  document.querySelectorAll('svg *').forEach(el => { for (const a of [...el.attributes]) if (/NaN|Infinity/.test(a.value)) nan++; });
+  const rows = [];
+  document.querySelectorAll('.card').forEach(c => {
+    let parts = {};
+    try { parts = JSON.parse(c.dataset.parts || '{}'); } catch (e) { /* keep empty */ }
+    const checks = parts.checks || {};
+    rows.push({ seed: (c.querySelector('.seed') || {}).textContent || '', style: parts.style, violations: checks.violations || ['missing-checks'] });
+  });
+  const bad = rows.filter(r => r.violations.length);
+  document.documentElement.dataset.audit = JSON.stringify({ n: rows.length, nan, bad: bad.length, sample: bad.slice(0, 8) });
+  document.documentElement.dataset.ready = '1';
+}
+function renderAll(){ setTime(TIMEH); applySky(); for (let i = 0; i < cardN; i++) renderCard(i); if (AUDIT) publishAudit(); }
 function applySky(){
   const [top, bot] = skyAt(TIMEH);
   document.body.style.background = `linear-gradient(${top}, ${bot})`;
@@ -1665,26 +1842,28 @@ function boot(){
     <div class="grid" id="grid"></div>
     <footer class="made"><a href="https://april-zhu.com/colorfigures" target="_blank" rel="noopener">Made with Colorfigures ↗</a></footer>`;
   const grid = document.getElementById('grid');
-  for (let i = 0; i < 6; i++){
+  const tv = document.getElementById('timev');
+  window.CIVIC_RULES = CIVIC_RULES;
+  // URL params: ?seeds=a,b,c,d,e,f &time=HH[.MM] &type=library|church|school|post|fire|town &audit=1
+  const q = new URLSearchParams(location.search);
+  AUDIT = q.get('audit') === '1';
+  const typeAlias = { 'post-office': 'post', postoffice: 'post', 'fire-station': 'fire', firestation: 'fire', 'town-hall': 'town', townhall: 'town' };
+  if (q.has('time')){ let t = q.get('time'); if (/^\d{3,4}$/.test(t)) t = parseInt(t.slice(0, t.length - 2), 10) + parseInt(t.slice(-2), 10) / 60; else t = parseFloat(t); TIMEH = clamp(t, 5, 23); document.getElementById('time').value = TIMEH; }
+  if (q.has('wb')){ wobVal = Math.max(0, +q.get('wb') || 0); document.getElementById('wb').value = wobVal; }
+  if (q.has('seeds')){ seeds = q.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); }
+  if (AUDIT && seeds.length) cardN = seeds.length;
+  if (q.has('type')){ let tk = q.get('type').toLowerCase(); tk = typeAlias[tk] || tk; if (CIVIC_RULES[tk]) types = Array.from({ length: cardN }, () => tk); }
+  else if (cardN !== 6){ types = Array.from({ length: cardN }, (_, i) => TYPES[i % TYPES.length]); }
+  while (seeds.length < cardN) seeds.push(randSeed());
+  for (let i = 0; i < cardN; i++){
     const d = document.createElement('div'); d.className = 'card'; d.id = 'h' + i;
     d.innerHTML = `<div class="wrap"></div><div class="meta"><span class="type"></span><button data-i="${i}">Reroll</button><span class="seed"></span></div>`;
     grid.appendChild(d);
     d.querySelector('button').onclick = () => { seeds[i] = randSeed(); renderCard(i); };
   }
-  document.getElementById('all').onclick = () => { for (let i = 0; i < 6; i++) seeds[i] = randSeed(); renderAll(); };
-  const tv = document.getElementById('timev');
+  document.getElementById('all').onclick = () => { for (let i = 0; i < cardN; i++) seeds[i] = randSeed(); renderAll(); };
   document.getElementById('time').oninput = e => { TIMEH = +e.target.value; tv.textContent = fmtTime(TIMEH); setTime(TIMEH); applySky(); renderAll(); };
-  document.getElementById('wb').oninput = e => { wobVal = +e.target.value; for (let n = 0; n < 6; n++){ const w = document.getElementById('wob' + n); if (w) w.setAttribute('scale', (wobVal * FRAME_K[n]).toFixed(2)); } };
-
-  window.CIVIC_RULES = CIVIC_RULES;
-  // URL params: ?seeds=a,b,c,d,e,f &time=HH[.MM] &type=library|church|school|post|fire|town
-  const q = new URLSearchParams(location.search);
-  const typeAlias = { 'post-office': 'post', postoffice: 'post', 'fire-station': 'fire', firestation: 'fire', 'town-hall': 'town', townhall: 'town' };
-  if (q.has('type')){ let tk = q.get('type').toLowerCase(); tk = typeAlias[tk] || tk; if (CIVIC_RULES[tk]) types = [tk, tk, tk, tk, tk, tk]; }
-  if (q.has('time')){ let t = q.get('time'); if (/^\d{3,4}$/.test(t)) t = parseInt(t.slice(0, t.length - 2), 10) + parseInt(t.slice(-2), 10) / 60; else t = parseFloat(t); TIMEH = clamp(t, 5, 23); document.getElementById('time').value = TIMEH; }
-  if (q.has('wb')){ wobVal = Math.max(0, +q.get('wb') || 0); document.getElementById('wb').value = wobVal; }
-  if (q.has('seeds')){ seeds = q.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); }
-  while (seeds.length < 6) seeds.push(randSeed());
+  document.getElementById('wb').oninput = e => { wobVal = +e.target.value; for (let n = 0; n < cardN; n++){ const w = document.getElementById('wob' + n); if (w) w.setAttribute('scale', (wobVal * FRAME_K[n]).toFixed(2)); } };
   tv.textContent = fmtTime(TIMEH);
   renderAll();
 }
