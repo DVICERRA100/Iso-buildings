@@ -1,0 +1,27 @@
+--- BRIEF ---
+The rules haven't changed. Everything is deterministic and comes from code, with only seeded choices and nothing placed by hand. Build on the Colorfigures core.js, iso-figure and ISO-GLOW base. Don't write tests, audits or seed sweeps. The composition lock still applies: no framing, camera or layout changes, and nothing already on the page moves. The one exception is item 7, the new log cabin style, which is a new lot.
+
+1. Performance. Dean says the pages feel slow and unresponsive. Right now every 16 ms tick rebuilds the whole SVG for every lot with innerHTML, runs the inkScale regex, and re-applies the full-scene #hand turbulence and displacement filter and the blurred glow filters. Fix it this way:
+- Render the static building and lot art once per reroll and only redraw it when the season, time or seed changes.
+- Put the moving parts (precipitation, smoke, leaves, cloud shadows, sway, events) in a separate light layer that moves with transforms.
+- Cache the wobble filter output, or apply it only to the static layer.
+- Use requestAnimationFrame instead of setTimeout, and pause offscreen lots and hidden tabs.
+- Throttle the slider so it redraws at most once per frame.
+The page must look exactly the same as now.
+
+2. Season control per lot. Each lot keeps its own season, rerolling doesn't reset it, and the page-level control can still set all lots at once.
+
+3. Snow drifts. They currently read as white ramps. Make them lumpy mounds with an uneven top, a lip curling away from the wind and shading on the side away from the sun. Put them only on the downwind side of walls, fences and steps, and leave clear gaps at doors and paths.
+
+4. Icicles placed by rule. They hang only from eaves where meltwater would drip, never from gable rakes or anything hidden behind a wall. Make them longer and clustered so they read at page size.
+
+5. Coastal trees. Don't add new beach variants. Coastal lots use only plants that grow at the beach: scrub pine, live oak, palmetto, wax myrtle and dune grass. No inland maples and no broom-shaped bare trees. Keep the size and shape believable for the lot, and change them by season in ways that make sense for each plant. Fix them in place, without moving them.
+
+6. Small props. Snowmen, birds, sprinklers and open windows should be larger or have clearer outlines so they read at page size.
+
+7. Add a log cabin house style built from variation parts: stacked logs with notched, overlapping corners, a stone chimney, a deep porch with log posts, and a steep gable roof with an optional dormer. Give it conifers, a woodpile and a split-rail fence. Winter should bring heavy roof snow and chimney smoke. Add it as a new lot without moving the existing ones.
+
+8. The grow-in and occasional events. Make them visible in the time-lapse play mode.
+
+Render shots to houses/r12 and civic/r12 using the round 9 seeds. Make a day shot for each season and a winter night shot, plus one shot of a log cabin. Update AGENTS.md with every decision, then commit and push.
+--- END ---

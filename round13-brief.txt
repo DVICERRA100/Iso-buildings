@@ -1,0 +1,9 @@
+Round 13 brief (build as generator rules, not one-off patches):
+1. Depth and visibility. Every prop, particle and seasonal piece goes through iso-figure draw order. Anything hidden behind a roof or wall gets culled. Fixes icicles at back of roof, sprinkler spray over the Prairie roof (sprinkler.png), leaves blowing over buildings.
+2. One seeded open-ground placement pass for sprinklers, freestanding ground snow piles (new), puddles and seasonal props. Off footprints, driveways and each other.
+3. Shared seeded irregular-blob shape from core.js, used for snow mounds (remove visible grid), puddles (irregular edges, no ovals), leaf piles.
+4. Roof grammar. Each style gets a list of allowed roof forms and attachments. No barrel/arched inserts inside hip roofs (roof.png shows cream curved panel cutting through a hip roof). Gables meet main roof at proper valleys. Flat roofs get a parapet and lumpy snow mounds in winter.
+5. Seasonal changes on buildings, houses and civic: fall leaves on roofs and gutters, spring flower boxes, summer awnings and open windows, winter snow. Same visibility rules.
+6. Structural variety on every reroll. Log cabin currently only one variant: vary footprint, roof pitch, porch, chimney side, dormer (regularly), lean-to or wing, log tone. Lift its conifer height cap to believable heights. Check every other style for the same lock.
+7. Night glow from ISO-GLOW reflects on snow and puddles.
+Performance: steady 60 fps in Play, instant sliders and reroll, no visual change. Rasterize each lot's static layer once per time/season change and draw as bitmap; bake #hand wobble filter into that cached layer; pre-render glow as sprites not live blur; rain/snow/leaves on a canvas overlay; animate moving props via transforms with no markup rebuild; seasonal props grow continuously, not in 0.33h steps; reuse repeated shapes with <defs>/<use>; reroll regenerates only that lot; scale particle counts down on slow frames.

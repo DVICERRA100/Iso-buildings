@@ -1,0 +1,38 @@
+--- BRIEF ---
+Dean says the current work is really good, just a little lifeless. Build on what's there and don't change the approach.
+
+The generation rules haven't changed, and you need to keep them. Everything is deterministic and comes from code. The only randomness allowed is seeded choices, nothing is placed by hand, and everything is built from Colorfigures core.js primitives, iso-figure draw order and ISO-GLOW. Build every rule into the generator as a constraint. Don't write tests, audits or seed sweeps, because Dean reviews visually. Day and night use the same seed.
+
+New features:
+1. Season toggle. Replace the random season on reroll with a control that cycles through the four seasons, using the same interaction as the time-of-day control. Every lot can render every season and keeps its own season, so a reroll doesn't reset it. Allowed page controls are now time of day, season, play, wobble and reroll. Record this in AGENTS.md.
+2. Winter liveliness. Add snow drifts against walls and fences, shoveled snow piles, a snowman, icicles big enough to read along the eaves, and snow angels. Seed the placement and respect the lot rules. Build them in slowly as time passes, and have small animations trigger every now and then: snow sliding off a roof, a clump falling from a branch, a flurry passing through.
+3. Give fall, spring and summer the same prop density and interactivity. For fall, use leaf piles, leaves blowing across the lot, pumpkins and a rake. For spring, use blossoms, puddles, flowers coming up and birds. For summer, use full canopy, sprinkler spray, open windows and fireflies only if they stay subtle. Each season should feel built in, not bolted on.
+
+Round 10 fixes:
+- Make the rain lighter and clip it to the lot, so the haze no longer shows the card edges.
+- Make civic snow cover every roof and wing, not just the main roofs.
+- Make the fire station lamp read clearly at night.
+- Make fog, overcast and autumn actually render.
+- Make the weather follow the season naturally, with no screenshot-only overrides.
+- Use core.js ui.animate if you can reach it, and otherwise keep the current pattern.
+
+Carried-over fixes from rounds 8 to 10. Confirm each one holds on rerolls:
+- Porch beam height follows the column tops, so columns meet the overhang.
+- Spanish half walls never draw in front of the main wall.
+- Queen Anne and Victorian round turrets are full height from the ground and never float.
+- Coastal stairs have open stringers and treads, not a solid ramp.
+- Coastal houses have pilings under every raised part, sit on sand dunes and use coastal plants.
+- The bare tree on the coastal lot shouldn't look like a broom.
+- The Craftsman porch roof doesn't cut into the main wall, and the Craftsman landing is well formed.
+- No leftover line from roof construction, and the Cape ledger doesn't show through.
+- Trees vary in size and species and don't crowd the house (fix the shape and size in place only, per the lock).
+- Hedges never draw behind walls.
+- Windows don't stick out wrongly.
+- Tudor chimneys are stout and attached, with height tied to the ridge.
+- Shotgun houses face the street lengthwise, never turned sideways.
+- Winter lawns aren't bright green.
+
+Render shots for houses/r11 and civic/r11 using the round 9 seeds, not placeholders: houses 2,a,1d,1,29,e,2c,59,d,c,17,3c and civic 5,1,1,1,2,3. Make a day shot at 10:00 and a night shot at 21:30 for winter, and one day shot each for the other seasons. Update AGENTS.md with every decision, then commit and push to round-7.
+--- END ---
+
+HARD CONSTRAINT for round 11: framing and composition must not change at all. The round is only about adding liveliness and interactivity. Don't shift the layout, change the camera or perspective, or move any house, civic building, road or tree. Everything new has to sit on top of the existing composition: the season toggle, the seasonal props, drifts, the snowman, icicles, snow angels, and the fall and spring props. The carried-over tree item now means fixing the shape and size of the existing trees in place, not moving them or adding new ones.

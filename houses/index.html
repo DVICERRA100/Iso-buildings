@@ -50,6 +50,11 @@ const arcUV  = (cu,cv,r,a0,a1,n=7) => { const o=[]; for (let i=0;i<=n;i++){ cons
 const rrUV   = (u0,v0,u1,v1,r,n=7) => r <= 0 ? rectUV(u0,v0,u1,v1) : [...arcUV(u1-r,v0+r,r,-90,0,n), ...arcUV(u1-r,v1-r,r,0,90,n), ...arcUV(u0+r,v1-r,r,90,180,n), ...arcUV(u0+r,v0+r,r,180,270,n)];
 const rectUV = (u0,v0,u1,v1) => [[u0,v0],[u1,v0],[u1,v1],[u0,v1]];
 const ellUV  = (cu,cv,ru,rv,n=24) => Array.from({length:n}, (_,i) => { const a=i/n*2*Math.PI; return [cu+ru*Math.cos(a), cv+rv*Math.sin(a)]; });
+// a seeded irregular closed blob (smooth lumpy outline, no visible grid or oval) — shared by snow mounds, puddles,
+// leaf piles. Radius wobbles with a few harmonics phased by `seed`, so it is deterministic and always closes.
+const blobUV = (cu,cv,ru,rv,seed=0,n=18) => Array.from({length:n}, (_,i) => { const a=i/n*2*Math.PI;
+  const k = 1 + 0.22*Math.sin(a*2 + seed*1.3) + 0.14*Math.sin(a*3 - seed*2.1 + 1.7) + 0.08*Math.sin(a*5 + seed*0.7 + 4.1);
+  return [cu+ru*k*Math.cos(a), cv+rv*k*Math.sin(a)]; });
 const PX = x => ([u,v]) => [x,u,v];      // front-facing plane x = const   (u = y, v = z)
 const PY = y => ([u,v]) => [u,y,v];      // side plane y = const           (u = x, v = z)
 const PZ = z => ([u,v]) => [u,v,z];      // horizontal plane z = const     (u = x, v = y)
@@ -183,6 +188,25 @@ function tag(p3, dx, dy, text, on=false){
     + `<text x="${f(cx)}" y="${f(cy+fs*.36)}" font-size="${f(fs)}" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-weight="800" letter-spacing=".04em" fill="${INK}">${text}</text></g>`;
 }
 const clipTo = (pts3, inner) => { const id = 'k' + (++_clipN); return `<clipPath id="${id}"><path d="${pd(pts3)}"/></clipPath><g clip-path="url(#${id})">${inner}</g>`; };
+// ---- iso-figure draw order for the moving layer (round 13 item 1) ----
+// `occluderOf` returns the building (+turret) screen silhouette as evenodd subpaths, plus the depth of its nearest
+// ground corner. A moving element nearer than that is in front of the whole mass (never masked); anything farther
+// is drawn through `occludeBehind`, which clips out the silhouette so the mass hides the part behind it.
+function occluderOf(model){
+  const subs = []; let dF = -1e30;
+  for (const b of model.blocks){ const p = [];
+    for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]){ p.push(P(x, y, b.z0)); p.push(P(x, y, b.z1)); dF = Math.max(dF, depthOf([x, y, GZ])); }
+    p.push(P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, roofPeak(b)));
+    if (p.length >= 3) subs.push(sp(hull(p)));
+  }
+  if (model.turret){ const t = turretGeom(model), p = []; for (let k = 0; k < 10; k++){ const a = k / 10 * Math.PI * 2; p.push(P(t.cx + Math.cos(a) * t.r, t.cy + Math.sin(a) * t.r, GZ)); } p.push(P(t.cx, t.cy, model.maxZ)); if (p.length >= 3) subs.push(sp(hull(p))); }
+  return { hole: subs.join(''), dF };
+}
+const occludeBehind = (hole, inner) => { if (!hole || !inner) return inner; const id = 'oc' + (++_clipN);
+  return `<clipPath id="${id}"><path clip-rule="evenodd" d="M-90000 -90000H90000V90000H-90000Z${hole}"/></clipPath><g clip-path="url(#${id})">${inner}</g>`; };
+// depth-sort the moving parts and mask each one that sits behind the building mass
+const byDepthOcc = (parts, occ) => parts.filter(Boolean).sort((p, q) => depthOf(p.at) - depthOf(q.at))
+  .map(p => depthOf(p.at) < occ.dF ? occludeBehind(occ.hole, p.svg) : p.svg).join('');
 
 /* ---------- constant on-screen line weight ----------
    Stroke widths are written in model units, and each figure is zoomed to fill the frame, so a small
@@ -1606,82 +1630,58 @@ function layoutSite(model){
     const y1 = Math.min(model.lotW - M(0.35), y0 + M(1.25));
     if (y1 - y0 > M(0.7)) model.woodpile = { x: px, y0, y1 };
   }
-  // ---- winter props (placed here, deterministic from the seed; DRAWN only when snow lies). Placing
-  // them in the model keeps them stable across the season toggle and never disturbs the summer
-  // composition (dedicated rng, existing tree/hedge/walk placement untouched). All lot rules reused. ----
-  model.snowman = null; model.snowAngels = [];
-  {
-    const srng = mulberry32((model.seed ^ 0x5e77a0) >>> 0);
-    const openSpot = (x, y, clear) =>
-      x > M(0.7) && x < model.lotD - M(0.7) && y > M(0.7) && y < model.lotW - M(0.7)
-      && masses.every(m => distRect(x, y, m) > clear)
-      && distRect(x, y, model.walk) > clear * 0.8
-      && (!model.drive || distRect(x, y, model.drive) > clear * 0.8)
-      && (model.treeSpots || []).every(t => Math.hypot(x - t.x, y - t.y) > t.rad + clear * 0.6)
-      && (model.shrubs || []).every(s => Math.hypot(x - s.x, y - s.y) > s.r + clear * 0.5)
-      && !crownHits(x, y, 1.9, M(0.6));
-    const taken = [];
-    const freeOf = (x, y, d) => taken.every(t => Math.hypot(x - t[0], y - t[1]) > d);
-    const cands = [
-      [Math.min(model.lotD - M(1.4), outer + M(2.1)), model.walk.y0 - M(2.1)],
-      [Math.min(model.lotD - M(1.4), outer + M(2.1)), model.walk.y1 + M(2.1)],
-      [model.lotD - M(1.7), model.walk.y0 - M(1.5)],
-      [model.lotD - M(1.7), model.walk.y1 + M(1.5)],
-      [Math.min(model.lotD - M(1.5), outer + M(1.3)), M(1.7)],
-      [Math.min(model.lotD - M(1.5), outer + M(1.3)), model.lotW - M(1.7)],
-    ];
-    for (let i = cands.length - 1; i > 0; i--){ const j = Math.floor(srng() * (i + 1)); const t = cands[i]; cands[i] = cands[j]; cands[j] = t; }
-    if (srng() < 0.82){                                       // most winter lots get a snowman
-      for (const [cx, cy] of cands){
-        const x = cx + rRange(srng, -M(0.25), M(0.25)), y = cy + rRange(srng, -M(0.25), M(0.25));
-        if (openSpot(x, y, M(1.0)) && freeOf(x, y, M(1.7))){
-          model.snowman = { x, y, h: M(rRange(srng, 1.55, 1.9)) }; taken.push([x, y]); break;
-        }
-      }
-    }
-    const nAng = 1 + (srng() < 0.5 ? 1 : 0);
-    for (const [cx, cy] of cands){
-      if (model.snowAngels.length >= nAng) break;
-      const x = cx + rRange(srng, -M(0.4), M(0.4)), y = cy + rRange(srng, -M(0.4), M(0.4));
-      if (openSpot(x, y, M(1.1)) && freeOf(x, y, M(1.8)))
-        { model.snowAngels.push({ x, y, ang: rRange(srng, 0, 360) }); taken.push([x, y]); }
-    }
-  }
-  // ---- autumn / spring / summer props (deterministic; drawn only in-season; dedicated rng, composition safe) ----
+  // ---- ONE seeded open-ground placement pass (round 13 item 2) ----
+  // Picks a pool of open-ground spots clear of footprints, the drive, the walk, trees, shrubs AND each other, then
+  // hands them to the seasonal props — the snowman, NEW freestanding snow piles, snow angels, leaf piles, puddles,
+  // birds, the sprinkler and fireflies. One rng keeps the whole lot deterministic; only props move (composition
+  // safe — the building, trees, walk, drive and fences use the earlier rngs and are untouched). Pumpkins (by the
+  // steps) and bed flowers (against the foundation) stay tied to the building, not open ground.
+  model.snowman = null; model.snowAngels = []; model.snowPiles = [];
   model.leafPiles = []; model.pumpkins = []; model.puddlesP = []; model.flowerBeds = []; model.birds = []; model.sprinklers = []; model.fireflies = [];
   {
     const prng = mulberry32((model.seed ^ 0x5eac07) >>> 0);
     const openSpot = (x, y, clear) =>
       x > M(0.8) && x < model.lotD - M(0.8) && y > M(0.8) && y < model.lotW - M(0.8)
       && masses.every(m => distRect(x, y, m) > clear)
-      && distRect(x, y, model.walk) > clear * 0.7
-      && (!model.drive || distRect(x, y, model.drive) > clear * 0.7)
+      && distRect(x, y, model.walk) > clear * 0.72
+      && (!model.drive || distRect(x, y, model.drive) > clear * 0.72)
       && (model.treeSpots || []).every(t => Math.hypot(x - t.x, y - t.y) > t.rad + clear * 0.5)
       && (model.shrubs || []).every(s => Math.hypot(x - s.x, y - s.y) > s.r + clear * 0.4)
-      && !crownHits(x, y, 1.2, M(0.4));
+      && !crownHits(x, y, 1.7, M(0.5));
     const spots = [];
-    const lawnSpots = (want, clear) => { const out = [];
-      for (let k = 0; k < want * 8 && out.length < want; k++){ const x = rRange(prng, M(0.9), model.lotD - M(0.9)), y = rRange(prng, M(0.9), model.lotW - M(0.9));
-        if (openSpot(x, y, clear) && out.every(p => Math.hypot(p.x - x, p.y - y) > clear * 1.6) && spots.every(p => Math.hypot(p.x - x, p.y - y) > clear)) out.push({ x, y }); }
-      out.forEach(p => spots.push(p)); return out; };
-    // autumn: leaf piles (2-3, rake on the first); pumpkins flanking the steps
-    lawnSpots(2 + (prng() < 0.6 ? 1 : 0), M(1.0)).forEach((p, i) => model.leafPiles.push({ x: p.x, y: p.y, r: M(0.55 + prng() * 0.3), rake: i === 0 }));
+    const pick = (want, clear, spread) => { const out = [];
+      for (let k = 0; k < want * 12 && out.length < want; k++){
+        const x = rRange(prng, M(0.9), model.lotD - M(0.9)), y = rRange(prng, M(0.9), model.lotW - M(0.9));
+        if (openSpot(x, y, clear) && spots.every(p => Math.hypot(p.x - x, p.y - y) > (spread || clear))){ const s = { x, y }; spots.push(s); out.push(s); } }
+      return out; };
+    const big = pick(1, M(1.45), M(2.2));      // sprinkler / snowman (needs room for the spray + the figure)
+    const mid = pick(4, M(0.95), M(1.6));      // snow mounds / leaf piles / puddles — re-used across the seasons
+    const sml = pick(3, M(0.7), M(1.1));       // snow angels / birds
+    const feat = big[0] || mid[0] || null;
+    // winter
+    if (feat && prng() < 0.85) model.snowman = { x: feat.x, y: feat.y, h: M(rRange(prng, 1.6, 2.0)) };
+    mid.slice(0, 2 + (prng() < 0.6 ? 1 : 0)).forEach(p => model.snowPiles.push({ x: p.x, y: p.y, r: M(rRange(prng, 0.55, 0.92)) }));
+    sml.slice(0, 1 + (prng() < 0.5 ? 1 : 0)).forEach(p => model.snowAngels.push({ x: p.x, y: p.y, ang: rRange(prng, 0, 360) }));
+    // autumn
+    mid.slice(0, 2 + (prng() < 0.6 ? 1 : 0)).forEach((p, i) => model.leafPiles.push({ x: p.x, y: p.y, r: M(0.55 + prng() * 0.3), rake: i === 0 }));
+    // spring
+    mid.slice(0, 2 + (prng() < 0.5 ? 1 : 0)).forEach(p => model.puddlesP.push({ x: p.x, y: p.y, rx: M(0.5 + prng() * 0.55), ry: M(0.3 + prng() * 0.3) }));
+    sml.slice(0, 1 + (prng() < 0.5 ? 1 : 0)).forEach(p => model.birds.push({ x: p.x, y: p.y, phase: prng(), col: prng() < 0.5 ? '#8a5a3c' : '#5a6b7a' }));
+    // summer
+    if (feat) model.sprinklers.push({ x: feat.x, y: feat.y, phase: prng() * 6.28 });
+    for (let k = 0; k < 4 + Math.floor(prng() * 3); k++) model.fireflies.push({ x: rRange(prng, M(1), model.lotD - M(1)), y: rRange(prng, M(1), model.lotW - M(1)), phase: prng() });   // fireflies float above the lawn
+    // pumpkins flanking the steps (tied to the entry, not open ground)
     { const base = model.stepBox ? model.stepBox.x1 : outer;
       for (const dy of [-M(0.95), M(0.95)]){ const x = base + M(0.35), y = door + dy;
         if (x < model.lotD - M(0.4) && y > M(0.5) && y < model.lotW - M(0.5) && masses.every(m => distRect(x, y, m) > M(0.1)))
           model.pumpkins.push({ x, y, r: M(0.25 + prng() * 0.08) }); }
       if (model.pumpkins.length && prng() < 0.55){ const p0 = model.pumpkins[0]; model.pumpkins.push({ x: p0.x + M(0.33), y: p0.y + M(0.3), r: M(0.19) }); } }
-    // spring: puddles (2-3), foundation-bed flowers, birds (1-2)
-    lawnSpots(2 + (prng() < 0.5 ? 1 : 0), M(0.9)).forEach(p => model.puddlesP.push({ x: p.x, y: p.y, rx: M(0.5 + prng() * 0.55), ry: M(0.3 + prng() * 0.3) }));
+    // bed flowers against the foundation (not open ground)
     { const sx = Math.min(model.lotD - M(0.7), outer + M(0.5)), cols = ['#e8687f', '#f0b43c', '#c77fd0', '#e7e2ef', '#ef8d5a'];
       for (let yy = b.y0 + M(0.5); yy <= b.y1 - M(0.5); yy += M(0.8)){ const y = yy + rRange(prng, -M(0.1), M(0.1));
         if (y > model.walk.y0 - M(0.4) && y < model.walk.y1 + M(0.4)) continue;
         if (y < M(0.4) || y > model.lotW - M(0.4)) continue;
         model.flowerBeds.push({ x: sx + rRange(prng, -M(0.08), M(0.08)), y, col: cols[Math.floor(prng() * cols.length)] }); } }
-    lawnSpots(1 + (prng() < 0.5 ? 1 : 0), M(0.8)).forEach(p => model.birds.push({ x: p.x, y: p.y, phase: prng(), col: prng() < 0.5 ? '#8a5a3c' : '#5a6b7a' }));
-    // summer: a sprinkler + a few fireflies
-    lawnSpots(1, M(1.4)).forEach(p => model.sprinklers.push({ x: p.x, y: p.y, phase: prng() * 6.28 }));
-    lawnSpots(3 + Math.floor(prng() * 3), M(0.6)).forEach(p => model.fireflies.push({ x: p.x, y: p.y, phase: prng() }));
   }
 }
 /* ---------- roofs ----------
@@ -1787,7 +1787,12 @@ function snowFace(c, ref, heavy){
   const sorted = c.slice().sort((a, b) => a[2] - b[2]);
   const eA = sorted[0], eB = sorted[1];
   const len = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]);
-  if (len > M(0.5)){
+  // the overhanging lip + icicles stick out past the eave into the air below it. A roof slope's normal points UP,
+  // so every slope passes the up-facing visibility test — but on a BACK slope the eave is the far (upper) edge and
+  // its icicles would drape down over the roof in front. Only draw them where the eave's OUTWARD horizontal
+  // direction points toward the viewer, i.e. a true front/side eave with open air below (item 1).
+  const [_ra, _rb] = rotXY(n[0], n[1]);
+  if (_ra + _rb > 0.02 && len > M(0.5)){
     const dir = [(eB[0] - eA[0]) / len, (eB[1] - eA[1]) / len, (eB[2] - eA[2]) / len];
     const jig = i => { const x = Math.sin((eA[0] + eB[1] + i * 1.7) * 12.9898) * 43758.5453; return x - Math.floor(x); };
     const m = Math.max(3, Math.round(len / M(0.6))), top = [], bot = [];
@@ -3390,8 +3395,8 @@ function groundWeather(model, clip){
     s += fill(pd(boardTop(0, 0, model.lotD, model.lotW, GZ, 6)), mix('#8aa0b0', '#20303a', clamp01(NT)), 'opacity="0.12"');   // wet sheen glaze
     for (let i = 0; i < 6; i++){
       const x = M(1.5) + rng() * Math.max(M(0.5), model.lotD - M(3)), y = M(1.5) + rng() * Math.max(M(0.5), model.lotW - M(3));
-      const rx = M(0.55 + rng() * 1.1), ry = rx * 0.58;
-      const pud = on(PZ(GZ + 0.03), ellUV(x, y, rx, ry, 14));
+      const rx = M(0.55 + rng() * 1.1), ry = rx * 0.58, seed = Math.round(x * 3 + y * 7);
+      const pud = on(PZ(GZ + 0.03), blobUV(x, y, rx, ry, seed, 18));   // irregular puddle edges (item 3)
       s += fill(pd(pud), mix('#6a7b84', '#1e262c', clamp01(NT)), 'opacity="0.55"') + ink(pd(pud), 0.3);
       if (NIGHT && GLOW > 0.15){   // crisp warm reflection of lit windows, bloomed via the ISO-GLOW filter
         const refl = on(PZ(GZ + 0.04), ellUV(x, y + ry * 0.2, rx * 0.5, ry * 0.72, 12));
@@ -3491,6 +3496,22 @@ function snowPile(ax, line, u0, u1, dir, h){
     a = b; }
   return s;
 }
+// a freestanding ground snow pile (round 13 items 2 + 3): a rounded plowed mound built from seeded irregular
+// blob rings lofted up to a soft top — no visible grid, shaded by the sun like any snow face.
+function groundSnowPilePart(sp){
+  if (!SNOW_ON) return null;
+  const g = seasonGrow(0.4 + 0.6 * ease(clamp01(WGROW)), 1), R = sp.r * g, h = R * 0.72;
+  if (R < M(0.2)) return null;
+  const seed = Math.round(sp.x * 13.1 + sp.y * 7.7);
+  const A = on(PZ(GZ + 0.02), blobUV(sp.x, sp.y, R, R * 0.82, seed, 18));
+  const B = on(PZ(GZ + h * 0.5), blobUV(sp.x, sp.y, R * 0.72, R * 0.58, seed + 1, 16));
+  const C = on(PZ(GZ + h), blobUV(sp.x, sp.y, R * 0.3, R * 0.24, seed + 2, 12));
+  const shad = on(PZ(GZ + 0.012), blobUV(sp.x + SHLEN * R * 0.4, sp.y + SHLEN * R * 0.3, R * 1.08, R * 0.74, seed + 4, 16));
+  const svg = fill(pd(shad), mix('#9aa6b0', '#2a3540', clamp01(NT)), 'opacity="0.3"')      // soft contact shadow so it reads on snow
+    + loft(A, B, nr => tone(nr, SNOWMAT)) + loft(B, C, nr => tone(nr, SNOWMAT))
+    + fill(pd(C), tone([0, 0, 1], SNOWMAT)) + hullInk([...A, ...B, ...C], 0.85);
+  return { at: [sp.x - R, sp.y - R, GZ], svg };
+}
 // a snowman: three stacked balls (screen-space discs shaded light/shadow), carrot + coal face, stick arms.
 function snowmanPart(sm){
   const g = ease(clamp01(WGROW));
@@ -3584,6 +3605,7 @@ function winterParts(model){
     const d = model.drive;
     push(d.x0, d.y1, d.x1, d.y1 + M(0.9), snowPile('y', d.y1, d.x0 + M(0.2), d.x1 - M(0.1), 1, M(0.34)));
   }
+  for (const sp of (model.snowPiles || [])){ const p = groundSnowPilePart(sp); if (p) out.push({ ...p, phase: 'lot' }); }   // freestanding plowed mounds
   if (model.snowman){ const p = snowmanPart(model.snowman); if (p) out.push({ ...p, phase: 'lot' }); }
   return out;
 }
@@ -3619,12 +3641,12 @@ const LEAFCOLS = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
 function leafPilePart(p){
   if (SEASON !== 'autumn') return null;
   const g = seasonGrow(0.4 + 0.6 * ease(clamp01(WGROW)), 1), R = p.r * g;
-  const rng = mulberry32((Math.round(p.x * 7 + p.y * 13) ^ 0x1eaf) >>> 0);
-  let svg = fill(pd(on(PZ(GZ + 0.03), ellUV(p.x, p.y, R * 1.2, R * 0.82, 16))), '#7a5a2c', 'opacity="0.35"');
+  const rng = mulberry32((Math.round(p.x * 7 + p.y * 13) ^ 0x1eaf) >>> 0), seed = Math.round(p.x * 7 + p.y * 13);
+  let svg = fill(pd(on(PZ(GZ + 0.03), blobUV(p.x, p.y, R * 1.2, R * 0.82, seed, 18))), '#7a5a2c', 'opacity="0.35"');   // irregular pile outline (item 3)
   for (let k = 0; k < 11; k++){ const a = rng() * Math.PI * 2, rr = R * (0.15 + 0.85 * rng());
     const cx = p.x + Math.cos(a) * rr * 0.72, cy = p.y + Math.sin(a) * rr * 0.5, cz = GZ + M(0.04) + rng() * R * 0.16, rad = R * (0.3 + 0.24 * rng());
-    svg += fill(pd(on(PZ(cz), ellUV(cx, cy, rad, rad * 0.68, 8))), LEAFCOLS[Math.floor(rng() * LEAFCOLS.length)], 'opacity="0.92"'); }
-  svg += ink(pd(on(PZ(GZ + M(0.05)), ellUV(p.x, p.y, R * 0.85, R * 0.55, 12)), false), 0.3);
+    svg += fill(pd(on(PZ(cz), blobUV(cx, cy, rad, rad * 0.68, seed + k * 3, 10))), LEAFCOLS[Math.floor(rng() * LEAFCOLS.length)], 'opacity="0.92"'); }
+  svg += ink(pd(on(PZ(GZ + M(0.05)), blobUV(p.x, p.y, R * 0.85, R * 0.55, seed + 1, 14)), false), 0.3);
   if (p.rake){
     const bx = p.x - R * 0.7, by = p.y + R * 0.2, tx = p.x - R * 1.7, ty = p.y - M(0.25), tz = GZ + M(1.5);
     svg += rod([bx, by, GZ + M(0.05)], [tx, ty, tz], M(0.022), matN('#b98a4a', .4), tone, 0.8);
@@ -3645,9 +3667,9 @@ function pumpkinPart(p){
   return { at: [p.x - R, p.y - R, GZ], svg };
 }
 // slow leaves skittering across the lot on the ground (autumn ambient, CLOCK-driven), clipped to the lot.
-function blowingLeaves(model, clip){
+function blowingLeaves(model, clip, occ){
   if (SEASON !== 'autumn') return '';
-  let s = '';
+  let front = '', behind = '';
   const nLeaf = PLAYING ? 14 : 7;
   for (let i = 0; i < nLeaf; i++){
     const hsh = (((model.seed ^ (i * 0x9e3779b1)) >>> 0) % 1000) / 1000, prog = (CLOCK * 0.045 + hsh) % 1;
@@ -3655,18 +3677,20 @@ function blowingLeaves(model, clip){
     const y = model.lotW * (0.12 + 0.72 * hsh) + Math.sin(CLOCK * 1.1 + i * 2) * M(0.7) + WIND[1] * (prog - 0.5) * M(4);
     const z = GZ + M(0.05) + Math.abs(Math.sin(CLOCK * 2.2 + i)) * M(0.18);
     const c = P(x, y, z), rot = (CLOCK * 150 + i * 70) % 360, w = 2.4;
-    s += `<g transform="translate(${f(c[0])} ${f(c[1])}) rotate(${rot.toFixed(0)})"><ellipse rx="${w}" ry="${(w * 0.45).toFixed(1)}" fill="${LEAFCOLS[i % LEAFCOLS.length]}" opacity="0.85"/></g>`;
+    const g = `<g transform="translate(${f(c[0])} ${f(c[1])}) rotate(${rot.toFixed(0)})"><ellipse rx="${w}" ry="${(w * 0.45).toFixed(1)}" fill="${LEAFCOLS[i % LEAFCOLS.length]}" opacity="0.85"/></g>`;
+    if (occ && depthOf([x, y, GZ]) < occ.dF) behind += g; else front += g;   // leaves blowing behind the house are hidden by it (item 1)
   }
-  return clipTo(clip, s);
+  return clipTo(clip, occludeBehind(occ && occ.hole, behind) + front);
 }
 // spring: a few shallow puddles on the lawn with a faint sky glint, clipped to the lot.
 function springPuddles(model, clip){
   if (SEASON !== 'spring') return '';
   let s = '';
   for (const pu of model.puddlesP || []){
-    const pud = on(PZ(GZ + 0.03), ellUV(pu.x, pu.y, pu.rx, pu.ry, 16));
+    const seed = Math.round(pu.x * 11 + pu.y * 5);
+    const pud = on(PZ(GZ + 0.03), blobUV(pu.x, pu.y, pu.rx, pu.ry, seed, 20));          // irregular edges, not an oval (item 3)
     s += fill(pd(pud), mix('#8aa6b4', '#1e2730', clamp01(NT)), 'opacity="0.55"') + ink(pd(pud), 0.3);
-    s += fill(pd(on(PZ(GZ + 0.04), ellUV(pu.x, pu.y - pu.ry * 0.2, pu.rx * 0.6, pu.ry * 0.5, 12))), '#cfe0e8', 'opacity="0.32"');
+    s += fill(pd(on(PZ(GZ + 0.04), blobUV(pu.x, pu.y - pu.ry * 0.2, pu.rx * 0.6, pu.ry * 0.5, seed + 2, 14))), '#cfe0e8', 'opacity="0.32"');
   }
   return clipTo(clip, s);
 }
@@ -3719,18 +3743,19 @@ function sprinklerPart(sp){
   return { at: [sp.x, sp.y, GZ], svg };
 }
 // summer dusk/night: a few tiny blinking fireflies drifting low over the lawn (ISO-GLOW bloom, very subtle).
-function firefliesSvg(model){
+function firefliesSvg(model, occ){
   if (SEASON !== 'summer' || NT < 0.4) return '';
-  let s = '';
+  let front = '', behind = '';
   for (const ff of model.fireflies || []){
     const blink = 0.5 + 0.5 * Math.sin(CLOCK * 2.6 + ff.phase * 6.28); if (blink < 0.35) continue;
     const x = ff.x + Math.sin(CLOCK * 0.5 + ff.phase * 6) * M(0.6), y = ff.y + Math.cos(CLOCK * 0.42 + ff.phase * 5) * M(0.5);
     const z = GZ + M(0.45 + 0.5 * (0.5 + 0.5 * Math.sin(CLOCK * 0.33 + ff.phase * 4)));
     const c = P(x, y, z), op = (blink - 0.35) / 0.65 * clamp01((NT - 0.4) / 0.3);
-    s += `<g filter="url(#${WARM_ID})"><circle cx="${f(c[0])}" cy="${f(c[1])}" r="2.2" fill="#d8ff82" opacity="${(0.9 * op).toFixed(2)}"/></g>`;
-    s += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="0.9" fill="#f4ffcf" opacity="${op.toFixed(2)}"/>`;
+    const g = `<g filter="url(#${WARM_ID})"><circle cx="${f(c[0])}" cy="${f(c[1])}" r="2.2" fill="#d8ff82" opacity="${(0.9 * op).toFixed(2)}"/></g>`
+      + `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="0.9" fill="#f4ffcf" opacity="${op.toFixed(2)}"/>`;
+    if (occ && depthOf([x, y, GZ]) < occ.dF) behind += g; else front += g;   // fireflies behind the house are hidden by it (item 1)
   }
-  return s;
+  return occludeBehind(occ && occ.hole, behind) + front;
 }
 // summer: a casement cracked open at a seeded subset of windows (an ajar glass pane projecting from the wall).
 function openSashSvg(w, b, cv, hw, hh){
@@ -3941,14 +3966,15 @@ function drawHouse(model){
 // drawn on top of the cached static art. Self-contained from the model + CLOCK + the time globals, so it
 // never needs the expensive static rebuild. No wobble filter (keeps the per-frame cost tiny).
 function drawDynamic(model){
+  const occ = occluderOf(model);                            // building silhouette + near-depth, for iso-figure culling (item 1)
   const mv = [];
   if (model._smoke && (SEASON === 'autumn' || SEASON === 'winter' || NIGHT)) mv.push(smokePart(model._smoke));
   for (const e of winterEvents(model)) mv.push(e);
   const clip = boardTop(0, 0, model.lotD, model.lotW, GZ, 6);
-  const leaves = PLAYING ? blowingLeaves(model, clip) : '';
+  const leaves = PLAYING ? blowingLeaves(model, clip, occ) : '';
   if (SEASON === 'spring') for (const bd of model.birds){ const p = birdPart(bd); if (p) mv.push(p); }
   else if (SEASON === 'summer') for (const sp of model.sprinklers){ const p = sprinklerPart(sp); if (p) mv.push(p); }
-  let s = byDepth(mv) + leaves + firefliesSvg(model);        // fireflies float on top; play-mode leaves skate across the lot
+  let s = byDepthOcc(mv, occ) + leaves + firefliesSvg(model, occ);   // each mover is masked where it sits behind the building
   return s ? inkScale(s) : '';
 }
 
