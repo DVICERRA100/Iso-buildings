@@ -507,7 +507,9 @@ function roofIntersections(blocks){
    follows the sun; a custom shadow uses SH directly.
    ============================================================ */
 const NIGHTBLUE = '#222c46';
-let TIMEH = 13;            // hours, 5..23
+let TIMEH = 13;            // hours, 5..23 — the slider value (authoritative, advanced by Play / the slider)
+let RTIME = 13;           // render time: == TIMEH normally, quantized to PLAY_QUANT while Play runs so the static
+const PLAY_QUANT = 0.33;  // art (shadows/glow/tint) rebuilds only when lighting steps, not every frame
 let NIGHTAMT = 0;         // 0 full day .. 1 full night
 let GLOW = 0;             // window-glow amount (ramps with darkness)
 let PORCHGLOW = 0;        // eased 0..1 entry-lamp intensity (fades on at dusk, off at dawn)
@@ -533,8 +535,10 @@ function skyAt(t){
   const f = B[0] === A[0] ? 0 : (t - A[0]) / (B[0] - A[0]);
   return [lerpHex(A[1], B[1], f), lerpHex(A[2], B[2], f)];
 }
+// derives the atmosphere (sun, shadows, darkness, glow) from the render time t. t is RTIME: it equals the slider
+// TIMEH except while Play quantizes it. It never writes TIMEH, so the slider value stays authoritative.
 function setTime(t){
-  TIMEH = t;
+  RTIME = t;
   const rise = 6.1, set = 19.6, noon = (rise + set) / 2, span = (set - rise) / 2;
   const x = (t - noon) / span;                       // -1..1 over daylight
   let elev = 64 * (1 - x * x);                        // parabola: 0 at rise/set, 64 at noon
@@ -1064,8 +1068,8 @@ function litNow(w){
   if (h > 0.72) return 0;                              // some rooms stay dark all evening
   const onH = 17.0 + 3.4 * ((h * 6.1) % 1);            // on between ~17:00 and ~20:25
   const offH = 21.0 + 3.4 * ((h * 11.7) % 1);          // dark between ~21:00 and after midnight
-  const up = clamp((TIMEH - onH) / 0.5, 0, 1);
-  const down = 1 - clamp((TIMEH - offH) / 0.6, 0, 1);
+  const up = clamp((RTIME - onH) / 0.5, 0, 1);
+  const down = 1 - clamp((RTIME - offH) / 0.6, 0, 1);
   const amt = clamp(up * down, 0, 1) * clamp(GLOW / 0.3, 0, 1);
   return h > 0.48 ? amt * 0.5 : amt;                   // some rooms read dimmer
 }
@@ -1207,7 +1211,7 @@ function clockFace(plane, cu, cv, r){
   let s = fill(pd(on(plane, ellUV(cu, cv, r, r, 28))), NIGHTAMT > 0.3 ? '#efe9d6' : '#f7f3e6');
   s += ink(pd(on(plane, ellUV(cu, cv, r, r, 28))), 1.0);
   for (let k = 0; k < 12; k++){ const a = k * PI / 6; s += ink(pd(on(plane, [[cu + Math.sin(a) * r * 0.82, cv + Math.cos(a) * r * 0.82], [cu + Math.sin(a) * r * 0.95, cv + Math.cos(a) * r * 0.95]]), false), 0.6); }
-  const hr = ((TIMEH % 12) + (TIMEH % 1)) / 12 * 2 * PI, mn = (TIMEH % 1) * 2 * PI;
+  const hr = ((RTIME % 12) + (RTIME % 1)) / 12 * 2 * PI, mn = (RTIME % 1) * 2 * PI;
   s += ink(pd(on(plane, [[cu, cv], [cu + Math.sin(hr) * r * 0.5, cv + Math.cos(hr) * r * 0.5]]), false), 1.1);
   s += ink(pd(on(plane, [[cu, cv], [cu + Math.sin(mn) * r * 0.78, cv + Math.cos(mn) * r * 0.78]]), false), 0.8);
   s += fill(pd(on(plane, ellUV(cu, cv, r * 0.07, r * 0.07, 8))), INK);
@@ -2836,8 +2840,18 @@ const CSS = `
   button:hover{background:color-mix(in srgb,var(--paper) 90%,var(--ink))}
   .grid{max-width:1560px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:16px 18px;align-items:stretch}
   .card{display:flex;flex-direction:column;align-items:stretch;height:100%}
-  .card .wrap{width:100%;aspect-ratio:5/4;display:flex;align-items:flex-end;justify-content:center;border-radius:10px;overflow:hidden}
-  .card svg{width:100%;height:100%;display:block}
+  .card .wrap{position:relative;width:100%;aspect-ratio:5/4;display:flex;align-items:flex-end;justify-content:center;border-radius:10px;overflow:hidden}
+  /* Three stacked layers, same viewBox. layS: in-flow crisp wobble/ink-filtered static art (drives the wrap size;
+     captured by every screenshot). layB: a Play-only <img> bitmap of that same art — while Play runs layS is
+     hidden and the moving layD composites over this plain raster instead of the live filter, so the heavy #hand
+     turbulence never re-rasters per frame (headless SwiftShader has no GPU filter-cache). object-fit:contain
+     letterboxes the <img> exactly like the SVG's xMidYMid meet, so layB registers pixel-for-pixel with layS.
+     layD: the light moving overlay (props, smoke, veil, precip). */
+  .card .wrap svg{width:100%;height:100%;display:block}
+  .card .wrap .layB{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
+  .card .wrap .layD{position:absolute;inset:0;will-change:transform;transform:translateZ(0)}
+  body.playing .card .wrap .layS{visibility:hidden}
+  body.playing .card .wrap .layB{display:block}
   .meta{display:flex;align-items:center;gap:10px;margin-top:6px;min-height:36px;width:100%}
   .meta .type{font-weight:700;text-transform:uppercase;font-size:12px;letter-spacing:.07em}
   .meta .seed{color:var(--muted);font-size:12px;letter-spacing:.03em;font-variant-numeric:tabular-nums;margin-left:auto}
@@ -2896,9 +2910,15 @@ function buildCard(i){
     `<feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
   const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000"><feGaussianBlur stdDeviation="${(3.4 * INK_K).toFixed(2)}"/></filter>`;
   const scn = `<clipPath id="scn${i}"><path d="${sceneClipPath(model)}"/></clipPath>`;
-  CWRAPS[i].innerHTML = `<svg id="svg${i}" viewBox="0 0 ${f(fr.vbW)} ${f(fr.vbH)}" role="img" aria-label="${TYPE_LABEL[types[i]]}">` +
-    `<defs>${hand}${cink}${warm}${scn}</defs>` +
-    `<g id="st${i}" filter="url(#hand${i})"></g><g id="do${i}"></g><g id="vl${i}"></g><g id="wx${i}"></g></svg>`;
+  const vb = `0 0 ${f(fr.vbW)} ${f(fr.vbH)}`;
+  // layS: crisp wobble/ink-filtered static art (defs live here; the overlay references them document-wide by id).
+  // layB: the Play-only <img> bitmap (baked in drawStat). layD: moving overlay in its OWN svg (no heavy filter).
+  CWRAPS[i].innerHTML =
+    `<svg id="svgS${i}" class="layS" viewBox="${vb}" role="img" aria-label="${TYPE_LABEL[types[i]]}">` +
+      `<defs>${hand}${cink}${warm}${scn}</defs><g id="st${i}" filter="url(#hand${i})"></g></svg>` +
+    `<img id="imgB${i}" class="layB" decoding="async" alt="">` +
+    `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true">` +
+      `<g id="do${i}"></g><g id="vl${i}"></g><g id="wx${i}"></g></svg>`;
   STATKEY[i] = null;
 }
 // the haze/fog veil (depends on time+weather), rebuilt with the static layer, clipped to the scene silhouette.
@@ -2916,7 +2936,7 @@ function precipSvg(i, F){
   if (!wxLayer) return '';
   return RAINING ? `<g clip-path="url(#scn${i})">${wxLayer}</g>` : wxLayer;
 }
-function statKey(i){ return PAGE_SEASON + '|' + TIMEH.toFixed(3) + '|' + (seeds[i] >>> 0); }
+function statKey(i){ return PAGE_SEASON + '|' + RTIME.toFixed(3) + '|' + (seeds[i] >>> 0); }
 function isGrowing(i){ const as = ASM_START[i]; return (as != null && CLOCK - as < ASM_MS) || PROP_START[i] != null; }
 function statStale(i){ return isGrowing(i) || STATKEY[i] !== statKey(i); }
 function setProj(i){ const F = CFRAMES[i]; OX = F.OX; OY = F.OY; INK_K = F.INK_K; RC = F.RC; VIEW = 0; FRAME_K[i] = INK_K; CIVICINK_ID = 'civicink' + i; WARM_ID = 'warm' + i; VBH = F.vbH; }
@@ -2930,9 +2950,31 @@ function drawStat(i){
   if (ps != null && CLOCK - ps >= PROP_MS) PROP_START[i] = null;
   WGROW = PROP_START[i] != null ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : 1;
   STATKEY[i] = isGrowing(i) ? '' : statKey(i);
-  document.getElementById('st' + i).innerHTML = inkScale(drawCivic(model));
+  const art = inkScale(drawCivic(model));
+  if (PLAYING){
+    // Play: layS is hidden; bake the art into the <img> bitmap so the moving layD composites over a plain raster.
+    // The #hand turbulence then runs once in async image-decode (off the main-thread frame), not every frame.
+    const img = document.getElementById('imgB' + i);
+    if (img) img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(staticDocFrom(i, F, art));
+  } else {
+    document.getElementById('st' + i).innerHTML = art;
+    const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
+  }
   document.getElementById('vl' + i).innerHTML = veilSvg(i, F);
-  const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
+}
+// a standalone SVG document (wobble + ink + glow filters baked in) for the Play-time bitmap; `art` is the already
+// computed inkScale(drawCivic()) output. Same viewBox as layS, so object-fit:contain registers it pixel-for-pixel.
+function staticDocFrom(i, F, art){
+  const k = F.INK_K;
+  const hand = filterFor(k).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"')
+    .replace(/scale="[^"]*"/, 'scale="' + (wobVal * k).toFixed(2) + '"');     // bake the live wobble (no setAttribute on an <img>)
+  const cink = `<filter id="civicink${i}" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">` +
+    `<feMorphology in="SourceAlpha" operator="dilate" radius="${(1.15 * k).toFixed(3)}" result="d"/>` +
+    `<feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/>` +
+    `<feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
+  const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000"><feGaussianBlur stdDeviation="${(3.4 * k).toFixed(2)}"/></filter>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" width="${f(F.vbW)}" height="${f(F.vbH)}">` +
+    `<defs>${hand}${cink}${warm}</defs><g filter="url(#hand${i})">${art}</g></svg>`;
 }
 // rebuild the light moving layers (smoke, events, birds, sprinklers, fireflies, precipitation) — every frame.
 function drawDyn(i){
@@ -2943,10 +2985,14 @@ function drawDyn(i){
 }
 function drawCard(i, full){ if (!CMODELS[i] || !CFRAMES[i]) return; if (full || statStale(i)) drawStat(i); drawDyn(i); }
 function renderCard(i){ buildCard(i); drawCard(i, true); }                           // full rebuild (reroll one)
-function renderAll(){ computeAtmo(seeds); setTime(TIMEH); applySky(); for (let i = 0; i < cardN; i++){ buildCard(i); drawCard(i, true); } }
-function frameAll(){ computeAtmo(seeds); setTime(TIMEH); applySky(); for (let i = 0; i < cardN; i++) drawCard(i, true); }
+// resolve the render time: raw slider TIMEH when idle/scrubbing/screenshotting (still frames byte-identical), or
+// quantized to the PLAY_QUANT grid while Play runs (static art rebuilds a few times per simulated hour, not every
+// frame). setTime() derives the atmosphere from it; applySky() paints the sky from it.
+function syncTime(){ computeAtmo(seeds); setTime(PLAYING ? Math.round(TIMEH / PLAY_QUANT) * PLAY_QUANT : TIMEH); applySky(); }
+function renderAll(){ syncTime(); for (let i = 0; i < cardN; i++){ buildCard(i); drawCard(i, true); } }
+function frameAll(){ syncTime(); for (let i = 0; i < cardN; i++) drawCard(i, true); }
 function applySky(){
-  let [top, bot] = skyAt(TIMEH);
+  let [top, bot] = skyAt(RTIME);
   [top, bot] = wxSky(top, bot);                       // weather flattens/greys the whole sky
   document.body.style.background = `linear-gradient(${top}, ${bot})`;
   document.documentElement.style.setProperty('--paper', bot);
@@ -2986,7 +3032,18 @@ function boot(){
   document.getElementById('all').onclick = () => { for (let i = 0; i < cardN; i++){ seeds[i] = randSeed(); buildCard(i); ASM_START[i] = CLOCK + i * 0.04; PROP_START[i] = CLOCK + i * 0.04; drawCard(i, true); } };   // slight cascade
   const timeEl = document.getElementById('time'), playEl = document.getElementById('play');
   // time-lapse play — the one new control. Plays the day through slowly; any touch of the slider stops it.
-  const setPlay = on => { if (on && TIMEH >= 22.75) TIMEH = 5; PLAYING = on; playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on); };
+  const setPlay = on => {
+    if (on && TIMEH >= 22.75) TIMEH = 5;
+    PLAYING = on; playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on);
+    syncTime();
+    for (let i = 0; i < cardN; i++) STATKEY[i] = null;          // mark stale: fresh bitmap bake (start) / crisp layS rebuild (stop)
+    if (on){
+      for (let i = 0; i < cardN; i++) if (VIS[i]) drawStat(i);  // pre-bake visible bitmaps so none flash blank on reveal
+      requestAnimationFrame(() => document.body.classList.add('playing'));          // reveal bitmaps next frame (decode lands)
+    } else {
+      document.body.classList.remove('playing');                // show layS again; the staggered loop rebuilds it crisp (cheap scrub)
+    }
+  };
   const stopPlay = () => { if (PLAYING) setPlay(false); };
   playEl.onclick = () => setPlay(!PLAYING);
   timeEl.addEventListener('pointerdown', stopPlay);
@@ -3010,21 +3067,26 @@ function boot(){
     const io = new IntersectionObserver(ents => { for (const e of ents) VIS[+e.target.dataset.i] = e.isIntersecting; }, { rootMargin: '200px' });
     for (let i = 0; i < cardN; i++){ const el = document.getElementById('h' + i); if (el){ el.dataset.i = i; io.observe(el); } }
   }
-  let last = performance.now(), statCur = 0;
+  let last = performance.now(), statCur = 0, tick = 0, lastMove = 0;
   const STAT_BUDGET = 1;
   const frame = () => {
     const now = performance.now(), dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
-    CLOCK += dt;
+    if (typeof document !== 'undefined' && document.hidden) return;   // pause entirely while the tab is hidden (brief: hidden-tab pause)
+    CLOCK += dt; tick++;
+    // movers refresh at ~30 fps while Play runs (smooth time-lapse) but throttle to ~14 fps when idle, so an
+    // unattended page stays light on the (software) renderer — ambient motion is slow enough that 14 fps reads fine
+    const moveFrame = PLAYING ? ((tick & 1) === 0) : (now - lastMove >= 70);
+    if (moveFrame) lastMove = now;
     if (PLAYING){
       TIMEH += dt * 0.55;                      // ~0.55 h per second: a slow sweep of the whole day
       if (TIMEH >= 23){ TIMEH = 23; setPlay(false); }
       timeEl.value = TIMEH.toFixed(2); tv.textContent = fmtTime(TIMEH);
     }
-    computeAtmo(seeds); setTime(TIMEH); applySky();
+    syncTime();                                // RTIME quantized during Play -> most frames have no stale static
     for (let i = 0; i < cardN; i++){
       if (!VIS[i] && !isGrowing(i)) continue;
       if (isGrowing(i)){ drawStat(i); if (ASM_START[i] != null && CLOCK - ASM_START[i] >= ASM_MS) ASM_START[i] = null; }
-      drawDyn(i);
+      if (moveFrame || isGrowing(i)) drawDyn(i);
     }
     let budget = STAT_BUDGET;
     for (let n = 0; n < cardN && budget > 0; n++){

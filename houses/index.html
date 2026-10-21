@@ -1101,8 +1101,10 @@ function applyWindowConvention(model){
    (+ cast-shadow length SHLEN from sun elevation), a continuous darkness NT (0 day .. 1 night),
    a window/lamp GLOW, and whether lamps are LIT. NIGHT stays as a derived two-state flag for the
    handful of hard either/or choices (gutter/deck/number colours). */
-let TIME = 14;            // hours; the slider value
-let az = 88;              // shading azimuth (degrees), derived from TIME (or pinned by ?sun=)
+let TIME = 14;            // hours; the slider value (authoritative, advanced by Play / the slider)
+let RTIME = 14;           // render time: == TIME normally, but quantized to a PLAY_QUANT grid while Play runs so
+const PLAY_QUANT = 0.33;  // the static art (shadows/glow/tint) rebuilds only when lighting steps, not every frame
+let az = 88;              // shading azimuth (degrees), derived from RTIME (or pinned by ?sun=)
 let NT = 0;               // darkness 0 (full day) .. 1 (deep night)
 let GLOW = 0;             // window/lamp glow strength 0..1 (ramps as it darkens)
 let LIGHTSON = false;     // porch lights + interior lamps lit (dusk onward)
@@ -1120,15 +1122,17 @@ function nightHex(hex, k){ if (!(k > 0)) return hex; return mix(mix(hex, '#00000
 function matN(hex, nightT){ const m = matOf(hex), k = NT * nightT; return k <= 0 ? m : { l: nightHex(m.l, k), m: nightHex(m.m, k), d: nightHex(m.d, k) }; }
 const CONTRAST_MIN = { day: 0.12, night: 0.06 };
 function fmtTime(t){ let h = Math.floor(t), m = Math.round((t - h) * 60); if (m === 60){ h++; m = 0; } const ap = h < 12 ? 'am' : 'pm'; let hh = h % 12; if (hh === 0) hh = 12; return hh + ':' + String(m).padStart(2, '0') + ' ' + ap; }
+// derives the atmosphere (sun angle, shadows, darkness, glow, sky) from the render time t. t is RTIME: it equals
+// the slider TIME except while Play quantizes it. It never writes TIME, so the slider value stays authoritative.
 function setTime(t){
-  TIME = Math.max(5, Math.min(23, t));
+  RTIME = Math.max(5, Math.min(23, t));
   const SR = 6, SS = 19;                                     // sunrise / sunset hours
-  const dayFrac = clamp01((TIME - SR) / (SS - SR));
+  const dayFrac = clamp01((RTIME - SR) / (SS - SR));
   const elev = Math.sin(Math.PI * dayFrac);                  // 0 at sunrise/sunset, 1 at solar noon
   az = AZ_OVERRIDE != null ? AZ_OVERRIDE : (145 - 92 * dayFrac);   // sun rakes E->W across the day
   setLight(az);
-  SHLEN = (TIME <= SR || TIME >= SS) ? 0.8 : (0.34 + 0.46 * (1 - elev));   // low sun -> long shadows
-  const dusk = smooth(17.5, 20.3, TIME), dawn = 1 - smooth(5.6, 7.2, TIME);
+  SHLEN = (RTIME <= SR || RTIME >= SS) ? 0.8 : (0.34 + 0.46 * (1 - elev));   // low sun -> long shadows
+  const dusk = smooth(17.5, 20.3, RTIME), dawn = 1 - smooth(5.6, 7.2, RTIME);
   NT = clamp01(Math.max(dusk, dawn));
   NIGHT = NT > 0.5;
   GLOW = NT;
@@ -1156,8 +1160,8 @@ function winLit(cu, cv){
   const g2 = (h * 7.3) % 1, g3 = (h * 13.7) % 1;
   const onH = 17.2 + 3.1 * g2;                        // lights on between ~17:10 and ~20:15
   const offH = 21.3 + 3.0 * g3;                       // dark between ~21:20 and after midnight (some never, within range)
-  const up = clamp01((TIME - onH) / 0.45);            // ~27 min to warm up
-  const down = 1 - clamp01((TIME - offH) / 0.55);     // ~33 min to go dark
+  const up = clamp01((RTIME - onH) / 0.45);            // ~27 min to warm up
+  const down = 1 - clamp01((RTIME - offH) / 0.55);     // ~33 min to go dark
   const amt = clamp01(up * down) * clamp01(GLOW / 0.3);
   return h < 0.46 ? amt * 0.4 : amt;                  // some rooms read dimmer
 }
@@ -3742,8 +3746,19 @@ const CSS = `
   button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
   .grid{max-width:1680px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:16px 18px;align-items:stretch}
   .house{display:flex;flex-direction:column;align-items:stretch;height:100%}
-  .house .wrap{width:100%;aspect-ratio:5/4;display:flex;align-items:flex-end;justify-content:center}
-  .house svg{width:100%;height:100%;display:block}
+  .house .wrap{position:relative;width:100%;aspect-ratio:5/4;display:flex;align-items:flex-end;justify-content:center}
+  /* Three stacked layers, same viewBox. layS: the in-flow crisp wobble/ink-filtered static building + lot art —
+     it drives the wrap's size exactly as the old single svg did and is what every screenshot captures. layB: a
+     Play-only <img> bitmap of that same art; while Play runs layS is hidden and the moving layD composites over
+     this plain raster instead of the live filter, so the heavy #hand turbulence never re-rasters per frame
+     (headless SwiftShader has no GPU filter-cache, so an updating overlay above a live filter is the hot spot).
+     object-fit:contain makes the <img> letterbox identically to the SVG's xMidYMid meet, so layB registers
+     pixel-for-pixel with layS. layD: the light moving overlay (props, smoke, veil, precip), rewritten per frame. */
+  .house .wrap svg{width:100%;height:100%;display:block}
+  .house .wrap .layB{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
+  .house .wrap .layD{position:absolute;inset:0;will-change:transform;transform:translateZ(0)}
+  body.playing .house .wrap .layS{visibility:hidden}
+  body.playing .house .wrap .layB{display:block}
   .meta{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:6px;min-height:36px;width:100%}
   .meta .seed{color:var(--muted);font-size:12.5px;letter-spacing:.04em;font-variant-numeric:tabular-nums}
   .meta .style{font-weight:700;text-transform:uppercase;font-size:12px;letter-spacing:.08em}
@@ -3848,9 +3863,16 @@ function buildCard(i){
     `<feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
   const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${(3.4 * INK_K).toFixed(2)}"/></filter>`;
   const scn = `<clipPath id="scn${i}"><path d="${sceneClipPath(model)}"/></clipPath>`;
-  WRAPS[i].innerHTML = `<svg id="svg${i}" viewBox="0 0 ${f(fr.vbW)} ${f(fr.vbH)}" role="img" aria-label="house ${i + 1}">` +
-    `<defs>${hand}${hink}${warm}${scn}</defs>` +
-    `<g id="st${i}" filter="url(#hand${i})"></g><g id="do${i}"></g><g id="vl${i}"></g><g id="wx${i}"></g></svg>`;
+  const vb = `0 0 ${f(fr.vbW)} ${f(fr.vbH)}`;
+  // layS: the crisp wobble/ink-filtered static art (defs live here; the overlay references them document-wide by
+  // id). layB: the Play-only <img> bitmap (baked in drawStat). layD: the moving overlay in its OWN svg (no heavy
+  // filter) so rewriting it every frame never re-filters layS/layB.
+  WRAPS[i].innerHTML =
+    `<svg id="svgS${i}" class="layS" viewBox="${vb}" role="img" aria-label="house ${i + 1}">` +
+      `<defs>${hand}${hink}${warm}${scn}</defs><g id="st${i}" filter="url(#hand${i})"></g></svg>` +
+    `<img id="imgB${i}" class="layB" decoding="async" alt="">` +
+    `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true">` +
+      `<g id="do${i}"></g><g id="vl${i}"></g><g id="wx${i}"></g></svg>`;
   STATKEY[i] = null;   // force a static redraw on the next drawCard
 }
 // the haze/fog veil (depends on time+weather) — rebuilt with the static layer, clipped to the scene silhouette.
@@ -3871,7 +3893,7 @@ function precipSvg(i, F){
 }
 // the static art's cache key (rebuild when it changes). It depends only on season, time and seed — geometry
 // and colours are a pure function of those. A lot mid-assembly/mid-grow is always "stale" (rebuild each frame).
-function statKey(i){ return PAGE_SEASON + '|' + TIME.toFixed(3) + '|' + houses[i] + '|' + (AZ_OVERRIDE == null ? '' : AZ_OVERRIDE); }
+function statKey(i){ return PAGE_SEASON + '|' + RTIME.toFixed(3) + '|' + houses[i] + '|' + (AZ_OVERRIDE == null ? '' : AZ_OVERRIDE); }
 function isGrowing(i){ const as = ASM_START[i]; return (as != null && CLOCK - as < ASM_MS) || PROP_START[i] != null; }
 function statStale(i){ return isGrowing(i) || STATKEY[i] !== statKey(i); }
 function setProj(i){ const F = FRAMES[i]; OX = F.OX; OY = F.OY; INK_K = F.INK_K; RC = F.RC; VIEW = 0; FRAME_K[i] = INK_K; HOUSEINK_ID = 'houseink' + i; WARM_ID = 'warm' + i; VBH = F.vbH; SEASON = PAGE_SEASON || MODELS[i].season || 'summer'; }
@@ -3885,9 +3907,28 @@ function drawStat(i){
   if (ps != null && CLOCK - ps >= PROP_MS) PROP_START[i] = null;
   WGROW = PROP_START[i] != null ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : 1;
   STATKEY[i] = isGrowing(i) ? '' : statKey(i);                 // '' while growing -> stays stale, rebuilds next frame
-  document.getElementById('st' + i).innerHTML = drawHouse(model);
+  const art = drawHouse(model);
+  if (PLAYING){
+    // Play: layS is hidden; bake the art into the <img> bitmap so the moving layD composites over a plain raster.
+    // The #hand turbulence then runs once in async image-decode (off the main-thread frame), not every frame.
+    const img = document.getElementById('imgB' + i);
+    if (img) img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(staticDocFrom(i, F, art));
+  } else {
+    document.getElementById('st' + i).innerHTML = art;
+    const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
+  }
   document.getElementById('vl' + i).innerHTML = veilSvg(i, F);
-  const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
+}
+// a standalone SVG document (wobble + ink + glow filters baked in) for the Play-time bitmap; `art` is the already
+// computed drawHouse() output. Same viewBox as layS, so object-fit:contain registers it pixel-for-pixel.
+function staticDocFrom(i, F, art){
+  const k = F.INK_K;
+  const hand = filterFor(k).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"')
+    .replace(/scale="[^"]*"/, 'scale="' + (wobVal * k).toFixed(2) + '"');     // bake the live wobble (no setAttribute on an <img>)
+  const hink = `<filter id="houseink${i}" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB"><feMorphology in="SourceAlpha" operator="dilate" radius="${(1.15 * k).toFixed(3)}" result="d"/><feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/><feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
+  const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${(3.4 * k).toFixed(2)}"/></filter>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" width="${f(F.vbW)}" height="${f(F.vbH)}">` +
+    `<defs>${hand}${hink}${warm}</defs><g filter="url(#hand${i})">${art}</g></svg>`;
 }
 // rebuild the light moving layers (smoke, events, birds, sprinklers, fireflies, precipitation) — every frame.
 function drawDyn(i){
@@ -3899,9 +3940,13 @@ function drawDyn(i){
 // full redraw of one card (used on load and reroll): static + moving layers.
 function drawCard(i, full){ if (!MODELS[i] || !FRAMES[i]) return; if (full || statStale(i)) drawStat(i); drawDyn(i); }
 function renderHouse(i){ buildCard(i); drawCard(i, true); }                          // full rebuild (reroll one)
-function renderAll(){ computeAtmo(houses); setTime(TIME); for (let i = 0; i < cardN; i++){ buildCard(i); drawCard(i, true); } }
+// resolve the render time for this frame: the raw slider TIME when idle/scrubbing/screenshotting (so still frames
+// are byte-identical to before), or quantized to the PLAY_QUANT grid while Play runs (so the static art rebuilds a
+// few times per simulated hour instead of every frame). setTime() derives all the atmosphere from it.
+function syncTime(){ computeAtmo(houses); setTime(PLAYING ? Math.round(TIME / PLAY_QUANT) * PLAY_QUANT : TIME); }
+function renderAll(){ syncTime(); for (let i = 0; i < cardN; i++){ buildCard(i); drawCard(i, true); } }
 // force a full redraw of every card at the current time + clock (used by the perf probe and season/time jumps)
-function frameAll(){ computeAtmo(houses); setTime(TIME); for (let i = 0; i < cardN; i++) drawCard(i, true); }
+function frameAll(){ syncTime(); for (let i = 0; i < cardN; i++) drawCard(i, true); }
 
 function boot(){
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
@@ -3929,7 +3974,18 @@ function boot(){
   document.getElementById('all').onclick = () => { rerollAll(); for (let n = 0; n < cardN; n++){ buildCard(n); ASM_START[n] = CLOCK + n * 0.03; PROP_START[n] = CLOCK + n * 0.03; drawCard(n, true); } };   // slight cascade
   const timeEl = document.getElementById('time'), playEl = document.getElementById('play');
   // time-lapse play — the one new control. Plays the day through slowly; any touch of the slider stops it.
-  const setPlay = on => { if (on && TIME >= 22.75) TIME = 5; PLAYING = on; playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on); };
+  const setPlay = on => {
+    if (on && TIME >= 22.75) TIME = 5;
+    PLAYING = on; playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on);
+    syncTime();
+    for (let i = 0; i < cardN; i++) STATKEY[i] = null;          // mark stale: fresh bitmap bake (start) / crisp layS rebuild (stop)
+    if (on){
+      for (let i = 0; i < cardN; i++) if (VIS[i]) drawStat(i);  // pre-bake visible bitmaps so none flash blank on reveal
+      requestAnimationFrame(() => document.body.classList.add('playing'));          // reveal bitmaps next frame (decode lands)
+    } else {
+      document.body.classList.remove('playing');                // show layS again; the staggered loop rebuilds it crisp (cheap scrub)
+    }
+  };
   const stopPlay = () => { if (PLAYING) setPlay(false); };
   playEl.onclick = () => setPlay(!PLAYING);
   timeEl.addEventListener('pointerdown', stopPlay);
@@ -3964,23 +4020,28 @@ function boot(){
     const io = new IntersectionObserver(ents => { for (const e of ents) VIS[+e.target.dataset.i] = e.isIntersecting; }, { rootMargin: '200px' });
     for (let i = 0; i < cardN; i++){ const el = document.getElementById('h' + i); if (el){ el.dataset.i = i; io.observe(el); } }
   }
-  let last = performance.now(), statCur = 0;
-  const STAT_BUDGET = 2;    // heavy static rebuilds per frame — the sun/glow move imperceptibly between frames,
+  let last = performance.now(), statCur = 0, tick = 0, lastMove = 0;
+  const STAT_BUDGET = 1;    // heavy static rebuilds per frame — the sun/glow move imperceptibly between frames,
                             // so staggering a couple of lots keeps Play smooth while every lot still animates
   const frame = () => {
     const now = performance.now(), dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
-    CLOCK += dt;
+    if (typeof document !== 'undefined' && document.hidden) return;   // pause entirely while the tab is hidden (brief: hidden-tab pause)
+    CLOCK += dt; tick++;
+    // movers refresh at ~30 fps while Play runs (smooth time-lapse) but throttle to ~14 fps when idle, so an
+    // unattended page stays light on the (software) renderer — ambient motion is slow enough that 14 fps reads fine
+    const moveFrame = PLAYING ? ((tick & 1) === 0) : (now - lastMove >= 70);
+    if (moveFrame) lastMove = now;
     if (PLAYING){
       TIME += dt * 0.55;                       // ~0.55 h per second: a slow sweep of the whole day
       if (TIME >= 23){ TIME = 23; setPlay(false); }
       timeEl.value = TIME.toFixed(2);
     }
-    computeAtmo(houses); setTime(TIME);
-    // light moving layers for every on-screen lot, every frame; assembling/growing lots rebuild static too
+    syncTime();                                // RTIME quantized during Play -> most frames have no stale static
+    // light moving layers for every on-screen lot; assembling/growing lots rebuild static too
     for (let i = 0; i < cardN; i++){
       if (!VIS[i] && !isGrowing(i)) continue;
       if (isGrowing(i)){ drawStat(i); if (ASM_START[i] != null && CLOCK - ASM_START[i] >= ASM_MS) ASM_START[i] = null; }
-      drawDyn(i);
+      if (moveFrame || isGrowing(i)) drawDyn(i);
     }
     // heavy static rebuilds (time/season/slider changes) staggered a few lots per frame, round-robin
     let budget = STAT_BUDGET;
