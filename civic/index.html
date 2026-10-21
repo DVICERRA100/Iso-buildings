@@ -902,6 +902,63 @@ function valleyStrips(pts, cuts){
 }
 
 /* ---------- roofs: flat (parapet + deck), low hip, church gable ---------- */
+// autumn: a scatter of fallen leaves on a visible, not-too-steep roof slope, denser toward the eave (item 5).
+function roofLeaves(c, ref){
+  if (CSEASON !== 'autumn' || SNOW_ON || !c || c.length < 3) return '';
+  let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
+  if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
+  if (n[2] < 0.12 || !facing(n)) return '';
+  const sorted = c.slice().sort((a, b) => a[2] - b[2]), eA = sorted[0], eB = sorted[1], cen = avg(c);
+  const len = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]);
+  if (len < M(0.6)) return '';
+  const mid = [(eA[0] + eB[0]) / 2, (eA[1] + eB[1]) / 2, (eA[2] + eB[2]) / 2];
+  const up = norm([cen[0] - mid[0], cen[1] - mid[1], cen[2] - mid[2]]);
+  const rng = mulberry32((Math.round(eA[0] * 7 + eB[1] * 13 + cen[2] * 3) ^ 0x1eaf) >>> 0);
+  const cols = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
+  let s = ''; const nL = Math.max(6, Math.round(len / M(0.45)));
+  for (let k = 0; k < nL; k++){ const fa = rng(), fu = Math.pow(rng(), 1.9) * len * 0.42;
+    const bx = eA[0] + (eB[0] - eA[0]) * fa + up[0] * fu, by = eA[1] + (eB[1] - eA[1]) * fa + up[1] * fu, bz = eA[2] + (eB[2] - eA[2]) * fa + up[2] * fu;
+    const cc = P(bx, by, bz + M(0.02)), rr = M(0.055 + 0.04 * rng()), rot = (rng() * 360) | 0;
+    s += `<g transform="translate(${f(cc[0])} ${f(cc[1])}) rotate(${rot})"><ellipse rx="${f(rr)}" ry="${f(rr * 0.5)}" fill="${cols[(rng() * cols.length) | 0]}" opacity="0.82"/></g>`;
+  }
+  return s;
+}
+// seasonal window dressing on civic (round 13 item 5): spring flower box, summer awning. No open sashes on civic
+// (institutional sashes stay fixed — AGENTS). Drawn with the wall block so iso-figure draw order culls it.
+function civWindowSeason(w, b){
+  if ((CSEASON !== 'spring' && CSEASON !== 'summer') || w.hh > M(1.6)) return '';   // skip tall church lancets
+  const front = w.face === 'front', line = front ? b.x1 : b.y1;
+  const mk = (uu, out, z) => front ? [line + out, uu, z] : [uu, line + out, z];
+  const ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, w.cv];
+  const hsh = Math.abs(Math.sin(w.u * 0.37 + (b.x0 + b.y0) * 0.05) * 43758.5453) % 1;
+  const hw = w.hw, hh = w.hh, cv = w.cv, u0 = w.u - hw * 0.98, u1 = w.u + hw * 0.98;
+  if (CSEASON === 'spring'){
+    if (hsh > 0.5) return '';
+    const proj = M(0.24), bz1 = cv - hh - M(0.03), bz0 = bz1 - M(0.26), pm = cmat('#7a5236');
+    let s = poly3([mk(u0, 0, bz0), mk(u1, 0, bz0), mk(u1, proj, bz0), mk(u0, proj, bz0)], pm, 0.4, ref)
+      + poly3([mk(u0, proj, bz0), mk(u1, proj, bz0), mk(u1, proj, bz1), mk(u0, proj, bz1)], pm, 0.55, ref)
+      + poly3([mk(u1, 0, bz0), mk(u1, proj, bz0), mk(u1, proj, bz1), mk(u1, 0, bz1)], pm, 0.5, ref)
+      + poly3([mk(u0, 0, bz1), mk(u1, 0, bz1), mk(u1, proj, bz1), mk(u0, proj, bz1)], cmat('#3a2a1e'), 0.3, ref);
+    const fr = mulberry32((Math.round(w.u * 13 + cv * 7) ^ 0xf10b) >>> 0), cols = ['#e8687f', '#f0b43c', '#c77fd0', '#e7e2ef', '#ef8d5a'];
+    for (let k = 0; k < 5; k++){ const c = P(...mk(u0 + (u1 - u0) * (0.1 + 0.8 * fr()), proj * (0.35 + 0.45 * fr()), bz1 + M(0.03 + 0.09 * fr())));
+      s += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(M(0.055))}" fill="${cols[Math.floor(fr() * cols.length)]}" stroke="${INK}" stroke-width="0.3"/>`; }
+    return s;
+  }
+  if (CSEASON === 'summer'){
+    if (hsh > 0.5) return '';
+    const proj = M(0.52), tz = cv + hh + M(0.1), fz = cv + hh - M(0.24);
+    const palette = ['#b5452f', '#39618f', '#4a7d55', '#b07a2e'], base = palette[Math.floor(hsh * 4) % 4];
+    const stripeA = { l: mix(base, '#ffffff', .12), m: base, d: mix(base, '#000000', .22) }, stripeB = { l: '#f4efe4', m: '#e9e3d6', d: '#d3ccbd' };
+    const nStr = Math.max(3, Math.round((u1 - u0) / M(0.34)));
+    let s = '';
+    for (let k = 0; k < nStr; k++){ const a = u0 + (u1 - u0) * k / nStr, c = u0 + (u1 - u0) * (k + 1) / nStr;
+      s += poly3([mk(a, 0, tz), mk(c, 0, tz), mk(c, proj, fz), mk(a, proj, fz)], k % 2 ? stripeB : stripeA, 0.25, ref); }
+    s += poly3([mk(u0, proj, fz), mk(u1, proj, fz), mk(u1, proj, fz - M(0.13)), mk(u0, proj, fz - M(0.13))], stripeA, 0.4, ref);
+    s += ink(pd([mk(u0, 0, tz), mk(u0, proj, fz)], false), 0.5) + ink(pd([mk(u1, 0, tz), mk(u1, proj, fz)], false), 0.5);
+    return s;
+  }
+  return '';
+}
 // fallen snow on one roof slope: a snow blanket shaded by the slope normal, a wavy eave lip and short
 // icicles. Only on visible, not-too-steep slopes. Follows the roof plane (engine primitive).
 function snowFace(c, ref){
@@ -949,7 +1006,7 @@ function snowFace(c, ref){
   return s;
 }
 // roof slope with snow cap (for every wing/feature roof, so snow covers more than the main roof)
-function roofP(pts, w, ref){ return poly3(pts, CUR.roof, w, ref) + snowFace(pts, ref); }
+function roofP(pts, w, ref){ return poly3(pts, CUR.roof, w, ref) + snowFace(pts, ref) + roofLeaves(pts, ref); }
 // snow blanket on a flat roof-cap top (cupola/tower/arcade/pediment caps)
 function snowTop(x0, y0, x1, y1, z){ return SNOW_ON ? fill(pd([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]), tone([0, 0, 1], SNOWMAT)) : ''; }
 function drawRoof(b, model){
@@ -960,7 +1017,17 @@ function drawRoof(b, model){
     const cWall = CUR.wall, cTop = tone([0, 0, 1], CUR.trim);
     const deckCol = nightHex(mix('#6b6c68', m.d, 0.3));
     s += fill(pd([[b.x0, b.y0, z], [b.x1, b.y0, z], [b.x1, b.y1, z], [b.x0, b.y1, z]]), deckCol);   // clean membrane deck (no smudge blobs)
-    if (SNOW_ON) s += fill(pd([[b.x0 + t, b.y0 + t, z + .04], [b.x1 - t, b.y0 + t, z + .04], [b.x1 - t, b.y1 - t, z + .04], [b.x0 + t, b.y1 - t, z + .04]]), tone([0, 0, 1], SNOWMAT));   // snow on the flat deck
+    if (SNOW_ON){
+      // lumpy snow load on the flat deck (round 13 item 4): a base sheet + a few seeded rounded mounds
+      const dx0 = b.x0 + t, dy0 = b.y0 + t, dx1 = b.x1 - t, dy1 = b.y1 - t;
+      s += fill(pd([[dx0, dy0, z + .04], [dx1, dy0, z + .04], [dx1, dy1, z + .04], [dx0, dy1, z + .04]]), tone([0, 0, 1], SNOWMAT), 'opacity="0.9"');
+      const mr = mulberry32((Math.round(b.x0 * 7 + b.y0 * 13) ^ 0x5e0f) >>> 0), g = clamp01(WGROW);
+      const nM = Math.max(2, Math.min(7, Math.round((dx1 - dx0) * (dy1 - dy0) / (M(3.5) * M(3.5)))));
+      for (let k = 0; k < nM; k++){ const R = M(0.55 + mr() * 0.75), mx = dx0 + R + mr() * Math.max(0.01, dx1 - dx0 - 2 * R), my = dy0 + R + mr() * Math.max(0.01, dy1 - dy0 - 2 * R);
+        const hh = Math.min(M(0.34), R * 0.42) * (0.4 + 0.6 * g), seed = Math.round(mx * 3 + my * 5);
+        const A = on(PZ(z + .05), blobUV(mx, my, R, R * 0.8, seed, 14)), B = on(PZ(z + .05 + hh), blobUV(mx, my, R * 0.4, R * 0.32, seed + 1, 10));
+        s += loft(A, B, nr => tone(nr, SNOWMAT)) + fill(pd(B), tone([0, 0, 1], SNOWMAT)) + hullInk([...A, ...B], 0.55); }
+    }
     s += rooftopUnits(b);                                              // mechanical units + vent, inside the parapet
     if (facing([1, 0, 0])) s += fill(pd([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x1, b.y0, cz]]), tone([1, 0, 0], cWall));
     if (facing([0, 1, 0])) s += fill(pd([[b.x0, b.y1, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x0, b.y1, cz]]), tone([0, 1, 0], cWall));
@@ -986,7 +1053,7 @@ function drawRoof(b, model){
     let o = '';
     for (const p0 of pieces){
       const c = applyCuts(p0, cuts);
-      if (c.length >= 3){ const base = poly3(c, mat, w, ref); if (base) o += base + valleyStrips(c, cuts) + snowFace(c, ref); }   // fallen snow follows each visible slope
+      if (c.length >= 3){ const base = poly3(c, mat, w, ref); if (base) o += base + valleyStrips(c, cuts) + snowFace(c, ref) + roofLeaves(c, ref); }   // fallen snow / autumn leaves follow each visible slope
     }
     return o;
   };
@@ -1110,6 +1177,7 @@ function drawBlock(b, model, opt){
     const plane = w.face === 'front' ? planeF : planeL, nrm = w.face === 'front' ? nF : nL;
     if (!facing(nrm)) continue;
     s += civWin(plane, nrm, w.u, w.cv, w.hw, w.hh, w.kind, litNow(w));
+    s += civWindowSeason(w, b);                        // spring flower box / summer awning (item 5)
   }
   // electric meter on the side (+y) wall of the main block (item 14)
   if (b.id === 0 && facing(nL)){

@@ -686,10 +686,11 @@ function buildHouse(seed, lotI){
   // ---- roof type (main) ----
   let roofPick = rPick(r, R.roofs), crossGable = false, mainRoof = roofPick;
   if (roofPick === 'cross'){ mainRoof = 'gable'; crossGable = true; }
-  if (styleKey === 'spanish'){ mainRoof = 'hip'; }
+  // Spanish/Mission: a flat roof hidden behind a raised curved Mission parapet (round 13 item 4 — a curved
+  // parapet must never be inserted into a hip roof; barrel tile survives as the parapet coping).
+  if (styleKey === 'spanish'){ mainRoof = 'flat'; }
   // real pitches: a flat roof is ~2-4 deg; a modern shed must read as a slope (3:12-4:12 ~ 14-18 deg)
   let pitchMain = Math.round(mainRoof === 'flat' ? rRange(r, 2, 4) : mainRoof === 'shed' ? rRange(r, 16, 18) : mainRoof === 'mansard' ? rRange(r, 70, 76) : rRange(r, R.pitch[0], R.pitch[1]));
-  if (styleKey === 'spanish') pitchMain = Math.round(rRange(r, 12, 16));
   // symmetric / long styles and sheds: ridge along y so the eave faces the front.
   // frontGable styles (shotgun, Tudor) put the gable end on the street.
   let mainRidge = (mainRoof === 'flat' || mainRoof === 'shed' || mainRoof === 'mansard') ? 'y'
@@ -1777,6 +1778,28 @@ function drawCornice(b, model){
 }
 // fallen snow on one roof slope: a snow blanket shaded by the slope normal, a wavy lip at the eave,
 // and short icicles hanging below. Only on visible, not-too-steep slopes. Follows the roof plane.
+// autumn: a scatter of fallen leaves on a visible, not-too-steep roof slope, denser toward the eave/gutter
+// (round 13 item 5). In the static roof art, so iso-figure draw order culls it where a nearer part covers it.
+function roofLeaves(c, ref){
+  if (SEASON !== 'autumn' || SNOW_ON || !c || c.length < 3) return '';
+  let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
+  if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
+  if (n[2] < 0.12 || !facing(n)) return '';
+  const sorted = c.slice().sort((a, b) => a[2] - b[2]), eA = sorted[0], eB = sorted[1], cen = avg(c);
+  const len = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]);
+  if (len < M(0.6)) return '';
+  const mid = [(eA[0] + eB[0]) / 2, (eA[1] + eB[1]) / 2, (eA[2] + eB[2]) / 2];
+  const up = norm([cen[0] - mid[0], cen[1] - mid[1], cen[2] - mid[2]]);     // eave -> up the slope
+  const rng = mulberry32((Math.round(eA[0] * 7 + eB[1] * 13 + cen[2] * 3) ^ 0x1eaf) >>> 0);
+  const cols = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
+  let s = ''; const nL = Math.max(6, Math.round(len / M(0.45)));
+  for (let k = 0; k < nL; k++){ const fa = rng(), fu = Math.pow(rng(), 1.9) * len * 0.42;
+    const bx = eA[0] + (eB[0] - eA[0]) * fa + up[0] * fu, by = eA[1] + (eB[1] - eA[1]) * fa + up[1] * fu, bz = eA[2] + (eB[2] - eA[2]) * fa + up[2] * fu;
+    const cc = P(bx, by, bz + M(0.02)), rr = M(0.055 + 0.04 * rng()), rot = (rng() * 360) | 0;
+    s += `<g transform="translate(${f(cc[0])} ${f(cc[1])}) rotate(${rot})"><ellipse rx="${f(rr)}" ry="${f(rr * 0.5)}" fill="${cols[(rng() * cols.length) | 0]}" opacity="0.82"/></g>`;
+  }
+  return s;
+}
 function snowFace(c, ref, heavy){
   if (!SNOW_ON || !c || c.length < 3) return '';
   let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
@@ -1971,7 +1994,7 @@ function roofOf(b, model){
     const c = applyCuts(p, cuts);
     if (c.length < 3) return '';
     const base = poly3(c, mat, w, ref);
-    return base ? base + valleyStrips(c, cuts) + snowFace(c, ref, model.styleKey === 'cabin' && !!b.main) : '';   // fallen snow follows each visible slope; cabin mains carry a heavy blanket
+    return base ? base + valleyStrips(c, cuts) + snowFace(c, ref, model.styleKey === 'cabin' && !!b.main) + roofLeaves(c, ref) : '';   // fallen snow / autumn leaves follow each visible slope
   };
   const endInside = (axis, val) => (model.blocks || []).some(o => {
     if (o === b) return false;
@@ -2007,7 +2030,17 @@ function roofOf(b, model){
     // recessed roof deck: a mid-tone membrane/gravel grey (darker than the coping, not black), lightly flecked
     const deckCol = nightHex(mix('#6e706c', m.d, .22), NT * 0.75);
     s += fill(pd([[X0, Y0, z],[X1, Y0, z],[X1, Y1, z],[X0, Y1, z]]), deckCol);
-    if (SNOW_ON) s += fill(pd([[X0 + t, Y0 + t, z + .04],[X1 - t, Y0 + t, z + .04],[X1 - t, Y1 - t, z + .04],[X0 + t, Y1 - t, z + .04]]), tone([0, 0, 1], SNOWMAT));   // snow on the flat deck
+    if (SNOW_ON){
+      // lumpy snow load on the flat deck (round 13 item 4): a base sheet + a few seeded rounded mounds
+      const dx0 = X0 + t, dy0 = Y0 + t, dx1 = X1 - t, dy1 = Y1 - t;
+      s += fill(pd([[dx0, dy0, z + .04],[dx1, dy0, z + .04],[dx1, dy1, z + .04],[dx0, dy1, z + .04]]), tone([0, 0, 1], SNOWMAT), 'opacity="0.9"');
+      const mr = mulberry32((Math.round(X0 * 7 + Y0 * 13) ^ 0x5e0f) >>> 0), g = clamp01(WGROW);
+      const nM = Math.max(2, Math.min(6, Math.round((dx1 - dx0) * (dy1 - dy0) / (M(3.2) * M(3.2)))));
+      for (let k = 0; k < nM; k++){ const R = M(0.5 + mr() * 0.65), mx = dx0 + R + mr() * Math.max(0.01, dx1 - dx0 - 2 * R), my = dy0 + R + mr() * Math.max(0.01, dy1 - dy0 - 2 * R);
+        const hh = Math.min(M(0.3), R * 0.42) * (0.4 + 0.6 * g), seed = Math.round(mx * 3 + my * 5);
+        const A = on(PZ(z + .05), blobUV(mx, my, R, R * 0.8, seed, 14)), B = on(PZ(z + .05 + hh), blobUV(mx, my, R * 0.4, R * 0.32, seed + 1, 10));
+        s += loft(A, B, nr => tone(nr, SNOWMAT)) + fill(pd(B), tone([0, 0, 1], SNOWMAT)) + hullInk([...A, ...B], 0.55); }
+    }
     { let g = ''; for (let gx = X0 + 3; gx < X1 - 2; gx += 5) for (let gy = Y0 + 3; gy < Y1 - 2; gy += 5) g += pd(on(PZ(z + .02), ellUV(gx + (gy % 7) * .3, gy, .5, .5, 6))); s += `<path d="${g}" fill="${mix(deckCol, '#000000', .25)}" opacity=".35"/>`; }
     { let sm = ''; for (let sy = Y0 + M(0.9); sy < Y1 - M(0.5); sy += M(0.9)) sm += pd([[X0 + t, sy, z + .03],[X1 - t, sy, z + .03]], false); s += `<path d="${sm}" fill="none" stroke="${mix(deckCol, '#ffffff', .12)}" stroke-width=".45" opacity=".5"/>`; }   // membrane seams
     // far inner faces (recess walls that face the viewer): -x inner at x=X0+t (+x normal), -y inner at y=Y0+t (+y normal)
@@ -2562,6 +2595,7 @@ function drawBlock(b, model, bi, opt){
     const zf = b.z0 + w.floor * floorH, cv = zf + M(w.sillM) + M(w.hM) / 2, hw = M(w.wM) / 2, hh = M(w.hM) / 2;
     s += windowOn(plane, nrm, w.u, cv, hw, hh, w.type, w.muntins, { arch: w.arch, nosill: true, hood: false, host, brickArch: model.wallKind === 'brick' && !!w.arch });
     s += openSashSvg(w, b, cv, hw, hh);                 // summer: some casements cracked open (seeded)
+    s += windowSeason(w, b, cv, hw, hh);                // spring flower box / summer awning (item 5)
     if (w.group){
       if (!seenG[w.group]){
         seenG[w.group] = 1;
@@ -2621,7 +2655,7 @@ function drawBlock(b, model, bi, opt){
 // the roof and everything that rides on it (parapet, cupola, vents, roof chimney) — one "roof" assembly phase
 function roofBundle(b, model){
   let s = roofOf(b, model);
-  if (b.main && model.styleKey === 'spanish') s += missionParapet(b);
+  if (b.main && model.styleKey === 'spanish' && b.roof === 'flat') s += missionParapet(b);   // only on a flat roof — never inserted into a hip (item 4)
   if (b.main && model.cupola) s += drawCupola(b, model);
   if (b.main && model.roofVents) s += drawVents(b, model);
   if (b.main && model.chimneyRoof && model.chimneyKind !== 'none') s += drawChimney(model);
@@ -2906,9 +2940,12 @@ function missionParapet(b){
   const face = [[y0, z - M(0.02)], ...edge, [y1, z - M(0.02)]];
   const xP = b.x1 + M(0.06);
   let s = shape(on(PX(xP), face), tone([1, 0, 0], CUR.wall), 0.65);
+  // barrel-tile coping: a terracotta capping run that follows the curved top (keeps the Spanish tile identity)
+  const tileM = matN('#b0582e', .5), ref = [xP, (y0 + y1) / 2, z + M(0.8)], up = M(0.14);
   for (let i = 0; i < n; i++){
-    const a = edge[i], c = edge[i + 1], up = M(0.1);
-    s += poly3(on(PX(xP + 0.05), [[a[0], a[1]], [c[0], c[1]], [c[0], c[1] + up], [a[0], a[1] + up]]), CUR.trim, 0.3, [xP, (y0 + y1) / 2, z + M(0.8)]);
+    const a = edge[i], c = edge[i + 1];
+    s += poly3(on(PX(xP + 0.05), [[a[0], a[1]], [c[0], c[1]], [c[0], c[1] + up], [a[0], a[1] + up]]), tileM, 0.3, ref);
+    if (i % 2 === 0) s += `<path d="${pd(on(PX(xP + 0.06), [[(a[0] + c[0]) / 2, (a[1] + c[1]) / 2], [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2 + up]]), false)}" fill="none" stroke="#7e3a1e" stroke-width="0.5" opacity="0.6"/>`;   // tile ridges
   }
   return s;
 }
@@ -3770,6 +3807,43 @@ function openSashSvg(w, b, cv, hw, hh){
   const pane = [mk(u0, 0, z0), mk(u0, 0, z1), mk(u0 + du, proj, z1), mk(u0 + du, proj, z0)];
   return poly3(pane, CLEAR, 1.0, ref)
     + fill(pd([mk(u0 + du * 0.18, proj * 0.18, z1 - hh * 0.3), mk(u0 + du * 0.5, proj * 0.5, z1 - hh * 0.3), mk(u0 + du * 0.5, proj * 0.5, cv), mk(u0 + du * 0.18, proj * 0.18, cv)]), '#ffffff', 'opacity="0.3"');
+}
+// seasonal window dressing (round 13 item 5): a spring flower box under the sill, a summer awning over the head.
+// Projects from the wall face and is drawn with the wall block, so iso-figure draw order culls it behind nearer parts.
+function windowSeason(w, b, cv, hw, hh){
+  if (w.room === 'bath' || w.type === 'clerestory' || w.type === 'ribbon') return '';
+  const front = w.face === 'front', line = front ? b.x1 : b.y1;
+  const mk = (uu, out, z) => front ? [line + out, uu, z] : [uu, line + out, z];
+  const ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, cv];
+  const hsh = Math.abs(Math.sin(w.u * 0.37 + w.floor * 3.1 + (b.x0 + b.y0) * 0.05) * 43758.5453) % 1;
+  const u0 = w.u - hw * 0.98, u1 = w.u + hw * 0.98;
+  if (SEASON === 'spring'){
+    if (w.floor !== 0 || hsh > 0.55) return '';          // flower boxes on a seeded subset of ground-floor windows
+    const proj = M(0.24), bz1 = cv - hh - M(0.03), bz0 = bz1 - M(0.26);
+    const pm = matN('#7a5236', .5);
+    let s = poly3([mk(u0, 0, bz0), mk(u1, 0, bz0), mk(u1, proj, bz0), mk(u0, proj, bz0)], pm, 0.4, ref)
+      + poly3([mk(u0, proj, bz0), mk(u1, proj, bz0), mk(u1, proj, bz1), mk(u0, proj, bz1)], pm, 0.55, ref)
+      + poly3([mk(u1, 0, bz0), mk(u1, proj, bz0), mk(u1, proj, bz1), mk(u1, 0, bz1)], pm, 0.5, ref)
+      + poly3([mk(u0, 0, bz1), mk(u1, 0, bz1), mk(u1, proj, bz1), mk(u0, proj, bz1)], matN('#3a2a1e', .5), 0.3, ref);   // soil top
+    const fr = mulberry32((Math.round(w.u * 13 + cv * 7) ^ 0xf10b) >>> 0), cols = ['#e8687f', '#f0b43c', '#c77fd0', '#e7e2ef', '#ef8d5a'];
+    for (let k = 0; k < 5; k++){ const c = P(...mk(u0 + (u1 - u0) * (0.1 + 0.8 * fr()), proj * (0.35 + 0.45 * fr()), bz1 + M(0.03 + 0.09 * fr())));
+      s += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(M(0.055))}" fill="${cols[Math.floor(fr() * cols.length)]}" stroke="${INK}" stroke-width="0.3"/>`; }
+    return s;
+  }
+  if (SEASON === 'summer'){
+    if (hsh > 0.5) return '';                              // awnings over a seeded subset of windows
+    const proj = M(0.52), tz = cv + hh + M(0.1), fz = cv + hh - M(0.24);
+    const palette = ['#b5452f', '#39618f', '#4a7d55', '#b07a2e'], base = palette[Math.floor(hsh * 4) % 4];
+    const stripeA = { l: mix(base, '#ffffff', .12), m: base, d: mix(base, '#000000', .22) }, stripeB = { l: '#f4efe4', m: '#e9e3d6', d: '#d3ccbd' };
+    const nStr = Math.max(3, Math.round((u1 - u0) / M(0.34)));
+    let s = '';
+    for (let k = 0; k < nStr; k++){ const a = u0 + (u1 - u0) * k / nStr, c = u0 + (u1 - u0) * (k + 1) / nStr;
+      s += poly3([mk(a, 0, tz), mk(c, 0, tz), mk(c, proj, fz), mk(a, proj, fz)], k % 2 ? stripeB : stripeA, 0.25, ref); }
+    s += poly3([mk(u0, proj, fz), mk(u1, proj, fz), mk(u1, proj, fz - M(0.13)), mk(u0, proj, fz - M(0.13))], stripeA, 0.4, ref);   // valance
+    s += ink(pd([mk(u0, 0, tz), mk(u0, proj, fz)], false), 0.5) + ink(pd([mk(u1, 0, tz), mk(u1, proj, fz)], false), 0.5);
+    return s;
+  }
+  return '';
 }
 // spring: a scatter of blossom specks over a deciduous canopy, density/opacity rising with WGROW.
 function blossoms(x, y, rad, z0, z1){
