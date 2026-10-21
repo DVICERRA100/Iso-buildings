@@ -1657,16 +1657,17 @@ function apparatusBays(B){
     // apparatus-floor glow leaking under the door at night (ISO-GLOW bloom)
     if (night){ const spill = on(plane, rectUV(u0 - M(0.2), B.z0 - M(0.1), u1 + M(0.2), B.z0 + (B.z1 - B.z0) * 0.3));
       s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffce73', `opacity="${(0.42 * g).toFixed(2)}"`)}</g>`; }
-    // red alarm lamp on a bracket above each bay — crisp ISO-GLOW halo + bright lens so it reads clearly at night
-    const lampZ = B.z1 + M(0.55);
+    // red alarm beacon on a bracket above each bay — a saturated RED lens + red ISO-GLOW halo so it reads
+    // unmistakably at night (the lens itself is red, not a pale/white core, which is what washed it out before)
+    const lampZ = B.z1 + M(0.6);
     if (night){
-      const bloom = on(plane, ellUV(cu, lampZ, M(0.72), M(0.72), 16));
-      s += `<g filter="url(#${WARM_ID})">${fill(pd(bloom), '#ff5030', `opacity="${(0.55 * g).toFixed(2)}"`)}</g>`;   // soft bloom behind
-      s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.44), M(0.44), 16))), '#ff5a3c', `opacity="${(0.4 * g).toFixed(2)}"`);    // crisp outer halo ring
-      s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.29), M(0.29), 14))), '#ff7a4a', `opacity="${(0.7 * g).toFixed(2)}"`);    // crisp inner halo
+      const bloom = on(plane, ellUV(cu, lampZ, M(0.98), M(0.98), 16));
+      s += `<g filter="url(#${WARM_ID})">${fill(pd(bloom), '#ff3a1e', `opacity="${(0.72 * g).toFixed(2)}"`)}</g>`;   // soft red bloom behind
+      s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.52), M(0.52), 16))), '#ff4326', `opacity="${(0.55 * g).toFixed(2)}"`);   // crisp outer halo ring
+      s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.34), M(0.34), 14))), '#ff5a34', `opacity="${(0.88 * g).toFixed(2)}"`);   // crisp inner halo
     }
-    s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.17), M(0.17), 10))), night ? '#ffcf9c' : tone(n, cmat('#8a2b22'))) + ink(pd(on(plane, ellUV(cu, lampZ, M(0.17), M(0.17), 10)), false), 0.4);
-    if (night) s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.085), M(0.085), 10))), '#fff2e6');   // hot centre reads as "on"
+    s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.21), M(0.21), 12))), night ? '#ff4a2a' : tone(n, cmat('#8a2b22'))) + ink(pd(on(plane, ellUV(cu, lampZ, M(0.21), M(0.21), 12)), false), 0.45);
+    if (night) s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.1), M(0.1), 10))), '#ffd3ac');   // warm hot centre reads as "on" (not washed white)
   }
   return s;
 }
@@ -2611,14 +2612,20 @@ function blossoms(x, y, rad, z0, z1){
   return s;
 }
 
-// screen-space hull of the whole scene (lot diamond + building massing + tree tops), for clipping the
-// weather veil/rain so the card's rectangular edge never shows. Uses the card's live projection.
+// Clip region for the haze/fog veil and rain: the UNION of each scene part's own screen silhouette
+// (lot slab, every building block, the tower/spire, hose tower, cupola, each tree). A single convex hull of
+// the whole scene would bridge the gaps between the tall building top and the lot edges, filling the sky with
+// a visible hexagon — so we union tight per-part hulls instead; the veil never extends past the scene outline.
 function sceneClipPath(model){
-  const pts = [];
-  for (const x of [0, model.lotD]) for (const y of [0, model.lotW]) pts.push(P(x, y, GZ));
-  for (const x of [0, model.lotD]) for (const y of [0, model.lotW]) pts.push(P(x, y, model.maxZ));
-  for (const t of model.treeSpots || []) pts.push(P(t.x, t.y, GZ + M(t.h)));
-  return sp(hull(pts));
+  const feat = model.feat, subs = [];
+  const add = pts => { if (pts.length >= 3) subs.push(sp(hull(pts))); };
+  { const p = []; for (const x of [0, model.lotD]) for (const y of [0, model.lotW]) for (const z of [0, GZ]) p.push(P(x, y, z)); add(p); }   // lot slab incl cut-earth faces
+  for (const b of model.blocks){ const p = []; for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]) for (const z of [b.z0, b.z1]) p.push(P(x, y, z)); p.push(P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, roofPeak(b))); add(p); }
+  if (feat.tower){ const t = feat.tower, top = Math.max(t.belfryTop + M(0.3) + (t.spireH || 0) + M(1.6), t.belfryTop + M(3.3)); const p = []; for (const x of [t.x0, t.x1]) for (const y of [t.y0, t.y1]) p.push(P(x, y, GZ)); p.push(P((t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2, top)); add(p); }
+  if (feat.hoseTower){ const t = feat.hoseTower, p = []; for (const x of [t.x0, t.x1]) for (const y of [t.y0, t.y1]){ p.push(P(x, y, GZ)); p.push(P(x, y, t.top + M(1.2))); } add(p); }
+  if (feat.cupola){ const c = feat.cupola, top = c.baseZ + M(c.kind === 'clockTower' ? 12 : 7.2), p = []; for (const dx of [-M(1.7), M(1.7)]) for (const dy of [-M(1.7), M(1.7)]) p.push(P(c.cx + dx, c.cy + dy, c.baseZ)); p.push(P(c.cx, c.cy, top)); add(p); }
+  for (const t of model.treeSpots || []) add([P(t.x - M(t.r), t.y, GZ), P(t.x + M(t.r), t.y, GZ), P(t.x, t.y - M(t.r), GZ), P(t.x, t.y + M(t.r), GZ), P(t.x, t.y, GZ + M(t.h))]);
+  return subs.join('');
 }
 
 /* ============================================================

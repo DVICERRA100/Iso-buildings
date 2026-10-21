@@ -3557,15 +3557,18 @@ function weatherOverlay(vbW, vbH, seed){
   return s;
 }
 
-// screen-space hull of the whole scene (lot diamond + building massing + tree tops), for clipping the
-// weather veil/rain so the card's rectangular edge never shows. Uses the card's live projection.
+// Clip region for the haze/fog veil and rain: the UNION of each scene part's own screen silhouette
+// (lot slab, every building block, the turret, each tree). A single convex hull of the whole scene would
+// bridge the gaps between the building top and the lot edges, filling the sky with a visible hexagon — so
+// we union tight per-part hulls instead, and the veil never extends past the real scene outline.
 function sceneClipPath(model){
-  const pts = [];
-  for (const x of [0, model.lotD]) for (const y of [0, model.lotW]) pts.push(P(x, y, GZ));
-  const bb = model.blocks.reduce((a, b) => ({ x0: Math.min(a.x0, b.x0), x1: Math.max(a.x1, b.x1), y0: Math.min(a.y0, b.y0), y1: Math.max(a.y1, b.y1) }), { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9 });
-  for (const x of [bb.x0, bb.x1 + M(2)]) for (const y of [bb.y0, bb.y1]) pts.push(P(x, y, model.maxZ));
-  for (const t of model.treeSpots || []) pts.push(P(t.x, t.y, GZ + M(t.h)));
-  return sp(hull(pts));
+  const subs = [];
+  const add = pts => { if (pts.length >= 3) subs.push(sp(hull(pts))); };
+  { const p = []; for (const x of [0, model.lotD]) for (const y of [0, model.lotW]) for (const z of [0, GZ]) p.push(P(x, y, z)); add(p); }   // lot slab incl cut-earth faces
+  for (const b of model.blocks){ const p = []; for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]) for (const z of [b.z0, b.z1]) p.push(P(x, y, z)); p.push(P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, roofPeak(b))); add(p); }
+  if (model.turret){ const t = turretGeom(model), p = []; for (let k = 0; k < 10; k++){ const a = k / 10 * Math.PI * 2; p.push(P(t.cx + Math.cos(a) * t.r, t.cy + Math.sin(a) * t.r, GZ)); } p.push(P(t.cx, t.cy, model.maxZ)); add(p); }
+  for (const t of model.treeSpots || []) add([P(t.x - t.rad, t.y, GZ), P(t.x + t.rad, t.y, GZ), P(t.x, t.y - t.rad, GZ), P(t.x, t.y + t.rad, GZ), P(t.x, t.y, GZ + M(t.h))]);
+  return subs.join('');
 }
 
 /* ---------- assemble one house ---------- */
