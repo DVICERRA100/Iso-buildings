@@ -1580,6 +1580,42 @@ function layoutSite(model){
         { model.snowAngels.push({ x, y, ang: rRange(srng, 0, 360) }); taken.push([x, y]); }
     }
   }
+  // ---- autumn / spring / summer props (deterministic; drawn only in-season; dedicated rng, composition safe) ----
+  model.leafPiles = []; model.pumpkins = []; model.puddlesP = []; model.flowerBeds = []; model.birds = []; model.sprinklers = []; model.fireflies = [];
+  {
+    const prng = mulberry32((model.seed ^ 0x5eac07) >>> 0);
+    const openSpot = (x, y, clear) =>
+      x > M(0.8) && x < model.lotD - M(0.8) && y > M(0.8) && y < model.lotW - M(0.8)
+      && masses.every(m => distRect(x, y, m) > clear)
+      && distRect(x, y, model.walk) > clear * 0.7
+      && (!model.drive || distRect(x, y, model.drive) > clear * 0.7)
+      && (model.treeSpots || []).every(t => Math.hypot(x - t.x, y - t.y) > t.rad + clear * 0.5)
+      && (model.shrubs || []).every(s => Math.hypot(x - s.x, y - s.y) > s.r + clear * 0.4)
+      && !crownHits(x, y, 1.2, M(0.4));
+    const spots = [];
+    const lawnSpots = (want, clear) => { const out = [];
+      for (let k = 0; k < want * 8 && out.length < want; k++){ const x = rRange(prng, M(0.9), model.lotD - M(0.9)), y = rRange(prng, M(0.9), model.lotW - M(0.9));
+        if (openSpot(x, y, clear) && out.every(p => Math.hypot(p.x - x, p.y - y) > clear * 1.6) && spots.every(p => Math.hypot(p.x - x, p.y - y) > clear)) out.push({ x, y }); }
+      out.forEach(p => spots.push(p)); return out; };
+    // autumn: leaf piles (2-3, rake on the first); pumpkins flanking the steps
+    lawnSpots(2 + (prng() < 0.6 ? 1 : 0), M(1.0)).forEach((p, i) => model.leafPiles.push({ x: p.x, y: p.y, r: M(0.55 + prng() * 0.3), rake: i === 0 }));
+    { const base = model.stepBox ? model.stepBox.x1 : outer;
+      for (const dy of [-M(0.95), M(0.95)]){ const x = base + M(0.35), y = door + dy;
+        if (x < model.lotD - M(0.4) && y > M(0.5) && y < model.lotW - M(0.5) && masses.every(m => distRect(x, y, m) > M(0.1)))
+          model.pumpkins.push({ x, y, r: M(0.25 + prng() * 0.08) }); }
+      if (model.pumpkins.length && prng() < 0.55){ const p0 = model.pumpkins[0]; model.pumpkins.push({ x: p0.x + M(0.33), y: p0.y + M(0.3), r: M(0.19) }); } }
+    // spring: puddles (2-3), foundation-bed flowers, birds (1-2)
+    lawnSpots(2 + (prng() < 0.5 ? 1 : 0), M(0.9)).forEach(p => model.puddlesP.push({ x: p.x, y: p.y, rx: M(0.5 + prng() * 0.55), ry: M(0.3 + prng() * 0.3) }));
+    { const sx = Math.min(model.lotD - M(0.7), outer + M(0.5)), cols = ['#e8687f', '#f0b43c', '#c77fd0', '#e7e2ef', '#ef8d5a'];
+      for (let yy = b.y0 + M(0.5); yy <= b.y1 - M(0.5); yy += M(0.8)){ const y = yy + rRange(prng, -M(0.1), M(0.1));
+        if (y > model.walk.y0 - M(0.4) && y < model.walk.y1 + M(0.4)) continue;
+        if (y < M(0.4) || y > model.lotW - M(0.4)) continue;
+        model.flowerBeds.push({ x: sx + rRange(prng, -M(0.08), M(0.08)), y, col: cols[Math.floor(prng() * cols.length)] }); } }
+    lawnSpots(1 + (prng() < 0.5 ? 1 : 0), M(0.8)).forEach(p => model.birds.push({ x: p.x, y: p.y, phase: prng(), col: prng() < 0.5 ? '#8a5a3c' : '#5a6b7a' }));
+    // summer: a sprinkler + a few fireflies
+    lawnSpots(1, M(1.4)).forEach(p => model.sprinklers.push({ x: p.x, y: p.y, phase: prng() * 6.28 }));
+    lawnSpots(3 + Math.floor(prng() * 3), M(0.6)).forEach(p => model.fireflies.push({ x: p.x, y: p.y, phase: prng() }));
+  }
 }
 /* ---------- roofs ----------
    Pitch is per block (degrees). Eave overhang is per style. Every visible horizontal eave gets a
@@ -2353,6 +2389,7 @@ function drawBlock(b, model, bi, opt){
     if (!facing(nrm)) continue;
     const zf = b.z0 + w.floor * floorH, cv = zf + M(w.sillM) + M(w.hM) / 2, hw = M(w.wM) / 2, hh = M(w.hM) / 2;
     s += windowOn(plane, nrm, w.u, cv, hw, hh, w.type, w.muntins, { arch: w.arch, nosill: true, hood: false, host, brickArch: model.wallKind === 'brick' && !!w.arch });
+    s += openSashSvg(w, b, cv, hw, hh);                 // summer: some casements cracked open (seeded)
     if (w.group){
       if (!seenG[w.group]){
         seenG[w.group] = 1;
@@ -2939,6 +2976,7 @@ function treePart(t){
   const rings = prof.map(([fz, fr]) => on(PZ(trunkTop + (topZ - trunkTop) * fz), ellUV(x, y, rad * fr, rad * (kind === 'liveoak' ? fr * 0.72 : fr), 14)));
   for (let i = 0; i < rings.length - 1; i++) svg += loft(rings[i], rings[i + 1], nr => tone(nr, canopyM));
   svg += fill(pd(rings[rings.length - 1]), tone([0, 0, 1], canopyM)) + hullInk(rings.flat(), 1.6);
+  if (kind === 'deciduous') svg += blossoms(x, y, rad, trunkTop, topZ);   // spring: blossom specks on deciduous canopies
   return { at: [x - rad, y - rad, GZ], svg };
 }
 
@@ -3310,6 +3348,148 @@ function flurryAmt(seed){
   const T = 22, off = ((seed >>> 0) % 997) / 997 * T, t = (CLOCK + off) % T, win = 3.2;
   return t > win ? 0 : Math.sin(t / win * Math.PI);
 }
+
+/* ---------- autumn / spring / summer props (parallel to winter) ----------
+   DRAWN only in their season. Piles/pumpkins/flowers/blossoms grow with WGROW (settled at load, grow-in
+   after a reroll). Blowing leaves, birds, sprinkler sweep and firefly blink are ambient off CLOCK. Placement
+   is seeded from a dedicated prop rng in layoutSite, so the composition never moves. */
+const LEAFCOLS = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
+// a low pile of fallen leaves (overlapping warm clumps), optionally with a leaf rake leaning on it.
+function leafPilePart(p){
+  if (SEASON !== 'autumn') return null;
+  const g = 0.4 + 0.6 * ease(clamp01(WGROW)), R = p.r * g;
+  const rng = mulberry32((Math.round(p.x * 7 + p.y * 13) ^ 0x1eaf) >>> 0);
+  let svg = fill(pd(on(PZ(GZ + 0.03), ellUV(p.x, p.y, R * 1.2, R * 0.82, 16))), '#7a5a2c', 'opacity="0.35"');
+  for (let k = 0; k < 11; k++){ const a = rng() * Math.PI * 2, rr = R * (0.15 + 0.85 * rng());
+    const cx = p.x + Math.cos(a) * rr * 0.72, cy = p.y + Math.sin(a) * rr * 0.5, cz = GZ + M(0.04) + rng() * R * 0.16, rad = R * (0.3 + 0.24 * rng());
+    svg += fill(pd(on(PZ(cz), ellUV(cx, cy, rad, rad * 0.68, 8))), LEAFCOLS[Math.floor(rng() * LEAFCOLS.length)], 'opacity="0.92"'); }
+  svg += ink(pd(on(PZ(GZ + M(0.05)), ellUV(p.x, p.y, R * 0.85, R * 0.55, 12)), false), 0.3);
+  if (p.rake){
+    const bx = p.x - R * 0.7, by = p.y + R * 0.2, tx = p.x - R * 1.7, ty = p.y - M(0.25), tz = GZ + M(1.5);
+    svg += rod([bx, by, GZ + M(0.05)], [tx, ty, tz], M(0.022), matN('#b98a4a', .4), tone, 0.8);
+    const hd = P(bx, by, GZ + M(0.04));
+    for (let k = -3; k <= 3; k++){ const tp = P(bx + k * M(0.05), by, GZ + M(0.01)); svg += `<path d="M${f(hd[0])} ${f(hd[1])} L${f(tp[0])} ${f(tp[1])}" stroke="#9c7238" stroke-width="1" stroke-linecap="round"/>`; }
+  }
+  return { at: [p.x - R, p.y - R, GZ], svg };
+}
+// a squat ribbed pumpkin with a stem (screen-space disc, shaded); grows a touch with WGROW.
+function pumpkinPart(p){
+  if (SEASON !== 'autumn') return null;
+  const g = 0.6 + 0.4 * ease(clamp01(WGROW)), R = p.r * g;
+  const c = P(p.x, p.y, GZ + R * 0.72), r = R * 0.92;
+  let svg = `<ellipse cx="${f(c[0])}" cy="${f(c[1])}" rx="${f(r * 1.08)}" ry="${f(r * 0.86)}" fill="#d4772a" stroke="${INK}" stroke-width="1"/>`;
+  for (const o of [-0.5, 0, 0.5]) svg += `<path d="M${f(c[0] + o * r)} ${f(c[1] - r * 0.78)} q ${f(o * r * 0.3)} ${f(r * 0.86)} 0 ${f(r * 1.56)}" fill="none" stroke="#b5591f" stroke-width="0.8" opacity="0.7"/>`;
+  svg += `<ellipse cx="${f(c[0] - r * 0.34)}" cy="${f(c[1] - r * 0.3)}" rx="${f(r * 0.5)}" ry="${f(r * 0.4)}" fill="#e3903f" opacity="0.5"/>`;
+  svg += `<path d="M${f(c[0])} ${f(c[1] - r * 0.82)} l ${f(-r * 0.09)} ${f(-r * 0.42)} l ${f(r * 0.26)} ${f(r * 0.06)}" fill="none" stroke="#5f7b3a" stroke-width="2" stroke-linecap="round"/>`;
+  return { at: [p.x - R, p.y - R, GZ], svg };
+}
+// slow leaves skittering across the lot on the ground (autumn ambient, CLOCK-driven), clipped to the lot.
+function blowingLeaves(model, clip){
+  if (SEASON !== 'autumn') return '';
+  let s = '';
+  for (let i = 0; i < 7; i++){
+    const hsh = (((model.seed ^ (i * 0x9e3779b1)) >>> 0) % 1000) / 1000, prog = (CLOCK * 0.045 + hsh) % 1;
+    const x = -M(1) + prog * (model.lotD + M(2));
+    const y = model.lotW * (0.12 + 0.72 * hsh) + Math.sin(CLOCK * 1.1 + i * 2) * M(0.7) + WIND[1] * (prog - 0.5) * M(4);
+    const z = GZ + M(0.05) + Math.abs(Math.sin(CLOCK * 2.2 + i)) * M(0.18);
+    const c = P(x, y, z), rot = (CLOCK * 150 + i * 70) % 360, w = 2.4;
+    s += `<g transform="translate(${f(c[0])} ${f(c[1])}) rotate(${rot.toFixed(0)})"><ellipse rx="${w}" ry="${(w * 0.45).toFixed(1)}" fill="${LEAFCOLS[i % LEAFCOLS.length]}" opacity="0.85"/></g>`;
+  }
+  return clipTo(clip, s);
+}
+// spring: a few shallow puddles on the lawn with a faint sky glint, clipped to the lot.
+function springPuddles(model, clip){
+  if (SEASON !== 'spring') return '';
+  let s = '';
+  for (const pu of model.puddlesP || []){
+    const pud = on(PZ(GZ + 0.03), ellUV(pu.x, pu.y, pu.rx, pu.ry, 16));
+    s += fill(pd(pud), mix('#8aa6b4', '#1e2730', clamp01(NT)), 'opacity="0.55"') + ink(pd(pud), 0.3);
+    s += fill(pd(on(PZ(GZ + 0.04), ellUV(pu.x, pu.y - pu.ry * 0.2, pu.rx * 0.6, pu.ry * 0.5, 12))), '#cfe0e8', 'opacity="0.32"');
+  }
+  return clipTo(clip, s);
+}
+// spring: a small flower clump coming up in a foundation bed, stems rising with WGROW.
+function flowerPart(fb){
+  if (SEASON !== 'spring') return null;
+  const g = ease(clamp01(WGROW)); if (g < 0.05) return null;
+  const rng = mulberry32((Math.round(fb.x * 9 + fb.y * 5) ^ 0xf10) >>> 0);
+  let svg = '';
+  for (let k = 0; k < 4; k++){
+    const ox = (rng() - 0.5) * M(0.4), oy = (rng() - 0.5) * M(0.3), h = M(0.16 + 0.22 * rng()) * g;
+    svg += rod([fb.x + ox, fb.y + oy, GZ + 0.04], [fb.x + ox, fb.y + oy, GZ + h], M(0.012), matN('#4e7c38', .4), tone, 0.4);
+    const c = P(fb.x + ox, fb.y + oy, GZ + h);
+    svg += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(M(0.07) * g)}" fill="${fb.col}" stroke="${INK}" stroke-width="0.4"/><circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(M(0.025) * g)}" fill="#ffe08a"/>`;
+  }
+  return { at: [fb.x, fb.y, GZ], svg };
+}
+// spring: a tiny bird, mostly hopping on the ground with an occasional short slow flight.
+function birdPart(bd){
+  if (SEASON !== 'spring') return null;
+  const cyc = 7, t = ((CLOCK + bd.phase * cyc) % cyc) / cyc;
+  let x = bd.x, y = bd.y, z = GZ + M(0.06), flap = 0;
+  if (t > 0.62 && t < 0.86){ const u = (t - 0.62) / 0.24, arc = Math.sin(u * Math.PI);
+    x = bd.x + Math.cos(bd.phase * 6.28) * M(1.3) * u; y = bd.y + Math.sin(bd.phase * 6.28) * M(1.0) * u; z = GZ + M(0.06) + arc * M(0.8); flap = 1; }
+  else { z = GZ + M(0.06) + Math.abs(Math.sin(t * Math.PI * 5)) * M(0.07); x = bd.x + Math.sin(t * 6) * M(0.15); }
+  const c = P(x, y, z), r = M(0.1), wing = flap ? Math.abs(Math.sin(CLOCK * 18)) * r * 0.9 : r * 0.3;
+  let svg = `<ellipse cx="${f(c[0])}" cy="${f(c[1])}" rx="${f(r)}" ry="${f(r * 0.6)}" fill="${bd.col}" stroke="${INK}" stroke-width="0.5"/>`;
+  svg += `<circle cx="${f(c[0] - r * 0.8)}" cy="${f(c[1] - r * 0.4)}" r="${f(r * 0.45)}" fill="${bd.col}" stroke="${INK}" stroke-width="0.4"/>`;
+  svg += `<path d="M${f(c[0] - r * 1.18)} ${f(c[1] - r * 0.42)} l ${f(-r * 0.4)} ${f(r * 0.12)} l ${f(r * 0.36)} ${f(r * 0.2)} Z" fill="#e0a52a"/>`;
+  svg += `<path d="M${f(c[0] + r * 0.6)} ${f(c[1])} l ${f(r * 0.7)} ${f(-r * 0.2)} l ${f(-r * 0.1)} ${f(r * 0.32)} Z" fill="${mix(bd.col, '#000000', 0.2)}"/>`;
+  svg += `<path d="M${f(c[0])} ${f(c[1] - r * 0.1)} q ${f(r * 0.3)} ${f(-wing)} ${f(r * 0.7)} ${f(-wing * 0.3)}" fill="none" stroke="${INK}" stroke-width="1"/>`;
+  return { at: [bd.x, bd.y, GZ], svg };
+}
+// summer daytime: an oscillating sprinkler throwing a fan of fine water arcs over the lawn.
+function sprinklerPart(sp){
+  if (SEASON !== 'summer' || NT > 0.4) return null;
+  const sweep = Math.sin(CLOCK * 1.1 + sp.phase) * 0.6, base = P(sp.x, sp.y, GZ + M(0.12));
+  let svg = `<circle cx="${f(base[0])}" cy="${f(base[1])}" r="1.6" fill="#3a4a3a"/>`;
+  const dir = Math.PI * 0.75 + sweep;
+  for (let k = 0; k < 7; k++){
+    const a = dir + (k - 3) * 0.12, dist = M(1.6 + 0.3 * Math.cos(k));
+    const lx = sp.x + Math.cos(a) * dist, ly = sp.y + Math.sin(a) * dist;
+    const p0 = P(sp.x, sp.y, GZ + M(0.15)), p1 = P((sp.x + lx) / 2, (sp.y + ly) / 2, GZ + M(1.0)), p2 = P(lx, ly, GZ + 0.05);
+    svg += `<path d="M${f(p0[0])} ${f(p0[1])} Q ${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])}" fill="none" stroke="#bcdcea" stroke-width="1" opacity="0.5" stroke-linecap="round"/>`;
+  }
+  return { at: [sp.x, sp.y, GZ], svg };
+}
+// summer dusk/night: a few tiny blinking fireflies drifting low over the lawn (ISO-GLOW bloom, very subtle).
+function firefliesSvg(model){
+  if (SEASON !== 'summer' || NT < 0.4) return '';
+  let s = '';
+  for (const ff of model.fireflies || []){
+    const blink = 0.5 + 0.5 * Math.sin(CLOCK * 2.6 + ff.phase * 6.28); if (blink < 0.35) continue;
+    const x = ff.x + Math.sin(CLOCK * 0.5 + ff.phase * 6) * M(0.6), y = ff.y + Math.cos(CLOCK * 0.42 + ff.phase * 5) * M(0.5);
+    const z = GZ + M(0.45 + 0.5 * (0.5 + 0.5 * Math.sin(CLOCK * 0.33 + ff.phase * 4)));
+    const c = P(x, y, z), op = (blink - 0.35) / 0.65 * clamp01((NT - 0.4) / 0.3);
+    s += `<g filter="url(#${WARM_ID})"><circle cx="${f(c[0])}" cy="${f(c[1])}" r="2.2" fill="#d8ff82" opacity="${(0.9 * op).toFixed(2)}"/></g>`;
+    s += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="0.9" fill="#f4ffcf" opacity="${op.toFixed(2)}"/>`;
+  }
+  return s;
+}
+// summer: a casement cracked open at a seeded subset of windows (an ajar glass pane projecting from the wall).
+function openSashSvg(w, b, cv, hw, hh){
+  if (SEASON !== 'summer') return '';
+  const hsh = Math.abs(Math.sin(w.u * 0.31 + w.floor * 2.3 + (b.x0 + b.y0) * 0.07) * 43758.5453) % 1;
+  if (hsh > 0.4 || w.room === 'bath') return '';
+  const front = w.face === 'front', line = front ? b.x1 : b.y1;
+  const u0 = w.u - hw, ww = 2 * hw * 0.9, th = 0.62, proj = ww * Math.sin(th), du = ww * Math.cos(th), z0 = cv - hh * 0.94, z1 = cv + hh * 0.94;
+  const mk = (uu, out, z) => front ? [line + out, uu, z] : [uu, line + out, z];
+  const ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, cv];
+  return poly3([mk(u0, 0, z0), mk(u0, 0, z1), mk(u0 + du, proj, z1), mk(u0 + du, proj, z0)], CLEAR, 0.7, ref);
+}
+// spring: a scatter of blossom specks over a deciduous canopy, density/opacity rising with WGROW.
+function blossoms(x, y, rad, z0, z1){
+  if (SEASON !== 'spring') return '';
+  const g = clamp01(WGROW); if (g < 0.05) return '';
+  const rng = mulberry32((Math.round(x * 11 + y * 7) ^ 0xb105) >>> 0);
+  const n = Math.round(20 * (0.5 + 0.5 * g)), cols = ['#f3c6d6', '#f9dde8', '#ffffff', '#efb6cc'];
+  let s = '';
+  for (let k = 0; k < n; k++){ const a = rng() * Math.PI * 2, rr = rad * (0.25 + 0.72 * Math.sqrt(rng()));
+    const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr * 0.8, pz = z0 + (z1 - z0) * rng();
+    const c = P(px, py, pz), sz = (0.7 + 0.9 * rng());
+    s += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${sz.toFixed(1)}" fill="${cols[Math.floor(rng() * cols.length)]}" opacity="0.88"/>`; }
+  return s;
+}
 // falling weather: small slow flakes (snow), thin slanted streaks (rain), a few drifting leaves (autumn).
 // Screen-space over the card (like the fog veil), seeded per card, animated off CLOCK. No ink.
 function weatherOverlay(vbW, vbH, seed){
@@ -3428,6 +3608,8 @@ function drawHouse(model){
   s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
   s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
   if (SNOW_ON) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
+  s += blowingLeaves(model, clip);                   // autumn: leaves skittering across the lot
+  s += springPuddles(model, clip);                   // spring: a few shallow puddles
 
   // Every upright — walls, porch, protrusions, hedges, shrubs, fences, walks, trees —
   // sorts by the far corner of its footprint (min x, min y, grade). Smaller depth draws first.
@@ -3472,12 +3654,16 @@ function drawHouse(model){
   lot(mailboxPart(model, treeSpots));
   for (const t of treeSpots) lot(swayTree(treePart(t), t));   // gentle species sway about the base
   for (const wp of winterParts(model)) parts.push(wp);        // winter drifts, piles, snowman + occasional events
+  // seasonal props (autumn/spring/summer) — drawn in-season, grow with WGROW, depth-sorted among the lot items
+  if (SEASON === 'autumn'){ for (const p of model.leafPiles) lot(leafPilePart(p)); for (const p of model.pumpkins) lot(pumpkinPart(p)); }
+  else if (SEASON === 'spring'){ for (const fb of model.flowerBeds) lot(flowerPart(fb)); for (const bd of model.birds) lot(birdPart(bd)); }
+  else if (SEASON === 'summer'){ for (const sp of model.sprinklers) lot(sprinklerPart(sp)); }
   // chimney smoke in autumn/winter or at night (slow rising puffs); sorts above the roof via its height
   if (SMOKE && (SEASON === 'autumn' || SEASON === 'winter' || NIGHT)) parts.push({ ...smokePart(SMOKE), phase: 'roof' });
 
   // keep correct back-to-front order always; during reroll each part fades/rises in on its phase schedule
   const ordered = ASM ? byDepth(parts.map(p => ({ at: p.at, svg: reveal(p.phase, p.svg) }))) : byDepth(parts);
-  s = reveal('found', s) + ordered;
+  s = reveal('found', s) + ordered + firefliesSvg(model);   // summer dusk/night fireflies float on top
   return inkScale(s);
 }
 

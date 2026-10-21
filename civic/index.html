@@ -1711,6 +1711,7 @@ function treePart(t){
   const rings = prof.map(([fz, fr]) => on(PZ(trunkTop + (topZ - trunkTop) * fz), ellUV(x, y, M(cr) * fr, M(cr) * fr, 16)));
   for (let i = 0; i < rings.length - 1; i++) svg += loft(rings[i], rings[i + 1], nr => tone(nr, canopyM));
   svg += fill(pd(rings[rings.length - 1]), tone([0, 0, 1], canopyM)) + hullInk(rings.flat(), 1.8);
+  svg += blossoms(x, y, M(cr), trunkTop, topZ);   // spring: blossom specks on the (non-conifer) canopy
   return { at: [x, y, GZ + 1], svg };
 }
 
@@ -2110,6 +2111,42 @@ function buildCivic(seed, typeKey){
       const x = cx + rRange(srng, -M(0.6), M(0.6)), y = cy + rRange(srng, -M(0.6), M(0.6));
       if (okSpot(x, y, M(1.4)) && freeOf(x, y, M(2.3))){ model.snowAngels.push({ x, y, ang: rRange(srng, 0, 360) }); taken.push([x, y]); } }
   }
+  // ---- autumn / spring / summer props (deterministic; drawn only in-season; dedicated rng, composition safe) ----
+  model.leafPiles = []; model.pumpkins = []; model.puddlesP = []; model.flowerBeds = []; model.birds = []; model.sprinklers = []; model.fireflies = [];
+  {
+    const prng = mulberry32((seed >>> 0) ^ 0x5eac07);
+    const okSpot = (x, y, clear) => {
+      if (x < M(1.2) || x > lotD - M(1.2) || y < M(1.2) || y > lotW - M(1.2)) return false;
+      if (inFoot(x, y, clear) || inWalk(x, y, clear / UPM)) return false;
+      if (feat.parking && x > feat.parking.x0 - clear && x < feat.parking.x1 + clear && y > feat.parking.y0 - clear && y < feat.parking.y1 + clear) return false;
+      if (feat.apron && x > feat.apron.x0 - clear && y > feat.apron.y0 - clear && y < feat.apron.y1 + clear) return false;
+      if (treeSpots.some(t => Math.hypot(x - t.x, y - t.y) < M(t.r) + clear * 0.5)) return false;
+      if (plantings.some(p => Math.hypot(x - p.x, y - p.y) < M(p.r) + clear * 0.4)) return false;
+      if (inHouse(scrT(x, y, GZ + M(1.2)))) return false;
+      return true;
+    };
+    const spots = [];
+    const lawnSpots = (want, clear) => { const out = [];
+      for (let k = 0; k < want * 10 && out.length < want; k++){ const x = rRange(prng, M(1.4), lotD - M(1.4)), y = rRange(prng, M(1.4), lotW - M(1.4));
+        if (okSpot(x, y, clear) && out.every(p => Math.hypot(p.x - x, p.y - y) > clear * 1.6) && spots.every(p => Math.hypot(p.x - x, p.y - y) > clear)) out.push({ x, y }); }
+      out.forEach(p => spots.push(p)); return out; };
+    // autumn: leaf piles (2-3, rake on the first); pumpkins flank the entrance on lawn-type lots (not fire/church)
+    lawnSpots(2 + (prng() < 0.6 ? 1 : 0), M(1.6)).forEach((p, i) => model.leafPiles.push({ x: p.x, y: p.y, r: M(0.7 + prng() * 0.35), rake: i === 0 }));
+    if (typeKey === 'library' || typeKey === 'school' || typeKey === 'town' || typeKey === 'post'){
+      const base = feat.narthex ? feat.narthex.x1 : x1;
+      for (const dy of [-M(2.9), M(2.9)]){ const x = base + M(0.7), y = doorU + dy;
+        if (x < lotD - M(0.6) && y > M(0.6) && y < lotW - M(0.6) && !inFoot(x, y, M(0.3)) && !(feat.parking && y > feat.parking.y0 - M(0.6) && y < feat.parking.y1 + M(0.6)))
+          model.pumpkins.push({ x, y, r: M(0.28 + prng() * 0.1) }); }
+    }
+    // spring: puddles, flowers beside the foundation plantings, birds
+    lawnSpots(2 + (prng() < 0.5 ? 1 : 0), M(1.4)).forEach(p => model.puddlesP.push({ x: p.x, y: p.y, rx: M(0.7 + prng() * 0.7), ry: M(0.4 + prng() * 0.4) }));
+    { const cols = ['#e8687f', '#f0b43c', '#c77fd0', '#e7e2ef', '#ef8d5a'];
+      for (const pl of plantings) if (prng() < 0.8) model.flowerBeds.push({ x: pl.x + M(0.5), y: pl.y + rRange(prng, -M(0.3), M(0.3)), col: cols[Math.floor(prng() * cols.length)] }); }
+    lawnSpots(1 + (prng() < 0.5 ? 1 : 0), M(1.2)).forEach(p => model.birds.push({ x: p.x, y: p.y, phase: prng(), col: prng() < 0.5 ? '#8a5a3c' : '#5a6b7a' }));
+    // summer: a sprinkler + a few fireflies
+    lawnSpots(1 + (prng() < 0.4 ? 1 : 0), M(1.8)).forEach(p => model.sprinklers.push({ x: p.x, y: p.y, phase: prng() * 6.28 }));
+    lawnSpots(3 + Math.floor(prng() * 3), M(0.8)).forEach(p => model.fireflies.push({ x: p.x, y: p.y, phase: prng() }));
+  }
   // overall extents (for framing): include features
   let maxZ = maxZ0;
   if (feat.tower) maxZ = Math.max(maxZ, feat.tower.belfryTop + M(0.3) + feat.tower.spireH + M(1.6), feat.tower.belfryTop + M(3.3));
@@ -2441,6 +2478,129 @@ function flurryAmt(seed){
   return t > win ? 0 : Math.sin(t / win * Math.PI);
 }
 
+/* ---------- autumn / spring / summer props (parallel to winter; civic analogues) ----------
+   DRAWN only in their season (CSEASON). Piles/pumpkins/flowers/blossoms grow with WGROW (settled at load,
+   grow-in after a reroll). Blowing leaves, birds, sprinkler sweep and firefly blink are ambient off CLOCK.
+   Placement is seeded from a dedicated prop rng in the builder, so the composition never moves. Open windows
+   are a houses-only feature (institutional civic sashes are left fixed — judgment call). */
+const LEAFCOLS = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
+function leafPilePart(p){
+  if (CSEASON !== 'autumn') return null;
+  const g = 0.4 + 0.6 * ease(clamp01(WGROW)), R = p.r * g;
+  const rng = mulberry32((Math.round(p.x * 7 + p.y * 13) ^ 0x1eaf) >>> 0);
+  let svg = fill(pd(on(PZ(GZ + 0.03), ellUV(p.x, p.y, R * 1.2, R * 0.82, 16))), '#7a5a2c', 'opacity="0.35"');
+  for (let k = 0; k < 11; k++){ const a = rng() * Math.PI * 2, rr = R * (0.15 + 0.85 * rng());
+    const cx = p.x + Math.cos(a) * rr * 0.72, cy = p.y + Math.sin(a) * rr * 0.5, cz = GZ + M(0.04) + rng() * R * 0.16, rad = R * (0.3 + 0.24 * rng());
+    svg += fill(pd(on(PZ(cz), ellUV(cx, cy, rad, rad * 0.68, 8))), LEAFCOLS[Math.floor(rng() * LEAFCOLS.length)], 'opacity="0.92"'); }
+  svg += ink(pd(on(PZ(GZ + M(0.05)), ellUV(p.x, p.y, R * 0.85, R * 0.55, 12)), false), 0.3);
+  if (p.rake){
+    const bx = p.x - R * 0.7, by = p.y + R * 0.2, tx = p.x - R * 1.7, ty = p.y - M(0.25), tz = GZ + M(1.5);
+    svg += rod([bx, by, GZ + M(0.05)], [tx, ty, tz], M(0.022), cmat('#b98a4a'), tone, 0.8);
+    const hd = P(bx, by, GZ + M(0.04));
+    for (let k = -3; k <= 3; k++){ const tp = P(bx + k * M(0.05), by, GZ + M(0.01)); svg += `<path d="M${f(hd[0])} ${f(hd[1])} L${f(tp[0])} ${f(tp[1])}" stroke="#9c7238" stroke-width="1" stroke-linecap="round"/>`; }
+  }
+  return { at: [p.x - R, p.y - R, GZ], svg };
+}
+function pumpkinPart(p){
+  if (CSEASON !== 'autumn') return null;
+  const g = 0.6 + 0.4 * ease(clamp01(WGROW)), R = p.r * g;
+  const c = P(p.x, p.y, GZ + R * 0.72), r = R * 0.92;
+  let svg = `<ellipse cx="${f(c[0])}" cy="${f(c[1])}" rx="${f(r * 1.08)}" ry="${f(r * 0.86)}" fill="#d4772a" stroke="${INK}" stroke-width="1"/>`;
+  for (const o of [-0.5, 0, 0.5]) svg += `<path d="M${f(c[0] + o * r)} ${f(c[1] - r * 0.78)} q ${f(o * r * 0.3)} ${f(r * 0.86)} 0 ${f(r * 1.56)}" fill="none" stroke="#b5591f" stroke-width="0.8" opacity="0.7"/>`;
+  svg += `<ellipse cx="${f(c[0] - r * 0.34)}" cy="${f(c[1] - r * 0.3)}" rx="${f(r * 0.5)}" ry="${f(r * 0.4)}" fill="#e3903f" opacity="0.5"/>`;
+  svg += `<path d="M${f(c[0])} ${f(c[1] - r * 0.82)} l ${f(-r * 0.09)} ${f(-r * 0.42)} l ${f(r * 0.26)} ${f(r * 0.06)}" fill="none" stroke="#5f7b3a" stroke-width="2" stroke-linecap="round"/>`;
+  return { at: [p.x - R, p.y - R, GZ], svg };
+}
+function blowingLeaves(model, clip){
+  if (CSEASON !== 'autumn') return '';
+  let s = '';
+  for (let i = 0; i < 8; i++){
+    const hsh = (((model.seed ^ (i * 0x9e3779b1)) >>> 0) % 1000) / 1000, prog = (CLOCK * 0.045 + hsh) % 1;
+    const x = -M(1) + prog * (model.lotD + M(2));
+    const y = model.lotW * (0.12 + 0.72 * hsh) + Math.sin(CLOCK * 1.1 + i * 2) * M(0.7) + WIND[1] * (prog - 0.5) * M(4);
+    const z = GZ + M(0.05) + Math.abs(Math.sin(CLOCK * 2.2 + i)) * M(0.18);
+    const c = P(x, y, z), rot = (CLOCK * 150 + i * 70) % 360, w = 2.6;
+    s += `<g transform="translate(${f(c[0])} ${f(c[1])}) rotate(${rot.toFixed(0)})"><ellipse rx="${w}" ry="${(w * 0.45).toFixed(1)}" fill="${LEAFCOLS[i % LEAFCOLS.length]}" opacity="0.85"/></g>`;
+  }
+  return clipTo(clip, s);
+}
+function springPuddles(model, clip){
+  if (CSEASON !== 'spring') return '';
+  let s = '';
+  for (const pu of model.puddlesP || []){
+    const pud = on(PZ(GZ + 0.03), ellUV(pu.x, pu.y, pu.rx, pu.ry, 16));
+    s += fill(pd(pud), mix('#8aa6b4', '#1e2730', clamp01(NIGHTAMT)), 'opacity="0.55"') + ink(pd(pud), 0.3);
+    s += fill(pd(on(PZ(GZ + 0.04), ellUV(pu.x, pu.y - pu.ry * 0.2, pu.rx * 0.6, pu.ry * 0.5, 12))), '#cfe0e8', 'opacity="0.32"');
+  }
+  return clipTo(clip, s);
+}
+function flowerPart(fb){
+  if (CSEASON !== 'spring') return null;
+  const g = ease(clamp01(WGROW)); if (g < 0.05) return null;
+  const rng = mulberry32((Math.round(fb.x * 9 + fb.y * 5) ^ 0xf10) >>> 0);
+  let svg = '';
+  for (let k = 0; k < 4; k++){
+    const ox = (rng() - 0.5) * M(0.4), oy = (rng() - 0.5) * M(0.3), h = M(0.16 + 0.22 * rng()) * g;
+    svg += rod([fb.x + ox, fb.y + oy, GZ + 0.04], [fb.x + ox, fb.y + oy, GZ + h], M(0.012), cmat('#4e7c38'), tone, 0.4);
+    const c = P(fb.x + ox, fb.y + oy, GZ + h);
+    svg += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(M(0.07) * g)}" fill="${fb.col}" stroke="${INK}" stroke-width="0.4"/><circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(M(0.025) * g)}" fill="#ffe08a"/>`;
+  }
+  return { at: [fb.x, fb.y, GZ], svg };
+}
+function birdPart(bd){
+  if (CSEASON !== 'spring') return null;
+  const cyc = 7, t = ((CLOCK + bd.phase * cyc) % cyc) / cyc;
+  let x = bd.x, y = bd.y, z = GZ + M(0.06), flap = 0;
+  if (t > 0.62 && t < 0.86){ const u = (t - 0.62) / 0.24, arc = Math.sin(u * Math.PI);
+    x = bd.x + Math.cos(bd.phase * 6.28) * M(1.3) * u; y = bd.y + Math.sin(bd.phase * 6.28) * M(1.0) * u; z = GZ + M(0.06) + arc * M(0.8); flap = 1; }
+  else { z = GZ + M(0.06) + Math.abs(Math.sin(t * Math.PI * 5)) * M(0.07); x = bd.x + Math.sin(t * 6) * M(0.15); }
+  const c = P(x, y, z), r = M(0.1), wing = flap ? Math.abs(Math.sin(CLOCK * 18)) * r * 0.9 : r * 0.3;
+  let svg = `<ellipse cx="${f(c[0])}" cy="${f(c[1])}" rx="${f(r)}" ry="${f(r * 0.6)}" fill="${bd.col}" stroke="${INK}" stroke-width="0.5"/>`;
+  svg += `<circle cx="${f(c[0] - r * 0.8)}" cy="${f(c[1] - r * 0.4)}" r="${f(r * 0.45)}" fill="${bd.col}" stroke="${INK}" stroke-width="0.4"/>`;
+  svg += `<path d="M${f(c[0] - r * 1.18)} ${f(c[1] - r * 0.42)} l ${f(-r * 0.4)} ${f(r * 0.12)} l ${f(r * 0.36)} ${f(r * 0.2)} Z" fill="#e0a52a"/>`;
+  svg += `<path d="M${f(c[0] + r * 0.6)} ${f(c[1])} l ${f(r * 0.7)} ${f(-r * 0.2)} l ${f(-r * 0.1)} ${f(r * 0.32)} Z" fill="${mix(bd.col, '#000000', 0.2)}"/>`;
+  svg += `<path d="M${f(c[0])} ${f(c[1] - r * 0.1)} q ${f(r * 0.3)} ${f(-wing)} ${f(r * 0.7)} ${f(-wing * 0.3)}" fill="none" stroke="${INK}" stroke-width="1"/>`;
+  return { at: [bd.x, bd.y, GZ], svg };
+}
+function sprinklerPart(sp){
+  if (CSEASON !== 'summer' || NIGHTAMT > 0.4) return null;
+  const sweep = Math.sin(CLOCK * 1.1 + sp.phase) * 0.6, base = P(sp.x, sp.y, GZ + M(0.12));
+  let svg = `<circle cx="${f(base[0])}" cy="${f(base[1])}" r="1.6" fill="#3a4a3a"/>`;
+  const dir = Math.PI * 0.75 + sweep;
+  for (let k = 0; k < 7; k++){
+    const a = dir + (k - 3) * 0.12, dist = M(1.8 + 0.4 * Math.cos(k));
+    const lx = sp.x + Math.cos(a) * dist, ly = sp.y + Math.sin(a) * dist;
+    const p0 = P(sp.x, sp.y, GZ + M(0.15)), p1 = P((sp.x + lx) / 2, (sp.y + ly) / 2, GZ + M(1.1)), p2 = P(lx, ly, GZ + 0.05);
+    svg += `<path d="M${f(p0[0])} ${f(p0[1])} Q ${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])}" fill="none" stroke="#bcdcea" stroke-width="1" opacity="0.5" stroke-linecap="round"/>`;
+  }
+  return { at: [sp.x, sp.y, GZ], svg };
+}
+function firefliesSvg(model){
+  if (CSEASON !== 'summer' || NIGHTAMT < 0.4) return '';
+  let s = '';
+  for (const ff of model.fireflies || []){
+    const blink = 0.5 + 0.5 * Math.sin(CLOCK * 2.6 + ff.phase * 6.28); if (blink < 0.35) continue;
+    const x = ff.x + Math.sin(CLOCK * 0.5 + ff.phase * 6) * M(0.6), y = ff.y + Math.cos(CLOCK * 0.42 + ff.phase * 5) * M(0.5);
+    const z = GZ + M(0.45 + 0.5 * (0.5 + 0.5 * Math.sin(CLOCK * 0.33 + ff.phase * 4)));
+    const c = P(x, y, z), op = (blink - 0.35) / 0.65 * clamp01((NIGHTAMT - 0.4) / 0.3);
+    s += `<g filter="url(#${WARM_ID})"><circle cx="${f(c[0])}" cy="${f(c[1])}" r="2.2" fill="#d8ff82" opacity="${(0.9 * op).toFixed(2)}"/></g>`;
+    s += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="0.9" fill="#f4ffcf" opacity="${op.toFixed(2)}"/>`;
+  }
+  return s;
+}
+function blossoms(x, y, rad, z0, z1){
+  if (CSEASON !== 'spring') return '';
+  const g = clamp01(WGROW); if (g < 0.05) return '';
+  const rng = mulberry32((Math.round(x * 11 + y * 7) ^ 0xb105) >>> 0);
+  const n = Math.round(22 * (0.5 + 0.5 * g)), cols = ['#f3c6d6', '#f9dde8', '#ffffff', '#efb6cc'];
+  let s = '';
+  for (let k = 0; k < n; k++){ const a = rng() * Math.PI * 2, rr = rad * (0.25 + 0.72 * Math.sqrt(rng()));
+    const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr * 0.8, pz = z0 + (z1 - z0) * rng();
+    const c = P(px, py, pz), sz = (0.8 + 1.0 * rng());
+    s += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${sz.toFixed(1)}" fill="${cols[Math.floor(rng() * cols.length)]}" opacity="0.88"/>`; }
+  return s;
+}
+
 // screen-space hull of the whole scene (lot diamond + building massing + tree tops), for clipping the
 // weather veil/rain so the card's rectangular edge never shows. Uses the card's live projection.
 function sceneClipPath(model){
@@ -2517,6 +2677,8 @@ function drawCivic(model){
   s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
   s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
   if (SNOW_ON) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
+  s += blowingLeaves(model, clip);                   // autumn: leaves skittering across the lot
+  s += springPuddles(model, clip);                   // spring: a few shallow puddles
 
   // ---- building geometry (ordered back-to-front), wrapped in the ink silhouette filter ----
   const bparts = [];
@@ -2589,6 +2751,10 @@ function drawCivic(model){
   if (feat.fence.present) loose.push(hedgePart(feat.fence));
   for (const t of treeSpots.filter(inFront)) loose.push(swayTree(treePart(t), t));
   for (const wp of winterParts(model)) loose.push(wp);        // winter drifts, piles, snowman + occasional events
+  // seasonal props (autumn/spring/summer) — drawn in-season, grow with WGROW, depth-sorted among lot items
+  if (CSEASON === 'autumn'){ for (const p of model.leafPiles) { const q = leafPilePart(p); if (q) loose.push(q); } for (const p of model.pumpkins){ const q = pumpkinPart(p); if (q) loose.push(q); } }
+  else if (CSEASON === 'spring'){ for (const fb of model.flowerBeds){ const q = flowerPart(fb); if (q) loose.push(q); } for (const bd of model.birds){ const q = birdPart(bd); if (q) loose.push(q); } }
+  else if (CSEASON === 'summer'){ for (const sp of model.sprinklers){ const q = sprinklerPart(sp); if (q) loose.push(q); } }
   // chimney smoke in autumn/winter or at night — slow rising puffs above the pot
   if (feat.chimney && (CSEASON === 'autumn' || CSEASON === 'winter' || NIGHTAMT > 0.5))
     loose.push(smokePart({ x: feat.chimney.x, y: feat.chimney.y, z: feat.chimney.top + M(0.4) + M(0.2) }));
@@ -2596,7 +2762,7 @@ function drawCivic(model){
   // compose; during reroll each layer fades/rises in on its phase schedule (identity otherwise)
   const bp = ASM ? bparts.map(p => ({ at: p.at, svg: reveal(p.phase || 'walls', p.svg) })) : bparts;
   const lotReveal = arr => ASM ? byDepth(arr.map(p => ({ at: p.at, svg: reveal('lot', p.svg) }))) : byDepth(arr);
-  return reveal('found', s) + lotReveal(before) + `<g filter="url(#${CIVICINK_ID})">${byDepth(bp)}</g>` + lotReveal(loose);
+  return reveal('found', s) + lotReveal(before) + `<g filter="url(#${CIVICINK_ID})">${byDepth(bp)}</g>` + lotReveal(loose) + firefliesSvg(model);   // summer dusk/night fireflies on top
 }
 
 /* ---------- framing: per building (own lot -> fills its card) ---------- */
