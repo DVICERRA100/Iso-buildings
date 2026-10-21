@@ -3755,6 +3755,9 @@ const CSS = `
      object-fit:contain makes the <img> letterbox identically to the SVG's xMidYMid meet, so layB registers
      pixel-for-pixel with layS. layD: the light moving overlay (props, smoke, veil, precip), rewritten per frame. */
   .house .wrap svg{width:100%;height:100%;display:block}
+  /* promote layS to its own compositor texture so its cached filter raster is reused while idle — otherwise every
+     ambient overlay (layD) update re-rasters the heavy #hand filter under it (software renderer => ~80ms/frame) */
+  .house .wrap .layS{will-change:transform;transform:translateZ(0)}
   .house .wrap .layB{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
   .house .wrap .layD{position:absolute;inset:0;will-change:transform;transform:translateZ(0)}
   body.playing .house .wrap .layS{visibility:hidden}
@@ -4020,16 +4023,20 @@ function boot(){
     const io = new IntersectionObserver(ents => { for (const e of ents) VIS[+e.target.dataset.i] = e.isIntersecting; }, { rootMargin: '200px' });
     for (let i = 0; i < cardN; i++){ const el = document.getElementById('h' + i); if (el){ el.dataset.i = i; io.observe(el); } }
   }
-  let last = performance.now(), statCur = 0, tick = 0, lastMove = 0;
+  let last = performance.now(), statCur = 0, tick = 0, lastMove = 0, peakMs = 16;
   const STAT_BUDGET = 1;    // heavy static rebuilds per frame — the sun/glow move imperceptibly between frames,
                             // so staggering a couple of lots keeps Play smooth while every lot still animates
   const frame = () => {
-    const now = performance.now(), dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
+    const now = performance.now(), raw = now - last, dt = Math.max(0, Math.min(0.05, raw / 1000)); last = now;
     if (typeof document !== 'undefined' && document.hidden) return;   // pause entirely while the tab is hidden (brief: hidden-tab pause)
     CLOCK += dt; tick++;
-    // movers refresh at ~30 fps while Play runs (smooth time-lapse) but throttle to ~14 fps when idle, so an
-    // unattended page stays light on the (software) renderer — ambient motion is slow enough that 14 fps reads fine
-    const moveFrame = PLAYING ? ((tick & 1) === 0) : (now - lastMove >= 70);
+    peakMs = Math.max(raw, peakMs * 0.97);     // decaying peak frame cost drives the adaptive idle throttle below
+    // While Play runs the movers refresh at ~30 fps (smooth time-lapse). When idle they throttle ADAPTIVELY to the
+    // renderer's speed: cheap frames (GPU) run ~15 fps; expensive frames (software / a backgrounded tab competing
+    // for the renderer) back off toward ~3 fps so an unattended page never hogs the renderer. Ambient motion is
+    // slow enough that the reduced idle rate reads fine, and a focused GPU page still looks smooth.
+    const idleGap = Math.max(66, Math.min(340, peakMs * 3));
+    const moveFrame = PLAYING ? ((tick & 1) === 0) : (now - lastMove >= idleGap);
     if (moveFrame) lastMove = now;
     if (PLAYING){
       TIME += dt * 0.55;                       // ~0.55 h per second: a slow sweep of the whole day
