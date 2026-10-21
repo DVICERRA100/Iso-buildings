@@ -3347,14 +3347,20 @@ function winterParts(model){
     push(d.x0, d.y1, d.x1, d.y1 + M(0.9), snowPile('y', d.y1, d.x0 + M(0.2), d.x1 - M(0.1), 1, M(0.34)));
   }
   if (model.snowman){ const p = snowmanPart(model.snowman); if (p) out.push({ ...p, phase: 'lot' }); }
-  // events: snow sliding off the front eave; a clump dropping from a tree branch
+  return out;
+}
+// winter events (snow sliding off the front eave; a clump dropping from a tree branch) — in the dynamic layer.
+function winterEvents(model){
+  const out = [];
+  if (!SNOW_ON) return out;
+  const b = model.blocks[0];
   const slide = eventPhase((model.seed ^ 0x51ab) >>> 0, 15, 1.8);
   if (slide >= 0){ const ey = b.y0 + (b.y1 - b.y0) * (0.3 + 0.4 * (((model.seed >>> 7) % 100) / 100));
-    out.push({ at: [b.x1, ey, GZ], svg: fallClump(b.x1 + M(0.25), ey, b.z1, slide, 1.0), phase: 'roof' }); }
+    out.push({ at: [b.x1, ey, GZ], svg: fallClump(b.x1 + M(0.25), ey, b.z1, slide, 1.0) }); }
   const ts = model.treeSpots || [];
   if (ts.length){ const clump = eventPhase((model.seed ^ 0xb77d) >>> 0, 17, 1.5);
     if (clump >= 0){ const t = ts[(model.seed >>> 3) % ts.length];
-      out.push({ at: [t.x, t.y, GZ], svg: fallClump(t.x + t.rad * 0.3, t.y, GZ + M(t.h * 0.6), clump, 0.8), phase: 'roof' }); } }
+      out.push({ at: [t.x, t.y, GZ], svg: fallClump(t.x + t.rad * 0.3, t.y, GZ + M(t.h * 0.6), clump, 0.8) }); } }
   return out;
 }
 // an occasional wind-blown flurry crossing the card in winter (even when it is not actively snowing).
@@ -3670,18 +3676,28 @@ function drawHouse(model){
   for (const sp of shrubParts(model)) lot(sp);
   lot(mailboxPart(model, treeSpots));
   for (const t of treeSpots) lot(swayTree(treePart(t), t));   // gentle species sway about the base
-  for (const wp of winterParts(model)) parts.push(wp);        // winter drifts, piles, snowman + occasional events
+  for (const wp of winterParts(model)) parts.push(wp);        // winter drifts, piles, snowman (static)
   // seasonal props (autumn/spring/summer) — drawn in-season, grow with WGROW, depth-sorted among the lot items
   if (SEASON === 'autumn'){ for (const p of model.leafPiles) lot(leafPilePart(p)); for (const p of model.pumpkins) lot(pumpkinPart(p)); }
-  else if (SEASON === 'spring'){ for (const fb of model.flowerBeds) lot(flowerPart(fb)); for (const bd of model.birds) lot(birdPart(bd)); }
-  else if (SEASON === 'summer'){ for (const sp of model.sprinklers) lot(sprinklerPart(sp)); }
-  // chimney smoke in autumn/winter or at night (slow rising puffs); sorts above the roof via its height
-  if (SMOKE && (SEASON === 'autumn' || SEASON === 'winter' || NIGHT)) parts.push({ ...smokePart(SMOKE), phase: 'roof' });
+  else if (SEASON === 'spring'){ for (const fb of model.flowerBeds) lot(flowerPart(fb)); }
+  model._smoke = SMOKE;                                       // capture the chimney-pot source for the dynamic smoke layer
 
   // keep correct back-to-front order always; during reroll each part fades/rises in on its phase schedule
   const ordered = ASM ? byDepth(parts.map(p => ({ at: p.at, svg: reveal(p.phase, p.svg) }))) : byDepth(parts);
-  s = reveal('found', s) + ordered + firefliesSvg(model);   // summer dusk/night fireflies float on top
+  s = reveal('found', s) + ordered;
   return inkScale(s);
+}
+// the light per-frame layer: everything that moves (smoke, winter events, birds, sprinklers, fireflies),
+// drawn on top of the cached static art. Self-contained from the model + CLOCK + the time globals, so it
+// never needs the expensive static rebuild. No wobble filter (keeps the per-frame cost tiny).
+function drawDynamic(model){
+  const mv = [];
+  if (model._smoke && (SEASON === 'autumn' || SEASON === 'winter' || NIGHT)) mv.push(smokePart(model._smoke));
+  for (const e of winterEvents(model)) mv.push(e);
+  if (SEASON === 'spring') for (const bd of model.birds){ const p = birdPart(bd); if (p) mv.push(p); }
+  else if (SEASON === 'summer') for (const sp of model.sprinklers){ const p = sprinklerPart(sp); if (p) mv.push(p); }
+  let s = byDepth(mv) + firefliesSvg(model);                  // fireflies float on top
+  return s ? inkScale(s) : '';
 }
 
 /* ---------- framing: PER HOUSE (each house has its own lot, so each fills its card) ----------
@@ -3743,7 +3759,12 @@ let cardN = 12;
 const FRAME_K = [];                                    // per-house INK_K (each house frames independently)
 // animation caches: the model + frame are static per seed, so continuous motion only re-runs drawHouse (drawCard),
 // not the grammar (buildHouse) or framing (computeFrameFor). Big win for the 60 fps liveliness loop.
-const MODELS = [], FRAMES = [], WRAPS = [];
+// performance split (round 12): the static building+lot art is rendered into a persistent <g> once and
+// rebuilt ONLY when this lot's (season|time|seed) key changes or while it is assembling/growing; STATKEY[i]
+// holds the last-built key. The moving parts (smoke, events, birds, sprinklers, fireflies, precipitation)
+// live in separate light <g>s rebuilt every frame with no wobble filter. VIS[i] = the lot is on-screen
+// (IntersectionObserver); offscreen + hidden-tab lots are skipped by the rAF loop.
+const STATKEY = [], VIS = [], MODELS = [], FRAMES = [], WRAPS = [];
 // reroll assembly: a rerolled lot builds up foundation -> walls -> roof -> lot items, each phase easing in
 // (rise + fade) over ~1.2 s. ASM_START[i] = CLOCK when card i began assembling (null = fully built, the
 // default on load / headless). ASM/VBH are the state the current drawCard hands to drawHouse.
@@ -3807,7 +3828,9 @@ function rerollAll(){
   }
 }
 
-// build (grammar + framing) once per seed; cache the model and the projection frame
+// build (grammar + framing) once per seed; cache the model+frame and lay down the persistent SVG shell:
+// static defs (wobble/ink/glow filters + the scene clip) and four layer <g>s (static art, dynamic-over,
+// veil, precipitation). The static defs/clip depend only on the seed+framing, so they are built here once.
 function buildCard(i){
   const model = buildHouse(houses[i]);
   const fr = computeFrameFor(model);                    // sets OX, OY, INK_K, RC, VIEW for THIS house
@@ -3817,48 +3840,68 @@ function buildCard(i){
   WRAPS[i] = card.querySelector('.wrap');
   card.querySelector('.seed').textContent = '#' + houses[i].toString(16).padStart(8, '0');
   card.querySelector('.style').textContent = styleLabel(model);
-}
-// redraw one card from its cached model/frame at the current time + clock (the per-frame hot path)
-function drawCard(i){
-  const model = MODELS[i], F = FRAMES[i]; if (!model || !F) return;
-  OX = F.OX; OY = F.OY; INK_K = F.INK_K; RC = F.RC; VIEW = 0;   // restore this card's projection globals
-  FRAME_K[i] = INK_K; HOUSEINK_ID = 'houseink' + i; WARM_ID = 'warm' + i;
+  // computeFrameFor already set the projection globals (OX, OY, INK_K, RC, VIEW) for this lot — use them
   const hand = filterFor(INK_K).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"');
   const hink = `<filter id="houseink${i}" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">` +
     `<feMorphology in="SourceAlpha" operator="dilate" radius="${(1.15 * INK_K).toFixed(3)}" result="d"/>` +
     `<feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/>` +
     `<feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
   const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${(3.4 * INK_K).toFixed(2)}"/></filter>`;
-  VBH = F.vbH;                                               // reroll-assembly rise is a fraction of card height
+  const scn = `<clipPath id="scn${i}"><path d="${sceneClipPath(model)}"/></clipPath>`;
+  WRAPS[i].innerHTML = `<svg id="svg${i}" viewBox="0 0 ${f(fr.vbW)} ${f(fr.vbH)}" role="img" aria-label="house ${i + 1}">` +
+    `<defs>${hand}${hink}${warm}${scn}</defs>` +
+    `<g id="st${i}" filter="url(#hand${i})"></g><g id="do${i}"></g><g id="vl${i}"></g><g id="wx${i}"></g></svg>`;
+  STATKEY[i] = null;   // force a static redraw on the next drawCard
+}
+// the haze/fog veil (depends on time+weather) — rebuilt with the static layer, clipped to the scene silhouette.
+function veilSvg(i, F){
+  if (HAZE_WX <= 0) return '';
+  const fogBot = mix('#eef1f3', '#2a2f3c', clamp01(NT)), fogTop = mix('#f7f8f9', '#1f2430', clamp01(NT));
+  return `<defs><linearGradient id="fog${i}" x1="0" y1="0" x2="0" y2="1">` +
+    `<stop offset="0" stop-color="${fogTop}" stop-opacity="${(HAZE_WX * 0.26).toFixed(2)}"/>` +
+    `<stop offset="0.55" stop-color="${fogBot}" stop-opacity="${(HAZE_WX * 0.5).toFixed(2)}"/>` +
+    `<stop offset="1" stop-color="${fogBot}" stop-opacity="${(HAZE_WX * 0.72).toFixed(2)}"/></linearGradient></defs>` +
+    `<g clip-path="url(#scn${i})"><rect x="0" y="0" width="${f(F.vbW)}" height="${f(F.vbH)}" fill="url(#fog${i})"/></g>`;
+}
+// falling precipitation / flurry — the only per-frame screen-space overlay (clipped to the scene when rain).
+function precipSvg(i, F){
+  const wxLayer = weatherOverlay(F.vbW, F.vbH, houses[i]);
+  if (!wxLayer) return '';
+  return RAINING ? `<g clip-path="url(#scn${i})">${wxLayer}</g>` : wxLayer;
+}
+// the static art's cache key (rebuild when it changes). It depends only on season, time and seed — geometry
+// and colours are a pure function of those. A lot mid-assembly/mid-grow is always "stale" (rebuild each frame).
+function statKey(i){ return PAGE_SEASON + '|' + TIME.toFixed(3) + '|' + houses[i] + '|' + (AZ_OVERRIDE == null ? '' : AZ_OVERRIDE); }
+function isGrowing(i){ const as = ASM_START[i]; return (as != null && CLOCK - as < ASM_MS) || PROP_START[i] != null; }
+function statStale(i){ return isGrowing(i) || STATKEY[i] !== statKey(i); }
+function setProj(i){ const F = FRAMES[i]; OX = F.OX; OY = F.OY; INK_K = F.INK_K; RC = F.RC; VIEW = 0; FRAME_K[i] = INK_K; HOUSEINK_ID = 'houseink' + i; WARM_ID = 'warm' + i; VBH = F.vbH; SEASON = PAGE_SEASON || MODELS[i].season || 'summer'; }
+// rebuild the heavy static layer (building + lot art + veil) for lot i at the current time/season.
+function drawStat(i){
+  const model = MODELS[i], F = FRAMES[i]; if (!model || !F) return;
+  setProj(i);
   const as = ASM_START[i];
   ASM = (as != null && CLOCK - as < ASM_MS) ? { t: clamp01((CLOCK - as) / ASM_MS) } : null;
   const ps = PROP_START[i];
   if (ps != null && CLOCK - ps >= PROP_MS) PROP_START[i] = null;
   WGROW = PROP_START[i] != null ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : 1;
-  const body = drawHouse(model);
-  // weather haze veil: a flat screen-space mist over the card (denser low), outside the wobble filter.
-  let fogDefs = '', fogRect = '';
-  if (HAZE_WX > 0){
-    const fogBot = mix('#eef1f3', '#2a2f3c', clamp01(NT)), fogTop = mix('#f7f8f9', '#1f2430', clamp01(NT));
-    fogDefs = `<linearGradient id="fog${i}" x1="0" y1="0" x2="0" y2="1">` +
-      `<stop offset="0" stop-color="${fogTop}" stop-opacity="${(HAZE_WX * 0.26).toFixed(2)}"/>` +
-      `<stop offset="0.55" stop-color="${fogBot}" stop-opacity="${(HAZE_WX * 0.5).toFixed(2)}"/>` +
-      `<stop offset="1" stop-color="${fogBot}" stop-opacity="${(HAZE_WX * 0.72).toFixed(2)}"/></linearGradient>`;
-    fogRect = `<rect x="0" y="0" width="${f(F.vbW)}" height="${f(F.vbH)}" fill="url(#fog${i})"/>`;
-  }
-  const wxLayer = weatherOverlay(F.vbW, F.vbH, houses[i]);      // falling snow / rain / leaves (on top)
-  // clip the haze veil (and rain) to the scene silhouette so the card's rectangle edges never show
-  const scn = `<clipPath id="scn${i}"><path d="${sceneClipPath(model)}"/></clipPath>`;
-  const clipW = inner => inner ? `<g clip-path="url(#scn${i})">${inner}</g>` : '';
-  const veil = clipW(fogRect), wxl = RAINING ? clipW(wxLayer) : wxLayer;
-  const svg = `<svg viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" role="img" aria-label="house ${i + 1}"><defs>${hand}${hink}${warm}${fogDefs}${scn}</defs><g filter="url(#hand${i})">${body}</g>${veil}${wxl}</svg>`;
-  (WRAPS[i] || document.getElementById('h' + i).querySelector('.wrap')).innerHTML = svg;
+  STATKEY[i] = isGrowing(i) ? '' : statKey(i);                 // '' while growing -> stays stale, rebuilds next frame
+  document.getElementById('st' + i).innerHTML = drawHouse(model);
+  document.getElementById('vl' + i).innerHTML = veilSvg(i, F);
   const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
 }
-function renderHouse(i){ buildCard(i); drawCard(i); }                               // full rebuild (reroll one)
-function renderAll(){ computeAtmo(houses); setTime(TIME); for (let i = 0; i < cardN; i++){ buildCard(i); drawCard(i); } }
-// per-frame redraw for animation + time scrub: models stay cached, only the drawing follows time + clock
-function frameAll(){ computeAtmo(houses); setTime(TIME); for (let i = 0; i < cardN; i++) drawCard(i); }
+// rebuild the light moving layers (smoke, events, birds, sprinklers, fireflies, precipitation) — every frame.
+function drawDyn(i){
+  const model = MODELS[i], F = FRAMES[i]; if (!model || !F) return;
+  setProj(i);
+  document.getElementById('do' + i).innerHTML = drawDynamic(model);
+  document.getElementById('wx' + i).innerHTML = precipSvg(i, F);
+}
+// full redraw of one card (used on load and reroll): static + moving layers.
+function drawCard(i, full){ if (!MODELS[i] || !FRAMES[i]) return; if (full || statStale(i)) drawStat(i); drawDyn(i); }
+function renderHouse(i){ buildCard(i); drawCard(i, true); }                          // full rebuild (reroll one)
+function renderAll(){ computeAtmo(houses); setTime(TIME); for (let i = 0; i < cardN; i++){ buildCard(i); drawCard(i, true); } }
+// force a full redraw of every card at the current time + clock (used by the perf probe and season/time jumps)
+function frameAll(){ computeAtmo(houses); setTime(TIME); for (let i = 0; i < cardN; i++) drawCard(i, true); }
 
 function boot(){
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
@@ -3881,20 +3924,22 @@ function boot(){
     const d = document.createElement('div'); d.className = 'house'; d.id = 'h' + i;
     d.innerHTML = `<div class="wrap"></div><div class="meta"><span class="style"></span><span class="seed"></span><button data-i="${i}">Reroll</button></div>`;
     grid.appendChild(d);
-    d.querySelector('button').onclick = () => { rerollOne(i); buildCard(i); ASM_START[i] = CLOCK; PROP_START[i] = CLOCK; };   // assemble on the loop; winter props grow in
+    d.querySelector('button').onclick = () => { rerollOne(i); buildCard(i); ASM_START[i] = CLOCK; PROP_START[i] = CLOCK; drawCard(i, true); };   // assemble on the loop; winter props grow in
   }
-  document.getElementById('all').onclick = () => { rerollAll(); for (let n = 0; n < cardN; n++){ buildCard(n); ASM_START[n] = CLOCK + n * 0.03; PROP_START[n] = CLOCK + n * 0.03; } };   // slight cascade
+  document.getElementById('all').onclick = () => { rerollAll(); for (let n = 0; n < cardN; n++){ buildCard(n); ASM_START[n] = CLOCK + n * 0.03; PROP_START[n] = CLOCK + n * 0.03; drawCard(n, true); } };   // slight cascade
   const timeEl = document.getElementById('time'), playEl = document.getElementById('play');
   // time-lapse play — the one new control. Plays the day through slowly; any touch of the slider stops it.
   const setPlay = on => { if (on && TIME >= 22.75) TIME = 5; PLAYING = on; playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on); };
   const stopPlay = () => { if (PLAYING) setPlay(false); };
   playEl.onclick = () => setPlay(!PLAYING);
   timeEl.addEventListener('pointerdown', stopPlay);
-  timeEl.oninput = e => { stopPlay(); TIME = +e.target.value; frameAll(); };
+  // sliders only update the value; the rAF loop applies it on the next frame (so at most one redraw/frame)
+  timeEl.oninput = e => { stopPlay(); TIME = +e.target.value; };
   // season control — stepped slider spring→summer→autumn→winter, global like the time slider
   const seasonEl = document.getElementById('season'), seasonLbl = document.getElementById('seasonlbl');
   const setSeason = idx => { SEASON_SET = SEASONS[((idx % 4) + 4) % 4]; seasonEl.value = SEASONS.indexOf(SEASON_SET); seasonLbl.textContent = SEASON_SET; };
-  seasonEl.oninput = e => { setSeason(+e.target.value); frameAll(); };
+  seasonEl.oninput = e => setSeason(+e.target.value);
+  // wobble only scales a filter attribute — no content rebuild needed, apply it straight to every lot's filter
   document.getElementById('wb').oninput = e => { wobVal = +e.target.value; for (let n = 0; n < cardN; n++){ const w = document.getElementById('wob' + n); if (w) w.setAttribute('scale', (wobVal * (FRAME_K[n] || 1)).toFixed(2)); } };
 
   // URL params for screenshots: ?seeds=a,b,c,d&time=19.5&wb=0&style=cape&season=winter  (?sun= and ?night=1 kept as aliases)
@@ -3910,14 +3955,19 @@ function boot(){
   while (houses.length < cardN) houses.push(randSeed());
   renderAll();
 
-  // one animation clock on a core.js-style timer (this page has no ui.animate; same pattern, not rAF),
-  // so headless shots capture motion. CLOCK always advances; ambient motion (cloud drift, tree sway,
-  // chimney smoke, lit-window schedule) redraws from the cached models. Redrawing all 12 cards in one
-  // frame blocks ~100 ms, so cards are STAGGERED a few per tick — motion this slow doesn't need more,
-  // and the main thread stays responsive. dt is wall-clock, so motion speed is fps-independent.
-  let last = performance.now(), cursor = 0;
-  const SLICE = 3;
-  const loop = () => {
+  // One animation clock, driven by requestAnimationFrame. Each frame advances CLOCK, applies the sliders'
+  // current values, and redraws only the ON-SCREEN lots (IntersectionObserver). A lot's static art is
+  // rebuilt by drawCard only when its season/time/seed key changes; the moving layers are cheap every frame.
+  // rAF pauses automatically in hidden tabs. Default VIS=true so headless / IO-less renders draw every lot.
+  for (let i = 0; i < cardN; i++) VIS[i] = true;
+  if (typeof IntersectionObserver === 'function'){
+    const io = new IntersectionObserver(ents => { for (const e of ents) VIS[+e.target.dataset.i] = e.isIntersecting; }, { rootMargin: '200px' });
+    for (let i = 0; i < cardN; i++){ const el = document.getElementById('h' + i); if (el){ el.dataset.i = i; io.observe(el); } }
+  }
+  let last = performance.now(), statCur = 0;
+  const STAT_BUDGET = 2;    // heavy static rebuilds per frame — the sun/glow move imperceptibly between frames,
+                            // so staggering a couple of lots keeps Play smooth while every lot still animates
+  const frame = () => {
     const now = performance.now(), dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
     CLOCK += dt;
     if (PLAYING){
@@ -3926,12 +3976,27 @@ function boot(){
       timeEl.value = TIME.toFixed(2);
     }
     computeAtmo(houses); setTime(TIME);
-    // cards mid-reroll redraw every frame (smooth assembly); the rest share the staggered ambient slice
-    for (let i = 0; i < cardN; i++) if (ASM_START[i] != null){ drawCard(i); if (CLOCK - ASM_START[i] >= ASM_MS) ASM_START[i] = null; }
-    for (let k = 0; k < SLICE && cardN; k++){ const i = cursor % cardN; if (ASM_START[i] == null) drawCard(i); cursor++; }
-    setTimeout(loop, 33);
+    // light moving layers for every on-screen lot, every frame; assembling/growing lots rebuild static too
+    for (let i = 0; i < cardN; i++){
+      if (!VIS[i] && !isGrowing(i)) continue;
+      if (isGrowing(i)){ drawStat(i); if (ASM_START[i] != null && CLOCK - ASM_START[i] >= ASM_MS) ASM_START[i] = null; }
+      drawDyn(i);
+    }
+    // heavy static rebuilds (time/season/slider changes) staggered a few lots per frame, round-robin
+    let budget = STAT_BUDGET;
+    for (let n = 0; n < cardN && budget > 0; n++){
+      const i = (statCur + n) % cardN;
+      if (VIS[i] && !isGrowing(i) && statStale(i)){ drawStat(i); budget--; }
+    }
+    statCur = (statCur + 1) % cardN;
   };
-  setTimeout(loop, 33);
+  let rafOn = false;
+  const loop = () => { rafOn = true; frame(); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+  // headless fallback: some --virtual-time-budget renders don't advance rAF. If rAF hasn't fired shortly after
+  // load, drive the same frame() from a timer so screenshots still capture motion (the initial renderAll already
+  // drew a full settled frame, so a still shot is complete even if neither fires).
+  setTimeout(function tick(){ if (!rafOn){ frame(); setTimeout(tick, 33); } }, 150);
 }
 addEventListener('error', e => { document.documentElement.dataset.errors = (document.documentElement.dataset.errors || '') + ' ' + e.message + ';'; });
 boot();
