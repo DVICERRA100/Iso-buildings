@@ -216,6 +216,34 @@ const INK_REF_VB = 585;
 let INK_K = 1;
 const inkScale = svg => INK_K === 1 ? svg : svg.replace(/stroke-width="([\d.]+)"/g, (_, w) => `stroke-width="${(+w * INK_K).toFixed(2)}"`);
 
+/* ---------- ISO-GLOW sprites (round 13) ----------
+   Night spill used to be a live feGaussianBlur on every lit shape. The halo is now a pre-rendered
+   radial sprite, stamped with <image> (and reused from one cached data-URL per colour). Crisp lit
+   glass, rims and the fire-station lens stay real geometry; only the soft halo is a sprite. */
+const GLOW_SPR = {};
+function glowURL(hex){
+  if (GLOW_SPR[hex]) return GLOW_SPR[hex];
+  const c = document.createElement('canvas'); c.width = c.height = 96;
+  const g = c.getContext('2d');
+  const n = parseInt(hex.slice(1, 7), 16);
+  const rgba = a => `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+  const rg = g.createRadialGradient(48, 48, 1, 48, 48, 46);
+  rg.addColorStop(0, rgba(0.95)); rg.addColorStop(0.28, rgba(0.55)); rg.addColorStop(0.62, rgba(0.16)); rg.addColorStop(1, rgba(0));
+  g.fillStyle = rg; g.fillRect(0, 0, 96, 96);
+  return GLOW_SPR[hex] = c.toDataURL();
+}
+function glowPoly(pts3, op, hex){
+  if (!(op > 0.02) || !pts3 || pts3.length < 3) return '';
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const p of pts3){ const q = P(p[0], p[1], p[2]); if (q[0] < x0) x0 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[0] > x1) x1 = q[0]; if (q[1] > y1) y1 = q[1]; }
+  const pad = 7 * INK_K;
+  return `<image href="${glowURL(hex)}" x="${f(x0 - pad)}" y="${f(y0 - pad)}" width="${f(x1 - x0 + pad * 2)}" height="${f(y1 - y0 + pad * 2)}" preserveAspectRatio="none" opacity="${op.toFixed(3)}"/>`;
+}
+function glowDisc(cx, cy, r, op, hex){
+  if (!(op > 0.02)) return '';
+  return `<image href="${glowURL(hex)}" x="${f(cx - r)}" y="${f(cy - r)}" width="${f(r * 2)}" height="${f(r * 2)}" opacity="${op.toFixed(3)}"/>`;
+}
+
 /* ---------- page shell ---------- */
 const CORE_CSS = `
   :root{--paper:#f2efe7;--ink:#231e16;--muted:#857d6e;--rule:#ddd6c8}
@@ -444,7 +472,7 @@ const FOOTPRINT = {
   prairie:    { w:[16, 22], d:[6.6, 8.4] },   // long and low
   shotgun:    { w:[3.8, 4.8], d:[13, 17] },   // one room wide, very deep
   foursquare: { w:[8.8, 11.2], d:[8.8, 11.2] },
-  cabin:      { w:[7.0, 9.2], d:[5.6, 7.4] },  // a one-room-deep log cabin, human scale
+  cabin:      { w:[6.4, 11.4], d:[5.0, 8.6] }, // one storey, but the footprint itself varies on every reroll
 };
 const YARD = { side: 3.5, front: 5.0, back: 3.5 };     // metres of lawn around the house
 // Lot proportion follows the style: deep narrow lots for shotgun and St. Louis, wide shallow
@@ -626,17 +654,22 @@ const STYLE_RULES = {
            ['#8a8072','#f3efe6','#4a4038','#3a3028','#f3efe6','shingle'],
            ['#e0d6c4','#f7f3ea','#5c564e','#4a382e','#5c564e','stucco'] ] },
   cabin: {
-    // round 12: a log cabin built from variation parts. NOT in STYLE_POOL — appending it must not
-    // reshuffle the style pick of any existing seed. Reached by the extra lot, or by ?style=cabin.
-    roofs:['gable'], pitch:[46, 54], floors:[1], footprints:['rect'],
-    windows:['double-hung'], winShapes:['grid'], chimney:['stone'], porch:['shed','gable'],
-    porchPosts:['log'], porchExtent:['full'], dormers:[0, 1], shutters:false, symmetric:true, doorCentered:true,
+    // round 12, varied in round 13. NOT in STYLE_POOL — appending it must not reshuffle any existing seed.
+    // Reached by the extra lot, or by ?style=cabin. Footprint, pitch, porch, dormer and a lean-to or wing
+    // all come off this style's own lists, so a reroll is a different cabin. Extra decisions (porch depth,
+    // chimney side, log tone) use a separate salt rng and never touch the main stream.
+    roofs:['gable'], pitch:[38, 58], floors:[1], footprints:['rect','rect','lean','wing'],
+    windows:['double-hung'], winShapes:['grid'], chimney:['stone'], porch:['shed','gable','gable'],
+    porchPosts:['log'], porchExtent:['full','full','partial'], dormers:[1, 2], shutters:false, symmetric:true, doorCentered:true,
     garage:['none'], eave:'medium', long:false, wainscot:['none'], shingleGable:false,
     doors:[D_PLANK(null), D_PANELED(4, false, false)], arch:null, hood:false, group:false, roofKind:'cedar',
     halfTimber:false, cupola:false, vents:false, pilings:false, turret:false, court:false, frontGable:false, fullWing:false,
     pals:[ ['#8d5a34','#efe6d4','#6a5344','#4a3024','#efe6d4','log'],
            ['#a06b3e','#f3ead8','#5c4638','#3e2a22','#f3ead8','log'],
-           ['#7a4e30','#efe4d2','#4a3c32','#5c3828','#efe4d2','log'] ] },
+           ['#7a4e30','#efe4d2','#4a3c32','#5c3828','#efe4d2','log'],
+           ['#6a5348','#efe6d4','#5a4638','#3e2c24','#efe6d4','log'],
+           ['#c4894a','#f6edd8','#6a5344','#4a3024','#f6edd8','log'],
+           ['#4e382c','#e8dfd0','#3a3028','#2a201c','#e8dfd0','log'] ] },
 };
 const STYLE_LABEL = {
   modern:'modern', cape:'cape', craftsman:'craftsman', colonial:'colonial', ranch:'ranch',
@@ -727,6 +760,7 @@ function buildHouse(seed, lotI){
   else if (footprint === 'offset') addon = 'offset';
   else if (footprint === 'split') addon = 'split';
   else if (garageKind === 'attached' || garageKind === 'setback') addon = 'garage:' + garageKind;
+  else if (styleKey === 'cabin' && (footprint === 'lean' || footprint === 'wing')) addon = footprint;
   const hasApp = addon !== 'none';
   const isGar = addon.startsWith('garage');
   if (R.long) mainW = Math.max(mainW, mainD * 1.7);
@@ -736,13 +770,14 @@ function buildHouse(seed, lotI){
   if (isGar){ appW = M(dblGar ? 6.4 : 3.6); appD = M(6.4); if (R.long) mainW = Math.min(mainW, M(18)); }
   else if (detached){ appW = M(dblGar ? 6.4 : 3.6); appD = M(6.2); }
   else if (isSplit){ appW = M(rRange(r, 5, 6.5)); appD = M(rRange(r, 5, 7.5)); if (R.long) mainW = Math.min(mainW, M(17)); }
-  else if (hasApp){ appW = M(rRange(r, 3.6, 5.4)); appD = M(rRange(r, 4.4, 6.8)); }
+  else if (hasApp){ appW = M(rRange(r, 3.6, 5.4)); appD = M(rRange(r, 4.4, 6.8));
+    if (styleKey === 'cabin'){ appW = Math.min(appW, mainW * 0.62); appD = Math.min(appD, mainD * 0.88); } }
   if (styleKey === 'prairie' && hasApp && !isGar){
     appW = M(rRange(r, 8.5, 12));
     appD = Math.min(mainD * 0.95, M(rRange(r, 6.2, 8.2)));
   }
   const eaveOverM = (EAVE_OVER[R.eave] || M(0.45)) / UPM;
-  const appGap = isSplit ? M(0.6) : detached ? M(Math.max(1.6, eaveOverM * 2 + 0.5)) : (R.tightWing ? M(0.06) : styleKey === 'prairie' ? M(0.1) : M(0.3));
+  const appGap = isSplit ? M(0.6) : detached ? M(Math.max(1.6, eaveOverM * 2 + 0.5)) : (styleKey === 'cabin' ? M(0.02) : R.tightWing ? M(0.06) : styleKey === 'prairie' ? M(0.1) : M(0.3));
   const sideExtra = (styleKey === 'tudor' || styleKey === 'shotgun' || styleKey === 'queen') ? M(1.5) : 0;
   const totalW = mainW + ((hasApp || detached) ? appW + appGap : 0);
   const lotW = totalW + 2 * M(yard.side) + sideExtra;
@@ -776,7 +811,16 @@ function buildHouse(seed, lotI){
       else { wx1 = x1 - M(rRange(r, 0.15, 0.8)); wx0 = wx1 - appD; }
       const wingEave = styleKey === 'prairie' ? 'wide' : eave;
       const wingPitch = styleKey === 'prairie' ? pitchMain : Math.min(pitchMain, 48);
-      blocks.push({ x0: wx0, y0: ay0, x1: wx1, y1: ay1, z0: zBase, z1: zBase + appH, roof: mainRoof === 'mansard' ? 'gable' : mainRoof, ridge: R.frontGable ? 'x' : (styleKey === 'prairie' ? 'y' : 'x'), pitchDeg: wingPitch, wing: true, eave: wingEave, floorH, floors: styleKey === 'prairie' ? floors : 1 });
+      if (styleKey === 'cabin' && (addon === 'lean' || addon === 'wing')){
+        // lean-to: shed, high against the cabin wall (y0) and low at the outer eave (y1). Gabled wing: ridge
+        // along the depth, eave a step below the main wall so the valley stays clean. Pitch from seed bits
+        // (no extra r() — the appW/appD draws above already consumed the wing's stream).
+        const lean = addon === 'lean';
+        const pDeg = lean ? (10 + ((seed >>> 3) % 7)) : Math.max(26, pitchMain - 12);
+        const zTop = zBase + wallH - M(lean ? 1.15 : 0.9);
+        const lx1 = x1 - M(0.04), lx0 = Math.max(x0 + M(0.4), lx1 - appD);
+        blocks.push({ x0: lx0, y0: ay0, x1: lx1, y1: ay1, z0: zBase, z1: zTop, roof: lean ? 'shed' : 'gable', ridge: lean ? 'x' : 'y', pitchDeg: pDeg, wing: true, lean, eave: lean ? 'shallow' : eave, floorH, floors: 1 });
+      } else blocks.push({ x0: wx0, y0: ay0, x1: wx1, y1: ay1, z0: zBase, z1: zBase + appH, roof: mainRoof === 'mansard' ? 'gable' : mainRoof, ridge: R.frontGable ? 'x' : (styleKey === 'prairie' ? 'y' : 'x'), pitchDeg: wingPitch, wing: true, eave: wingEave, floorH, floors: styleKey === 'prairie' ? floors : 1 });
     }
   } else if (isGar){
     garageKind = addon.split(':')[1];
@@ -888,8 +932,11 @@ function buildHouse(seed, lotI){
   const roofVents = R.vents ? rInt(r, 1, 2) : 0;
 
   const mainBox = { x0, y0, x1, y1 };
-  // exterior chimney on the visible side for styles whose chimney is part of the wall, not a roof pipe
+  // exterior chimney on the visible side for styles whose chimney is part of the wall, not a roof pipe.
+  // Cabin side, position, porch depth and log tone come from a salt rng (seed ^ 0xc0a1b), not the main
+  // stream, so they vary on every cabin reroll without shifting any other style's layout.
   let chimneyExt = null, chimneyRoof = chimneyKind !== 'none';
+  let logShift = 0, porchDepthM = 2.55;
   if (chimneyKind === 'brick' || chimneyKind === 'stone' || chimneyKind === 'stucco'){
     const exterior = styleKey === 'tudor' || styleKey === 'cabin';
     if (exterior){
@@ -897,8 +944,21 @@ function buildHouse(seed, lotI){
       const along = styleKey === 'cabin' ? M(1.05) : M(1.7);   // a cabin flue is stout, not a Tudor shoulder
       const out = styleKey === 'cabin' ? M(0.78) : M(1.15);
       const bite = M(0.22);
-      const cx0 = x0 + (x1 - x0) * (styleKey === 'cabin' ? 0.22 : styleKey === 'shotgun' ? 0.58 : 0.38);
-      chimneyExt = { x0: cx0, x1: Math.min(x1 - M(0.4), cx0 + along), y0: y1 - bite, y1: y1 - bite + out, z0: pilings ? zBase : GZ, mat: chimneyKind === 'stucco' ? 'stucco' : chimneyKind };
+      if (styleKey === 'cabin'){
+        const cr = mulberry32((seed >>> 0) ^ 0xc0a1b);
+        porchDepthM = rRange(cr, 1.65, 3.3);
+        logShift = Math.floor(cr() * 6);
+        const side = blocks.some(bb => bb.wing) ? -1 : (cr() < 0.5 ? 1 : -1);   // a +y wing keeps the flue on the far side
+        const alongF = 0.18 + cr() * 0.55;
+        const cx0 = x0 + (x1 - x0) * alongF;
+        const cx1 = Math.max(cx0 + M(0.7), Math.min(x1 - M(0.35), cx0 + along));
+        const yA = side > 0 ? y1 - bite : y0 + bite - out;
+        const yB = side > 0 ? y1 - bite + out : y0 + bite;
+        chimneyExt = { x0: cx0, x1: cx1, y0: Math.min(yA, yB), y1: Math.max(yA, yB), z0: pilings ? zBase : GZ, mat: 'stone', side };
+      } else {
+        const cx0 = x0 + (x1 - x0) * (styleKey === 'shotgun' ? 0.58 : 0.38);
+        chimneyExt = { x0: cx0, x1: Math.min(x1 - M(0.4), cx0 + along), y0: y1 - bite, y1: y1 - bite + out, z0: pilings ? zBase : GZ, mat: chimneyKind === 'stucco' ? 'stucco' : chimneyKind };
+      }
     }
   }
   if (chimneyKind === 'metal') chimneyRoof = true;
@@ -912,6 +972,7 @@ function buildHouse(seed, lotI){
     season: PAGE_SEASON,
     lotW, lotD, maxZ, pilings, liftM, yardFront, tuckBay, dblGar, turret, cupola, roofVents,
     chimneyExt, chimneyRoof, court: !!R.court, patternGable: !!R.patternGable, roofKind: R.roofKind || 'asphalt', fenceKind,
+    logShift, porchDepthM,
     cornice: !!R.cornice || mainRoof === 'mansard' || (styleKey === 'stl' && mainRoof === 'flat'),
     trees: styleKey === 'cabin' ? rInt(r, 2, 4) : styleKey === 'coastal' ? rInt(r, 3, 5) : styleKey === 'spanish' ? rInt(r, 2, 3) : rInt(r, 1, 3),
     drivewaySide: (garageKind !== 'none') ? 'left' : rPick(r, ['left', 'right']),
@@ -1246,6 +1307,12 @@ function playGrow(){
   const span = Math.max(6, 23 - PLAY_TIME0);
   return clamp01((RTIME - PLAY_TIME0) / span);
 }
+// continuous growth while Play runs — the slider hour, not the quantized render time, so props
+// don't jump in 0.33 h steps. The static bitmap still keys off RTIME.
+function playGrowNow(){
+  const span = Math.max(6, 23 - PLAY_TIME0);
+  return clamp01((TIME - PLAY_TIME0) / span);
+}
 // weather belongs to the season: winter snow/overcast/clear/fog; autumn leaves/overcast/fog/rain;
 // spring rain/clear/overcast; summer mostly clear, rain rarely.
 function weatherPool(season){
@@ -1421,10 +1488,10 @@ const STYLE_TREES = {
   shotgun: [
     { kind:'deciduous', h:[3, 5], r:[1.0, 1.5], col:['#5c8a3c', '#6a9444'] },
   ],
-  cabin: [     // conifers only — spruce and fir sized under the 1.2× eave cap
-    { kind:'conifer', h:[5, 9], r:[1.3, 2.0], col:['#2c5634', '#3a6842'], conifer: true },
-    { kind:'conifer', h:[7, 12], r:[1.5, 2.2], col:['#345e3c', '#44724a'], conifer: true },
-    { kind:'conifer', h:[4, 6.5], r:[1.05, 1.6], col:['#3d6644', '#4e7850'], conifer: true },
+  cabin: [     // conifers only. Round 13 lifts the 1.2× eave cap for the cabin (a one-storey eave left them at 3–4 m).
+    { kind:'conifer', h:[6, 11], r:[1.4, 2.2], col:['#2c5634', '#3a6842'], conifer: true },
+    { kind:'conifer', h:[8, 14], r:[1.6, 2.4], col:['#345e3c', '#44724a'], conifer: true },
+    { kind:'conifer', h:[5, 9], r:[1.2, 1.8], col:['#3d6644', '#4e7850'], conifer: true },
   ],
   stl: [
     { kind:'deciduous', h:[3.5, 5.5], r:[1.1, 1.6], col:['#4e7c38', '#6a9444'] },
@@ -1434,7 +1501,7 @@ function layoutSite(model){
   const b = model.blocks[0], door = model.doorU;
   const porch = model.porchKind !== 'none';
   const extent = model.porchExtent || 'partial';
-  model.porchProj = !porch ? 0 : extent === 'stoop' ? M(1.0) : model.styleKey === 'cabin' ? M(2.55) : model.styleKey === 'prairie' ? M(2.35) : (model.styleKey === 'craftsman' || model.styleKey === 'coastal' || model.styleKey === 'foursquare' || model.styleKey === 'shotgun') ? M(2.1) : model.styleKey === 'modern' ? M(1.35) : M(1.7);
+  model.porchProj = !porch ? 0 : extent === 'stoop' ? M(1.0) : model.styleKey === 'cabin' ? M(model.porchDepthM || 2.55) : model.styleKey === 'prairie' ? M(2.35) : (model.styleKey === 'craftsman' || model.styleKey === 'coastal' || model.styleKey === 'foursquare' || model.styleKey === 'shotgun') ? M(2.1) : model.styleKey === 'modern' ? M(1.35) : M(1.7);
   const deckZ = b.z0 + M(model.foundationM);
   const outer = porch ? b.x1 + model.porchProj : b.x1;
   const rise = Math.max(M(0.28), deckZ - GZ);
@@ -1539,7 +1606,10 @@ function layoutSite(model){
   const treePool = STYLE_TREES[model.styleKey] || TREE_SPECIES;
   for (let i = 0; i < model.trees; i++){
     const sp = treePool[Math.floor(r2() * treePool.length)];
-    let h = Math.min(rRange(r2, sp.h[0], sp.h[1]), eaveHm * 1.2);
+    // Cabin conifers skip the 1.2× eave cap (and the screen-space crown reject) so a one-storey cabin
+    // can carry a real spruce. Every other style keeps the cap and the crown test, same r2 draws.
+    const cabinTree = model.styleKey === 'cabin' && !!sp.conifer;
+    let h = Math.min(rRange(r2, sp.h[0], sp.h[1]), cabinTree ? 14 : eaveHm * 1.2);
     let rad = M(rRange(r2, sp.r[0], sp.r[1]));
     let x = cand[i % cand.length][0] + rRange(r2, -M(0.2), M(0.2));
     let y = cand[i % cand.length][1] + rRange(r2, -M(0.2), M(0.2));
@@ -1547,17 +1617,19 @@ function layoutSite(model){
       x = Math.max(rad + M(0.3), Math.min(model.lotD - rad - M(0.3), x));
       y = Math.max(rad + M(0.3), Math.min(model.lotW - rad - M(0.3), y));
     };
-    const blocked = () => masses.some(m => distRect(x, y, m) < rad)
+    const planBlocked = () => masses.some(m => distRect(x, y, m) < rad)
       || distRect(x, y, model.walk) < rad * 0.9
-      || (model.drive && distRect(x, y, model.drive) < rad * 0.9)
-      || crownHits(x, y, h, rad);
+      || (model.drive && distRect(x, y, model.drive) < rad * 0.9);
+    const blocked = () => planBlocked() || (!cabinTree && crownHits(x, y, h, rad));
     const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
     let guard = 0;
     fit();
+    if (cabinTree){ x += Math.sign(x - cx || 1) * M(1.1); y += Math.sign(y - cy || 1) * M(0.8); fit(); }
     while (blocked() && rad > M(0.4) && guard++ < 8){
-      rad *= 0.82; h *= 0.9;
-      x += Math.sign(x - cx || 1) * M(0.7);
-      y += Math.sign(y - cy || 1) * M(0.55);
+      if (cabinTree){ rad *= 0.86; if (h > 6.5) h = Math.max(6.5, h * 0.94); }
+      else { rad *= 0.82; h *= 0.9; }
+      x += Math.sign(x - cx || 1) * (cabinTree ? M(0.85) : M(0.7));
+      y += Math.sign(y - cy || 1) * (cabinTree ? M(0.7) : M(0.55));
       fit();
     }
     if (blocked()) continue;
@@ -1825,7 +1897,9 @@ function snowFace(c, ref, heavy){
     // icicles (item 4): hang ONLY from a near-horizontal drip edge — a true eave where meltwater runs off — never
     // from a gable rake (a steep lowest edge). Draw them in clusters, longer, so they read at page size.
     if (Math.abs(eA[2] - eB[2]) < len * 0.3){
-      const ig = seasonGrow(0.6 + 0.5 * WGROW, 1.1);         // icicles lengthen as the freeze sets in (play builds them from short to full)
+      // While Play (or a reroll grow) is running, icicles are drawn at full length into PROP_SINK and scaled
+      // every frame. A still leaves them in the roof art at the settled length.
+      const ig = SPLIT_PROPS ? 1.1 : seasonGrow(0.6 + 0.5 * WGROW, 1.1);
       const nC = Math.max(2, Math.round(len / M(1.35)));      // cluster anchors along the eave
       for (let ci = 0; ci < nC; ci++){
         const base = (ci + 0.5) / nC + (jig(ci * 3) - 0.5) * 0.08;
@@ -1839,7 +1913,9 @@ function snowFace(c, ref, heavy){
           const p1 = [b0[0] - dir[0] * ww, b0[1] - dir[1] * ww, b0[2] + M(0.02)];
           const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] + M(0.02)];
           const tip = [b0[0], b0[1], b0[2] - L - M(0.06)];
-          s += fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
+          const frag = fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
+          if (SPLIT_PROPS && PROP_SINK){ const anc = P(b0[0], b0[1], b0[2]); PROP_SINK.push({ svg: frag, ax: anc[0], ay: anc[1], at: b0, k: 'icicle' }); }
+          else s += frag;
         }
       }
     }
@@ -2204,7 +2280,7 @@ function windowOn(plane, nrm, cu, cv, hw, hh, type, muntins, opt){
   // ISO-GLOW: a blurred warm spill just under the sill, plus a warm rim on the trim. Not a disc on the lawn.
   if (lit > 0){
     const spill = on(plane, rectUV(cu - hw * 0.72, cv - hh - M(0.62), cu + hw * 0.72, cv - hh + M(0.02)));
-    s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffc56a', `opacity="${(0.72 * lit).toFixed(3)}"`)}</g>`;
+    s += glowPoly(spill, 0.72 * lit, '#ffc56a');
     tl = mix(tl, '#ffd7a2', 0.28 * lit);
   }
   const glassUV = openingUV(cu, cv, hw, hh, rise);
@@ -2354,7 +2430,7 @@ function sconceOn(plane, nrm, cu, cv){
   let s = shape(on(plane, rrUV(cu - M(0.11), cv - M(0.16), cu + M(0.11), cv + M(0.16), M(0.05))), LIGHTSON ? '#ffe3a8' : tone(nrm, matN('#d8b24a', .4)), .7);
   if (LIGHTSON){
     const spill = on(plane, rectUV(cu - M(0.28), cv - M(0.85), cu + M(0.28), cv - M(0.05)));
-    s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffc56a', `opacity="${(0.78 * PORCHGLOW).toFixed(3)}"`)}</g>`;
+    s += glowPoly(spill, 0.78 * PORCHGLOW, '#ffc56a');
   }
   return s;
 }
@@ -2461,7 +2537,12 @@ function clutterOf(b, model, planeF, planeL, nF, nL){
    side corners; odd courses run long on the side and stick past the front corners — the saddle-notch
    overlap. Logs are gapped around doors and windows. The wall box behind them is the chinking. */
 const LOG_TONES = ['#8a5b34', '#9a6840', '#704828', '#a07048', '#65402c', '#86603a'];
-function logMat(i){ return matN(LOG_TONES[((i % LOG_TONES.length) + LOG_TONES.length) % LOG_TONES.length], 0.55); }
+let LOG_SHIFT = 0, LOG_TINT = null;   // set per cabin in drawHouse; chinking stays the dark wall box
+function logMat(i){
+  const idx = ((i + LOG_SHIFT) % LOG_TONES.length + LOG_TONES.length) % LOG_TONES.length;
+  const base = LOG_TONES[idx];
+  return matN(LOG_TINT ? mix(base, LOG_TINT, 0.55) : base, 0.55);
+}
 function wallOpenings(model, bi, face){
   const b = model.blocks[bi], ops = [], floorH = b.floorH || model.floorH;
   for (const w of model.winList || []){
@@ -2627,7 +2708,7 @@ function drawBlock(b, model, bi, opt){
       s += sconceOn(planeF, nF, du + M(0.95), dz + M(1.6));
       // ISO-GLOW pool cast on the walk/ground below the sconce at night (item 26)
       if (LIGHTSON){ const pool = on(PZ(GZ + 0.05), ellUV(b.x1 + M(1.2), du + M(0.7), M(1.5), M(1.05), 16));
-        s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffb65e', `opacity="${(0.55 * PORCHGLOW).toFixed(3)}"`)}</g>`; }
+        s += glowPoly(pool, 0.55 * PORCHGLOW, '#ffb65e'); }
     }
     if (model.addons.includes('house-number')) s += numberOn(planeF, du, dz + M(DOOR_H) + M(0.35), model);
   }
@@ -2764,7 +2845,7 @@ function drawPorch(model){
   if (model.porchKind === 'stoop'){
     if (LIGHTSON && model.addons.includes('porch-light')){
       const pool = on(PZ(GZ + 0.08), ellUV((px0 + px1) / 2, pcy, M(1.25), M(0.9), 14));
-      s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffd978', `opacity="${(0.6 * PORCHGLOW).toFixed(3)}"`)}</g>`;
+      s += glowPoly(pool, 0.6 * PORCHGLOW, '#ffd978');
     }
     return s;
   }
@@ -2859,7 +2940,7 @@ function drawPorch(model){
   }
   if (LIGHTSON && model.addons.includes('porch-light')){
     const pool = on(PZ(GZ + 0.08), ellUV((px0 + px1) / 2, pcy, M(1.7), M(1.15), 16));
-    s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffd978', `opacity="${(0.6 * PORCHGLOW).toFixed(3)}"`)}</g>`;
+    s += glowPoly(pool, 0.6 * PORCHGLOW, '#ffd978');
   }
   return s;
 }
@@ -3001,6 +3082,7 @@ function drawChimneyExt(model){
   s += box(x0 + M(0.1), y0 + M(0.06), h1, x1 - M(0.1), y1 - M(0.06), h2, matN(col, .5), tone, 0.8);
   s += box(x0 + M(0.18), y0 + M(0.1), h2, x1 - M(0.18), y1 - M(0.1), top, matN(col, .5), tone, 0.75);
   if (facing([0, 1, 0])) s += sidingOn(PY(y1 + 0.02), x0 + M(0.08), C.z0 + M(0.4), x1 - M(0.08), h1 - M(0.1), skin);
+  if (model.styleKey === 'cabin' && facing([1, 0, 0])) s += sidingOn(PX(x1 + 0.02), y0 + M(0.06), C.z0 + M(0.35), y1 - M(0.06), top - M(0.15), skin);
   s += box(x0 + M(0.12), y0 + M(0.04), top, x1 - M(0.12), y1 - M(0.02), top + M(0.12), matN('#6e6258', .45), tone, 0.5);
   s += clayPots((x0 + x1) / 2, (y0 + y1) / 2, top + M(0.12), 2);
   SMOKE = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: top + M(0.12) + M(0.24) };
@@ -3437,7 +3519,7 @@ function groundWeather(model, clip){
       s += fill(pd(pud), mix('#6a7b84', '#1e262c', clamp01(NT)), 'opacity="0.55"') + ink(pd(pud), 0.3);
       if (NIGHT && GLOW > 0.15){   // crisp warm reflection of lit windows, bloomed via the ISO-GLOW filter
         const refl = on(PZ(GZ + 0.04), ellUV(x, y + ry * 0.2, rx * 0.5, ry * 0.72, 12));
-        s += `<g filter="url(#${WARM_ID})">${fill(pd(refl), '#ffca6e', `opacity="${(0.45 * GLOW).toFixed(2)}"`)}</g>`;
+        s += glowPoly(refl, 0.45 * GLOW, '#ffca6e');
       }
     }
   } else if (LEAVESW){
@@ -3618,7 +3700,7 @@ function winterParts(model){
   const out = [];
   if (!SNOW_ON) return out;
   const b = model.blocks[0], ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, GZ];
-  const push = (x0, y0, x1, y1, svg) => { if (svg) out.push({ at: [Math.min(x0, x1), Math.min(y0, y1), GZ], svg, phase: 'lot' }); };
+  const push = (x0, y0, x1, y1, svg, k) => { if (svg) out.push({ at: [Math.min(x0, x1), Math.min(y0, y1), GZ], svg, phase: 'lot', k: k || 'bank' }); };
   // drifts banked against the two viewer-facing main walls (front x=max, side y=max), but ONLY where that face is
   // the DOWNWIND side (the wind piles snow on the lee of the wall), with a clear gap where the walk meets the wall
   const downX = WIND[0] > 0.05, downY = WIND[1] > 0.05;
@@ -3642,8 +3724,8 @@ function winterParts(model){
     const d = model.drive;
     push(d.x0, d.y1, d.x1, d.y1 + M(0.9), snowPile('y', d.y1, d.x0 + M(0.2), d.x1 - M(0.1), 1, M(0.34)));
   }
-  for (const sp of (model.snowPiles || [])){ const p = groundSnowPilePart(sp); if (p) out.push({ ...p, phase: 'lot' }); }   // freestanding plowed mounds
-  if (model.snowman){ const p = snowmanPart(model.snowman); if (p) out.push({ ...p, phase: 'lot' }); }
+  for (const sp of (model.snowPiles || [])){ const p = groundSnowPilePart(sp); if (p) out.push({ ...p, phase: 'lot', k: 'pile' }); }   // freestanding plowed mounds
+  if (model.snowman){ const p = snowmanPart(model.snowman); if (p) out.push({ ...p, phase: 'lot', k: 'man' }); }
   return out;
 }
 // winter events (snow sliding off the front eave; a clump dropping from a tree branch) — in the dynamic layer.
@@ -3728,7 +3810,22 @@ function springPuddles(model, clip){
     const pud = on(PZ(GZ + 0.03), blobUV(pu.x, pu.y, pu.rx, pu.ry, seed, 20));          // irregular edges, not an oval (item 3)
     s += fill(pd(pud), mix('#8aa6b4', '#1e2730', clamp01(NT)), 'opacity="0.55"') + ink(pd(pud), 0.3);
     s += fill(pd(on(PZ(GZ + 0.04), blobUV(pu.x, pu.y - pu.ry * 0.2, pu.rx * 0.6, pu.ry * 0.5, seed + 2, 14))), '#cfe0e8', 'opacity="0.32"');
+    if (NIGHT && GLOW > 0.15){   // the same warm window reflection rain puddles carry, on the spring melt
+      const refl = on(PZ(GZ + 0.05), ellUV(pu.x, pu.y + pu.ry * 0.12, pu.rx * 0.46, pu.ry * 0.5, 12));
+      s += glowPoly(refl, 0.4 * GLOW, '#ffca6e');
+    }
   }
+  return clipTo(clip, s);
+}
+// night ISO-GLOW on snow: a warm pool in front of the door, a wash along the front wall, a glint on each mound.
+function snowGlow(model, clip){
+  if (!SNOW_ON || !(GLOW > 0.12)) return '';
+  const b = model.blocks[0];
+  const door = model.doorU != null ? model.doorU : (b.y0 + b.y1) / 2;
+  const px = (model.porchGeo ? model.porchGeo.x1 : b.x1) + M(0.35);
+  let s = glowPoly(on(PZ(GZ + 0.05), ellUV(px, door, M(1.05), M(0.62), 14)), 0.4 * GLOW, '#ffca6e');
+  s += glowPoly(on(PZ(GZ + 0.05), rectUV(b.x1 + M(0.12), b.y0 + M(0.3), b.x1 + M(0.85), b.y1 - M(0.3))), 0.22 * GLOW, '#ffc56a');
+  for (const sp of model.snowPiles || []) s += glowPoly(on(PZ(GZ + 0.06), ellUV(sp.x, sp.y, sp.r * 0.62, sp.r * 0.42, 10)), 0.3 * GLOW, '#ffd978');
   return clipTo(clip, s);
 }
 // spring: a small flower clump coming up in a foundation bed, stems rising with WGROW.
@@ -3788,7 +3885,7 @@ function firefliesSvg(model, occ){
     const x = ff.x + Math.sin(CLOCK * 0.5 + ff.phase * 6) * M(0.6), y = ff.y + Math.cos(CLOCK * 0.42 + ff.phase * 5) * M(0.5);
     const z = GZ + M(0.45 + 0.5 * (0.5 + 0.5 * Math.sin(CLOCK * 0.33 + ff.phase * 4)));
     const c = P(x, y, z), op = (blink - 0.35) / 0.65 * clamp01((NT - 0.4) / 0.3);
-    const g = `<g filter="url(#${WARM_ID})"><circle cx="${f(c[0])}" cy="${f(c[1])}" r="2.2" fill="#d8ff82" opacity="${(0.9 * op).toFixed(2)}"/></g>`
+    const g = glowDisc(c[0], c[1], 7 * INK_K, 0.9 * op, '#d8ff82')
       + `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="0.9" fill="#f4ffcf" opacity="${op.toFixed(2)}"/>`;
     if (occ && depthOf([x, y, GZ]) < occ.dF) behind += g; else front += g;   // fireflies behind the house are hidden by it (item 1)
   }
@@ -3928,6 +4025,8 @@ function sceneClipPath(model){
 /* ---------- assemble one house ---------- */
 function drawHouse(model){
   SMOKE = null;
+  LOG_SHIFT = model.logShift || 0;
+  LOG_TINT = model.wallKind === 'log' ? model.pal.wall : null;
   CUR = { wall: matN(model.pal.wall, 1), trim: matN(model.pal.trim, 1), roof: matN(model.pal.roof, 1), door: matN(model.pal.door, 1) };
   WEAR = model.wear || 0;
   SEASON = PAGE_SEASON || model.season || 'summer';
@@ -3978,9 +4077,10 @@ function drawHouse(model){
   s += clipTo(clip, rawShadow);
   s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
   s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
-  if (SNOW_ON) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
+  if (SNOW_ON && !SPLIT_PROPS) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
   if (!PLAYING) s += blowingLeaves(model, clip);     // autumn leaves: under the house when settled; the dynamic layer carries them during play
   s += springPuddles(model, clip);                   // spring: a few shallow puddles
+  s += snowGlow(model, clip);                        // night window-light on snow (door, front wall, mounds)
 
   // Every upright — walls, porch, protrusions, hedges, shrubs, fences, walks, trees —
   // sorts by the far corner of its footprint (min x, min y, grade). Smaller depth draws first.
@@ -4025,10 +4125,30 @@ function drawHouse(model){
   for (const sp of shrubParts(model)) lot(sp);
   lot(mailboxPart(model, treeSpots));
   for (const t of treeSpots) lot(swayTree(treePart(t), t));   // gentle species sway about the base
-  for (const wp of winterParts(model)) parts.push(wp);        // winter drifts, piles, snowman (static)
-  // seasonal props (autumn/spring/summer) — drawn in-season, grow with WGROW, depth-sorted among the lot items
-  if (SEASON === 'autumn'){ for (const p of model.leafPiles) lot(leafPilePart(p)); for (const p of model.pumpkins) lot(pumpkinPart(p)); }
-  else if (SEASON === 'spring'){ for (const fb of model.flowerBeds) lot(flowerPart(fb)); }
+  // During Play or a reroll grow, seasonal props are captured at full settled size and scaled by a
+  // transform every frame (continuous, not the 0.33 h lighting step). Stills keep them in the bitmap.
+  if (SPLIT_PROPS && PROP_SINK){
+    const sw = WGROW, sply = PLAYING;
+    WGROW = 1; PLAYING = false;
+    const take = (part, k) => {
+      if (!part || !part.svg) return;
+      const piv = P(part.at[0], part.at[1], part.at[2] || GZ);
+      PROP_SINK.push({ svg: part.svg, ax: piv[0], ay: piv[1], at: part.at, k });
+    };
+    for (const wp of winterParts(model)) take(wp, wp.k || 'bank');
+    if (SNOW_ON) for (const a of (model.snowAngels || [])){
+      const svg = snowAngelSvg(a); if (!svg) continue;
+      const piv = P(a.x, a.y, GZ);
+      PROP_SINK.push({ svg, ax: piv[0], ay: piv[1], at: [a.x, a.y, GZ], k: 'ease' });
+    }
+    if (SEASON === 'autumn'){ for (const p of model.leafPiles) take(leafPilePart(p), 'leaf'); for (const p of model.pumpkins) take(pumpkinPart(p), 'pump'); }
+    else if (SEASON === 'spring'){ for (const fb of model.flowerBeds) take(flowerPart(fb), 'ease'); }
+    WGROW = sw; PLAYING = sply;
+  } else {
+    for (const wp of winterParts(model)) parts.push(wp);        // winter drifts, piles, snowman (static)
+    if (SEASON === 'autumn'){ for (const p of model.leafPiles) lot(leafPilePart(p)); for (const p of model.pumpkins) lot(pumpkinPart(p)); }
+    else if (SEASON === 'spring'){ for (const fb of model.flowerBeds) lot(flowerPart(fb)); }
+  }
   model._smoke = SMOKE;                                       // capture the chimney-pot source for the dynamic smoke layer
 
   // keep correct back-to-front order always; during reroll each part fades/rises in on its phase schedule
@@ -4095,21 +4215,16 @@ const CSS = `
   .grid{max-width:1680px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:16px 18px;align-items:stretch}
   .house{display:flex;flex-direction:column;align-items:stretch;height:100%}
   .house .wrap{position:relative;width:100%;aspect-ratio:5/4;display:flex;align-items:flex-end;justify-content:center}
-  /* Three stacked layers, same viewBox. layS: the in-flow crisp wobble/ink-filtered static building + lot art —
-     it drives the wrap's size exactly as the old single svg did and is what every screenshot captures. layB: a
-     Play-only <img> bitmap of that same art; while Play runs layS is hidden and the moving layD composites over
-     this plain raster instead of the live filter, so the heavy #hand turbulence never re-rasters per frame
-     (headless SwiftShader has no GPU filter-cache, so an updating overlay above a live filter is the hot spot).
-     object-fit:contain makes the <img> letterbox identically to the SVG's xMidYMid meet, so layB registers
-     pixel-for-pixel with layS. layD: the light moving overlay (props, smoke, veil, precip), rewritten per frame. */
+  /* Static lot is a canvas bitmap (layB) with the #hand wobble baked in, letterboxed like the old SVG meet.
+     layS is the live SVG only during the short reroll assembly. layD is transform-animated movers.
+     layW is the rain / snow / leaf canvas. */
   .house .wrap svg{width:100%;height:100%;display:block}
-  /* promote layS to its own compositor texture so its cached filter raster is reused while idle — otherwise every
-     ambient overlay (layD) update re-rasters the heavy #hand filter under it (software renderer => ~80ms/frame) */
-  .house .wrap .layS{will-change:transform;transform:translateZ(0)}
-  .house .wrap .layB{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
-  .house .wrap .layD{position:absolute;inset:0;will-change:transform;transform:translateZ(0)}
-  body.playing .house .wrap .layS{visibility:hidden}
-  body.playing .house .wrap .layB{display:block}
+  .house .wrap .layS{position:absolute;inset:0;display:none}
+  .house .wrap.asm .layS{display:block}
+  .house .wrap.asm .layB{visibility:hidden}
+  .house .wrap .layB{width:100%;height:100%;display:block;object-fit:contain}
+  .house .wrap .layD{position:absolute;inset:0;pointer-events:none}
+  .house .wrap .layW{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
   .meta{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:6px;min-height:36px;width:100%}
   .meta .seed{color:var(--muted);font-size:12.5px;letter-spacing:.04em;font-variant-numeric:tabular-nums}
   .meta .style{font-weight:700;text-transform:uppercase;font-size:12px;letter-spacing:.08em}
@@ -4142,6 +4257,9 @@ const ASM_START = [], ASM_MS = 1.2;
 // (roof-slide, branch-clump, flurry) run off CLOCK regardless, so the page keeps moving once it settles.
 const PROP_START = [], PROP_MS = 24;
 let WGROW = 1;
+let SPLIT_PROPS = false;   // Play or a reroll-grow: seasonal props leave the bitmap and scale by transform
+let PROP_SINK = null;      // {svg, ax, ay, at, k} collected while SPLIT_PROPS
+let PART_SCALE = 1;        // particle count scale; drops toward 0.3 when a frame runs long
 let ASM = null, VBH = 0;
 const PHASE_WIN = { found: [0, 0.3], walls: [0.2, 0.62], roof: [0.5, 0.84], lot: [0.72, 1] };
 const PHASE_RISE = { found: 0.02, walls: 0.055, roof: 0.07, lot: 0.04 };   // fraction of card height to rise from
@@ -4197,9 +4315,11 @@ function rerollAll(){
   }
 }
 
-// build (grammar + framing) once per seed; cache the model+frame and lay down the persistent SVG shell:
-// static defs (wobble/ink/glow filters + the scene clip) and four layer <g>s (static art, dynamic-over,
-// veil, precipitation). The static defs/clip depend only on the seed+framing, so they are built here once.
+// build (grammar + framing) once per seed. The painted static layer is a canvas bitmap; the SVG shell
+// only holds defs (leaf symbol, occlusion clip) and the transform-animated mover groups. A reroll
+// rebuilds this one card.
+const BAKE_GEN = [], MVKEY = [];
+let BAKE_BUSY = 0;   // one static raster at a time, so a lighting step cannot pile up and stall Play
 function buildCard(i){
   const model = buildHouse(houses[i], i);
   const fr = computeFrameFor(model);                    // sets OX, OY, INK_K, RC, VIEW for THIS house
@@ -4209,25 +4329,27 @@ function buildCard(i){
   WRAPS[i] = card.querySelector('.wrap');
   card.querySelector('.seed').textContent = '#' + houses[i].toString(16).padStart(8, '0');
   card.querySelector('.style').textContent = styleLabel(model);
-  // computeFrameFor already set the projection globals (OX, OY, INK_K, RC, VIEW) for this lot — use them
   const hand = filterFor(INK_K).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"');
   const hink = `<filter id="houseink${i}" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">` +
     `<feMorphology in="SourceAlpha" operator="dilate" radius="${(1.15 * INK_K).toFixed(3)}" result="d"/>` +
     `<feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/>` +
     `<feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
-  const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${(3.4 * INK_K).toFixed(2)}"/></filter>`;
+  const occ = occluderOf(model);
   const scn = `<clipPath id="scn${i}"><path d="${sceneClipPath(model)}"/></clipPath>`;
   const vb = `0 0 ${f(fr.vbW)} ${f(fr.vbH)}`;
-  // layS: the crisp wobble/ink-filtered static art (defs live here; the overlay references them document-wide by
-  // id). layB: the Play-only <img> bitmap (baked in drawStat). layD: the moving overlay in its OWN svg (no heavy
-  // filter) so rewriting it every frame never re-filters layS/layB.
   WRAPS[i].innerHTML =
     `<svg id="svgS${i}" class="layS" viewBox="${vb}" role="img" aria-label="house ${i + 1}">` +
-      `<defs>${hand}${hink}${warm}${scn}</defs><g id="st${i}" filter="url(#hand${i})"></g></svg>` +
-    `<img id="imgB${i}" class="layB" decoding="async" alt="">` +
-    `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true">` +
-      `<g id="do${i}"></g><g id="vl${i}"></g><g id="wx${i}"></g></svg>`;
-  STATKEY[i] = null;   // force a static redraw on the next drawCard
+      `<defs>${hand}${hink}${scn}</defs><g id="st${i}" filter="url(#hand${i})"></g></svg>` +
+    `<canvas id="cvB${i}" class="layB"></canvas>` +
+    `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true"><defs>` +
+      `<symbol id="leaf${i}" overflow="visible"><ellipse rx="2.4" ry="1.08" fill="currentColor"/></symbol>` +
+      `<clipPath id="occ${i}"><path clip-rule="evenodd" d="M-90000 -90000H90000V90000H-90000Z${occ.hole}"/></clipPath>` +
+      `</defs><g id="pr${i}"></g><g id="mv${i}"></g></svg>` +
+    `<canvas id="cvW${i}" class="layW"></canvas>`;
+  STATKEY[i] = null;
+  MVKEY[i] = '';
+  const cv = document.getElementById('cvB' + i); if (cv) cv.dataset.ready = '';
+  window.__baked = 0;
 }
 // the haze/fog veil (depends on time+weather) — rebuilt with the static layer, clipped to the scene silhouette.
 function veilSvg(i, F){
@@ -4245,13 +4367,208 @@ function precipSvg(i, F){
   if (!wxLayer) return '';
   return RAINING ? `<g clip-path="url(#scn${i})">${wxLayer}</g>` : wxLayer;
 }
-// the static art's cache key (rebuild when it changes). It depends only on season, time and seed — geometry
-// and colours are a pure function of those. A lot mid-assembly/mid-grow is always "stale" (rebuild each frame).
-function statKey(i){ return seasonOf(i) + '|' + RTIME.toFixed(3) + '|' + houses[i] + '|' + (AZ_OVERRIDE == null ? '' : AZ_OVERRIDE); }
-function isGrowing(i){ const as = ASM_START[i]; return (as != null && CLOCK - as < ASM_MS) || PROP_START[i] != null; }
+// season, quantized time, seed and the baked wobble. Assembly is the only per-frame rebuild; prop growth
+// scales a mounted group instead of repainting the lot.
+function statKey(i){ return seasonOf(i) + '|' + RTIME.toFixed(3) + '|' + houses[i] + '|' + wobVal.toFixed(2) + '|' + (AZ_OVERRIDE == null ? '' : AZ_OVERRIDE); }
+function isGrowing(i){ const as = ASM_START[i]; return as != null && CLOCK - as < ASM_MS; }
 function statStale(i){ return isGrowing(i) || STATKEY[i] !== statKey(i); }
 function setProj(i){ const F = FRAMES[i]; OX = F.OX; OY = F.OY; INK_K = F.INK_K; RC = F.RC; VIEW = 0; FRAME_K[i] = INK_K; HOUSEINK_ID = 'houseink' + i; WARM_ID = 'warm' + i; VBH = F.vbH; applyAtmo(seasonOf(i)); }
-// rebuild the heavy static layer (building + lot art + veil) for lot i at the current time/season.
+function syncBaked(){
+  for (let n = 0; n < cardN; n++){ const c = document.getElementById('cvB' + n); if (!c || c.dataset.ready !== '1'){ window.__baked = 0; return; } }
+  window.__baked = 1;
+}
+function bakeLot(i, art, veil){
+  const F = FRAMES[i], c = document.getElementById('cvB' + i); if (!c || !F) return;
+  c.dataset.ready = ''; window.__baked = 0;
+  const dpr = 2, w = Math.max(2, Math.round(F.vbW * dpr)), h = Math.max(2, Math.round(F.vbH * dpr));
+  const svg = staticDocFrom(i, F, art, veil);
+  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  const gen = (BAKE_GEN[i] = (BAKE_GEN[i] || 0) + 1);
+  BAKE_BUSY++;
+  const release = () => { BAKE_BUSY = Math.max(0, BAKE_BUSY - 1); };
+  const paint = src => {
+    release();
+    if (BAKE_GEN[i] !== gen){ if (src && src.close) src.close(); return; }
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(src, 0, 0, w, h);
+    if (src && src.close) src.close();
+    c.dataset.ready = '1'; syncBaked();
+  };
+  const viaImage = () => {
+    const url = URL.createObjectURL(blob), img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); if (BAKE_GEN[i] !== gen){ release(); return; } const t = document.createElement('canvas'); t.width = w; t.height = h; t.getContext('2d').drawImage(img, 0, 0, w, h); paint(t); };
+    img.onerror = () => { URL.revokeObjectURL(url); release(); };
+    img.src = url;
+  };
+  if (typeof createImageBitmap === 'function') createImageBitmap(blob, { resizeWidth: w, resizeHeight: h }).then(paint).catch(viaImage);
+  else viaImage();
+}
+function staticDocFrom(i, F, art, veil){
+  const k = F.INK_K;
+  const hand = filterFor(k).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"')
+    .replace(/scale="[^"]*"/, 'scale="' + (wobVal * k).toFixed(2) + '"');
+  const hink = `<filter id="houseink${i}" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB"><feMorphology in="SourceAlpha" operator="dilate" radius="${(1.15 * k).toFixed(3)}" result="d"/><feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/><feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
+  const scn = `<clipPath id="scn${i}"><path d="${sceneClipPath(MODELS[i])}"/></clipPath>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" width="${Math.round(F.vbW)}" height="${Math.round(F.vbH)}">` +
+    `<defs>${hand}${hink}${scn}</defs><g filter="url(#hand${i})">${art}</g>${veil || ''}</svg>`;
+}
+function mountProps(i){
+  const g = document.getElementById('pr' + i); if (!g) return;
+  if (!PROP_SINK || !PROP_SINK.length){ g.innerHTML = ''; return; }
+  const occ = occluderOf(MODELS[i]);
+  g.innerHTML = PROP_SINK.map(p => {
+    const clip = occ && depthOf(p.at) < occ.dF ? ` clip-path="url(#occ${i})"` : '';
+    return `<g class="pg" data-k="${p.k || 'bank'}" data-ax="${p.ax.toFixed(1)}" data-ay="${p.ay.toFixed(1)}"${clip}>${p.svg}</g>`;
+  }).join('');
+}
+function tickProps(i){
+  const g = document.getElementById('pr' + i); if (!g || !g.childElementCount) return;
+  const reroll = PROP_START[i] != null && !PLAYING;
+  const w = reroll ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : (PLAYING ? playGrowNow() : 1);
+  const easeW = ease(clamp01(w)), playS = 0.12 + 0.88 * w;
+  for (const el of g.children){
+    const k = el.dataset.k; let s;
+    if (k === 'ease') s = easeW;
+    else if (k === 'man') s = 0.5 + 0.5 * easeW;
+    else if (PLAYING && !reroll) s = playS;
+    else if (k === 'leaf') s = 0.4 + 0.6 * easeW;
+    else if (k === 'pump') s = 0.6 + 0.4 * easeW;
+    else if (k === 'pile') s = 0.4 + 0.6 * easeW;
+    else if (k === 'icicle') s = (0.6 + 0.5 * w) / 1.1;
+    else s = 0.5 + 0.5 * w;
+    el.setAttribute('transform', `translate(${el.dataset.ax} ${el.dataset.ay}) scale(${s.toFixed(3)}) translate(${-el.dataset.ax} ${-el.dataset.ay})`);
+  }
+}
+function moverKey(i){
+  const m = MODELS[i];
+  return houses[i] + '|' + seasonOf(i) + '|' + (PLAYING ? 1 : 0) + '|' + (NIGHT ? 1 : 0) + '|' + (m && m._smoke ? 1 : 0) + '|' + ((m && m.birds) || []).length + '|' + ((m && m.fireflies) || []).length + '|' + ((m && m.sprinklers) || []).length + '|' + (SNOW_ON ? 1 : 0);
+}
+function mountMovers(i){
+  const key = moverKey(i); if (MVKEY[i] === key) return; MVKEY[i] = key;
+  const m = MODELS[i], g = document.getElementById('mv' + i); if (!m || !g) return;
+  const season = seasonOf(i);
+  let h = '';
+  if (m._smoke && (season === 'autumn' || season === 'winter' || NIGHT))
+    for (let k = 0; k < 5; k++) h += `<circle class="sm" data-k="${k}" fill="${NIGHT ? '#52565e' : '#d7d3ca'}"/>`;
+  if (season === 'autumn' && PLAYING)
+    for (let k = 0; k < 14; k++) h += `<use class="lf" data-k="${k}" href="#leaf${i}" color="${LEAFCOLS[k % LEAFCOLS.length]}"/>`;
+  if (season === 'spring') for (let k = 0; k < (m.birds || []).length; k++) h += `<g class="bd" data-k="${k}"></g>`;
+  if (season === 'summer'){
+    for (let k = 0; k < (m.sprinklers || []).length; k++) h += `<g class="sp" data-k="${k}"></g>`;
+    const url = glowURL('#d8ff82');
+    for (let k = 0; k < (m.fireflies || []).length; k++)
+      h += `<g class="ff" data-k="${k}"><image href="${url}" x="-8" y="-8" width="16" height="16"/><circle r="0.9" fill="#f4ffcf"/></g>`;
+  }
+  if (SNOW_ON) for (let k = 0; k < 3; k++) h += `<g class="ev" data-k="${k}" opacity="0"></g>`;
+  g.innerHTML = h;
+}
+function tickMovers(i){
+  mountMovers(i);
+  const m = MODELS[i], root = document.getElementById('mv' + i); if (!m || !root) return;
+  setProj(i);
+  if (m._smoke){
+    const src = m._smoke, n = 5;
+    for (const el of root.querySelectorAll('.sm')){
+      const k = +el.dataset.k;
+      const life = ((CLOCK * 0.16 + k / n + ((src.x * 0.13 + src.y * 0.07) % 1)) % 1);
+      const z = src.z + life * M(3.6);
+      const dx = Math.sin(life * 3.2 + src.y) * M(0.22) + WIND[0] * life * M(1.1);
+      const dy = Math.cos(life * 2.4 + src.x) * M(0.12) + WIND[1] * life * M(1.1);
+      const r = M(0.16) + life * M(0.5), c = P(src.x + dx, src.y + dy, z), op = (1 - life) * (1 - life) * 0.5;
+      el.setAttribute('cx', f(c[0])); el.setAttribute('cy', f(c[1])); el.setAttribute('r', f(r)); el.setAttribute('opacity', op.toFixed(3));
+    }
+  }
+  const occ = occluderOf(m), nLeaf = Math.max(0, Math.round(14 * PART_SCALE));
+  for (const el of root.querySelectorAll('.lf')){
+    const k = +el.dataset.k;
+    if (k >= nLeaf){ el.setAttribute('opacity', '0'); continue; }
+    const hsh = (((m.seed ^ (k * 0x9e3779b1)) >>> 0) % 1000) / 1000, prog = (CLOCK * 0.045 + hsh) % 1;
+    const x = -M(1) + prog * (m.lotD + M(2));
+    const y = m.lotW * (0.12 + 0.72 * hsh) + Math.sin(CLOCK * 1.1 + k * 2) * M(0.7) + WIND[1] * (prog - 0.5) * M(4);
+    const z = GZ + M(0.05) + Math.abs(Math.sin(CLOCK * 2.2 + k)) * M(0.18);
+    const c = P(x, y, z), rot = (CLOCK * 150 + k * 70) % 360;
+    el.setAttribute('transform', `translate(${f(c[0])} ${f(c[1])}) rotate(${rot.toFixed(0)})`);
+    el.setAttribute('opacity', '0.85');
+    if (occ && depthOf([x, y, GZ]) < occ.dF) el.setAttribute('clip-path', 'url(#occ' + i + ')'); else el.removeAttribute('clip-path');
+  }
+  root.querySelectorAll('.bd').forEach(el => { const p = birdPart((m.birds || [])[+el.dataset.k]); el.innerHTML = p ? p.svg : ''; });
+  root.querySelectorAll('.sp').forEach(el => { const p = sprinklerPart((m.sprinklers || [])[+el.dataset.k]); el.innerHTML = p ? p.svg : ''; });
+  root.querySelectorAll('.ff').forEach(el => {
+    const ff = (m.fireflies || [])[+el.dataset.k]; if (!ff) return;
+    const blink = 0.5 + 0.5 * Math.sin(CLOCK * 2.6 + ff.phase * 6.28);
+    if (SEASON !== 'summer' || NT < 0.4 || blink < 0.35){ el.setAttribute('opacity', '0'); return; }
+    const x = ff.x + Math.sin(CLOCK * 0.5 + ff.phase * 6) * M(0.6), y = ff.y + Math.cos(CLOCK * 0.42 + ff.phase * 5) * M(0.5);
+    const z = GZ + M(0.45 + 0.5 * (0.5 + 0.5 * Math.sin(CLOCK * 0.33 + ff.phase * 4)));
+    const c = P(x, y, z), op = (blink - 0.35) / 0.65 * clamp01((NT - 0.4) / 0.3);
+    el.setAttribute('transform', `translate(${f(c[0])} ${f(c[1])})`);
+    el.setAttribute('opacity', op.toFixed(2));
+    if (occ && depthOf([x, y, GZ]) < occ.dF) el.setAttribute('clip-path', 'url(#occ' + i + ')'); else el.removeAttribute('clip-path');
+  });
+  if (SNOW_ON){
+    const evs = winterEvents(m);
+    root.querySelectorAll('.ev').forEach((el, idx) => {
+      const ev = evs[idx];
+      if (!ev){ el.setAttribute('opacity', '0'); el.innerHTML = ''; return; }
+      el.setAttribute('opacity', '1'); el.innerHTML = ev.svg;
+    });
+  }
+}
+function paintPrecip(i){
+  const F = FRAMES[i], c = document.getElementById('cvW' + i); if (!c || !F) return;
+  const w = Math.max(2, Math.round(F.vbW)), h = Math.max(2, Math.round(F.vbH));
+  if (c.width !== w || c.height !== h){ c.width = w; c.height = h; }
+  const ctx = c.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h);
+  const seed = houses[i];
+  const flur = WINTER ? flurryAmt(seed) : 0;
+  if (!SNOWING && !RAINING && !LEAVESW && flur <= 0) return;
+  const hs = (n, k) => { const x = Math.sin(n * 12.9898 + k * 78.233 + ((seed >>> 0) % 9973) * 0.00131) * 43758.5453; return x - Math.floor(x); };
+  const sc = w / 400, scaleN = n => Math.max(0, Math.round(n * PART_SCALE));
+  ctx.save();
+  if (RAINING){ try { ctx.clip(new Path2D(sceneClipPath(MODELS[i]))); } catch (e) {} }
+  if (SNOWING){
+    const n = scaleN(w * h / 2600), drift = CLOCK * h * 0.03;
+    ctx.fillStyle = '#f4f8fc';
+    for (let k = 0; k < n; k++){
+      const sp = 0.5 + 0.9 * hs(k, 2);
+      let x = hs(k, 1) * w + Math.sin(CLOCK * 0.6 + k * 1.3) * w * 0.015; x = ((x % w) + w) % w;
+      const y = (hs(k, 3) * (h + 12) + drift * sp) % (h + 12), r = (0.7 + 1.5 * hs(k, 4)) * sc;
+      ctx.globalAlpha = 0.5 + 0.4 * hs(k, 5); ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
+    }
+  } else if (RAINING){
+    const n = scaleN(w * h / 3200), drift = CLOCK * h * 1.5, sx = WIND[0] * 7 * sc, len = h * 0.045;
+    ctx.strokeStyle = '#bcc9d6'; ctx.lineCap = 'round'; ctx.globalAlpha = 0.22; ctx.lineWidth = 0.6 * sc; ctx.beginPath();
+    for (let k = 0; k < n; k++){
+      const sp = 0.8 + 0.5 * hs(k, 2), x = hs(k, 1) * w, y = (hs(k, 3) * (h + len) + drift * sp) % (h + len);
+      ctx.moveTo(x, y); ctx.lineTo(x - sx, y - len);
+    }
+    ctx.stroke();
+  } else if (LEAVESW){
+    const n = scaleN(Math.max(3, Math.round(w * h / 16000))), drift = CLOCK * h * 0.05;
+    const cols = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
+    for (let k = 0; k < n; k++){
+      const sp = 0.5 + 0.7 * hs(k, 2);
+      let x = hs(k, 1) * w + Math.sin(CLOCK * 0.8 + k * 2.1) * w * 0.045; x = ((x % w) + w) % w;
+      const y = (hs(k, 3) * (h + 12) + drift * sp) % (h + 12);
+      const rot = (CLOCK * 42 + k * 57) * Math.PI / 180, rw = (2.2 + 1.6 * hs(k, 4)) * sc;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.globalAlpha = 0.82; ctx.fillStyle = cols[Math.floor(hs(k, 6) * cols.length)];
+      ctx.beginPath(); ctx.ellipse(0, 0, rw, rw * 0.45, 0, 0, 6.2832); ctx.fill(); ctx.restore();
+    }
+  }
+  if (flur > 0 && !RAINING && !LEAVESW){
+    const n = scaleN(w * h / 5200 * flur), slant = (WIND[0] * 4 + 3) * sc, drift = CLOCK * h * 0.5;
+    ctx.lineWidth = 0.5 * sc; ctx.lineCap = 'round';
+    for (let k = 0; k < n; k++){
+      const sp = 0.9 + 0.7 * hs(k, 7);
+      const x = (hs(k, 8) * w + CLOCK * w * 0.09 * sp) % w;
+      const y = (hs(k, 9) * (h + 10) + drift * sp) % (h + 10), r = (0.6 + 1.1 * hs(k, 4)) * sc;
+      ctx.fillStyle = '#f4f8fc'; ctx.globalAlpha = 0.4 * flur * (0.5 + 0.5 * hs(k, 5));
+      ctx.beginPath(); ctx.arc(x, y, Math.max(0.2, r), 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = '#eef5fb'; ctx.globalAlpha = 0.22 * flur;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - slant, y - slant * 0.4); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
 function drawStat(i){
   const model = MODELS[i], F = FRAMES[i]; if (!model || !F) return;
   setProj(i);
@@ -4259,38 +4576,30 @@ function drawStat(i){
   ASM = (as != null && CLOCK - as < ASM_MS) ? { t: clamp01((CLOCK - as) / ASM_MS) } : null;
   const ps = PROP_START[i];
   if (ps != null && CLOCK - ps >= PROP_MS) PROP_START[i] = null;
-  if (PLAYING && PROP_START[i] == null) WGROW = playGrow();     // props accumulate across the day; stills stay settled (WGROW 1)
+  if (PLAYING && PROP_START[i] == null) WGROW = playGrow();
   else WGROW = PROP_START[i] != null ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : 1;
-  STATKEY[i] = isGrowing(i) ? '' : statKey(i);                 // '' while growing -> stays stale, rebuilds next frame
+  SPLIT_PROPS = !ASM && (PLAYING || PROP_START[i] != null);
+  PROP_SINK = SPLIT_PROPS ? [] : null;
+  STATKEY[i] = isGrowing(i) ? '' : statKey(i);
   const art = drawHouse(model);
-  if (PLAYING){
-    // Play: layS is hidden; bake the art into the <img> bitmap so the moving layD composites over a plain raster.
-    // The #hand turbulence then runs once in async image-decode (off the main-thread frame), not every frame.
-    const img = document.getElementById('imgB' + i);
-    if (img) img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(staticDocFrom(i, F, art));
-  } else {
+  mountProps(i);
+  MVKEY[i] = '';
+  const veil = veilSvg(i, F);
+  if (ASM){
+    WRAPS[i].classList.add('asm');
     document.getElementById('st' + i).innerHTML = art;
     const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
+    const cv = document.getElementById('cvB' + i); if (cv){ cv.dataset.ready = '1'; syncBaked(); }
+  } else {
+    WRAPS[i].classList.remove('asm');
+    document.getElementById('st' + i).innerHTML = '';
+    bakeLot(i, art, veil);
   }
-  document.getElementById('vl' + i).innerHTML = veilSvg(i, F);
 }
-// a standalone SVG document (wobble + ink + glow filters baked in) for the Play-time bitmap; `art` is the already
-// computed drawHouse() output. Same viewBox as layS, so object-fit:contain registers it pixel-for-pixel.
-function staticDocFrom(i, F, art){
-  const k = F.INK_K;
-  const hand = filterFor(k).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"')
-    .replace(/scale="[^"]*"/, 'scale="' + (wobVal * k).toFixed(2) + '"');     // bake the live wobble (no setAttribute on an <img>)
-  const hink = `<filter id="houseink${i}" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB"><feMorphology in="SourceAlpha" operator="dilate" radius="${(1.15 * k).toFixed(3)}" result="d"/><feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/><feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
-  const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${(3.4 * k).toFixed(2)}"/></filter>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" width="${f(F.vbW)}" height="${f(F.vbH)}">` +
-    `<defs>${hand}${hink}${warm}</defs><g filter="url(#hand${i})">${art}</g></svg>`;
-}
-// rebuild the light moving layers (smoke, events, birds, sprinklers, fireflies, precipitation) — every frame.
 function drawDyn(i){
-  const model = MODELS[i], F = FRAMES[i]; if (!model || !F) return;
+  if (!MODELS[i] || !FRAMES[i]) return;
   setProj(i);
-  document.getElementById('do' + i).innerHTML = drawDynamic(model);
-  document.getElementById('wx' + i).innerHTML = precipSvg(i, F);
+  tickProps(i); tickMovers(i); paintPrecip(i);
 }
 // full redraw of one card (used on load and reroll): static + moving layers.
 function drawCard(i, full){ if (!MODELS[i] || !FRAMES[i]) return; if (full || statStale(i)) drawStat(i); drawDyn(i); }
@@ -4341,13 +4650,9 @@ function boot(){
     if (on) PLAY_TIME0 = TIME;                       // seasonal props start sparse and fill in as the day advances
     playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on);
     syncTime();
-    for (let i = 0; i < cardN; i++) STATKEY[i] = null;          // mark stale: fresh bitmap bake (start) / crisp layS rebuild (stop)
-    if (on){
-      for (let i = 0; i < cardN; i++) if (VIS[i]) drawStat(i);  // pre-bake visible bitmaps so none flash blank on reveal
-      requestAnimationFrame(() => document.body.classList.add('playing'));          // reveal bitmaps next frame (decode lands)
-    } else {
-      document.body.classList.remove('playing');                // show layS again; the staggered loop rebuilds it crisp (cheap scrub)
-    }
+    window.__ms = 0; window.__frames = 0; window.__steadyN = 0; window.__steadySum = 0; window.__steadyMs = 0;
+    for (let i = 0; i < cardN; i++) STATKEY[i] = null;          // props move between the bitmap and the scale layer; one lot rebakes per frame
+    document.body.classList.toggle('playing', on);
   };
   const stopPlay = () => { if (PLAYING) setPlay(false); };
   playEl.onclick = () => setPlay(!PLAYING);
@@ -4360,8 +4665,8 @@ function boot(){
   const setSeason = idx => { SEASON_SET = SEASONS[((idx % 4) + 4) % 4]; seasonEl.value = SEASONS.indexOf(SEASON_SET); seasonLbl.textContent = SEASON_SET;
     for (let n = 0; n < cardN; n++){ LOT_SEASON[n] = SEASON_SET; updSeasonBtn(n); } };
   seasonEl.oninput = e => setSeason(+e.target.value);
-  // wobble only scales a filter attribute — no content rebuild needed, apply it straight to every lot's filter
-  document.getElementById('wb').oninput = e => { wobVal = +e.target.value; for (let n = 0; n < cardN; n++){ const w = document.getElementById('wob' + n); if (w) w.setAttribute('scale', (wobVal * (FRAME_K[n] || 1)).toFixed(2)); } };
+  // wobble is baked into the lot bitmap, so the slider only stores a value; the frame rebakes (staggered)
+  document.getElementById('wb').oninput = e => { wobVal = +e.target.value; };
 
   // URL params for screenshots: ?seeds=a,b,c,d&time=19.5&wb=0&style=cape&season=winter  (?sun= and ?night=1 kept as aliases)
   const q = new URLSearchParams(location.search);
@@ -4398,25 +4703,38 @@ function boot(){
     // for the renderer) back off toward ~3 fps so an unattended page never hogs the renderer. Ambient motion is
     // slow enough that the reduced idle rate reads fine, and a focused GPU page still looks smooth.
     const idleGap = Math.max(66, Math.min(340, peakMs * 3));
-    const moveFrame = PLAYING ? ((tick & 1) === 0) : (now - lastMove >= idleGap);
+    const moveFrame = PLAYING ? true : (now - lastMove >= idleGap);
     if (moveFrame) lastMove = now;
     if (PLAYING){
       TIME += dt * 0.55;                       // ~0.55 h per second: a slow sweep of the whole day
       if (TIME >= 23){ TIME = 23; setPlay(false); }
       timeEl.value = TIME.toFixed(2);
+      if (raw > 20) PART_SCALE = Math.max(0.3, PART_SCALE * 0.9);
+      else if (raw < 14) PART_SCALE = Math.min(1, PART_SCALE + 0.04);
+      if (window.__probeOn && window.__probeGo){
+        window.__ms = (window.__ms || 0) + raw; window.__frames = (window.__frames || 0) + 1;
+        if (window.__frames > 12){
+          window.__frameMs = window.__ms / window.__frames;
+          if (!window.__rebuilt){
+            window.__steadyN = (window.__steadyN || 0) + 1;
+            window.__steadyMs = ((window.__steadySum || 0) + raw) / window.__steadyN;
+            window.__steadySum = (window.__steadySum || 0) + raw;
+          }
+        }
+      }
     }
     syncTime();                                // RTIME quantized during Play -> most frames have no stale static
-    // light moving layers for every on-screen lot; assembling/growing lots rebuild static too
+    window.__rebuilt = 0;
     for (let i = 0; i < cardN; i++){
       if (!VIS[i] && !isGrowing(i)) continue;
-      if (isGrowing(i)){ drawStat(i); if (ASM_START[i] != null && CLOCK - ASM_START[i] >= ASM_MS) ASM_START[i] = null; }
+      if (isGrowing(i)){ drawStat(i); window.__rebuilt++; if (ASM_START[i] != null && CLOCK - ASM_START[i] >= ASM_MS) ASM_START[i] = null; }
       if (moveFrame || isGrowing(i)) drawDyn(i);
     }
     // heavy static rebuilds (time/season/slider changes) staggered a few lots per frame, round-robin
-    let budget = STAT_BUDGET;
+    let budget = BAKE_BUSY > 0 ? 0 : STAT_BUDGET;
     for (let n = 0; n < cardN && budget > 0; n++){
       const i = (statCur + n) % cardN;
-      if (VIS[i] && !isGrowing(i) && statStale(i)){ drawStat(i); budget--; }
+      if (VIS[i] && !isGrowing(i) && statStale(i)){ drawStat(i); window.__rebuilt++; budget--; }
     }
     statCur = (statCur + 1) % cardN;
   };
@@ -4427,6 +4745,21 @@ function boot(){
   // load, drive the same frame() from a timer so screenshots still capture motion (the initial renderAll already
   // drew a full settled frame, so a still shot is complete even if neither fires).
   setTimeout(function tick(){ if (!rafOn){ frame(); setTimeout(tick, 33); } }, 150);
+  if (q.get('probe') === '1'){
+    window.__probeOn = 1;
+    setTimeout(() => { if (!PLAYING) setPlay(true); }, 400);
+    const arm = () => {
+      if ((window.__baked | 0) !== 1 && performance.now() < 18000){ setTimeout(arm, 80); return; }
+      window.__ms = 0; window.__frames = 0; window.__steadyN = 0; window.__steadySum = 0; window.__steadyMs = 0; window.__probeGo = 1;
+      setTimeout(() => {
+        document.documentElement.dataset.frameMs = (window.__frameMs || 0).toFixed(2);
+        document.documentElement.dataset.steadyMs = (window.__steadyMs || 0).toFixed(2);
+        document.documentElement.dataset.part = PART_SCALE.toFixed(2);
+        document.documentElement.dataset.probeFrames = String(window.__frames || 0);
+      }, 2500);
+    };
+    setTimeout(arm, 700);
+  }
 }
 addEventListener('error', e => { document.documentElement.dataset.errors = (document.documentElement.dataset.errors || '') + ' ' + e.message + ';'; });
 boot();

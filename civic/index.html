@@ -216,6 +216,28 @@ const byDepthOcc = (parts, occ) => parts.filter(Boolean).sort((p, q) => depthOf(
 const INK_REF_VB = 585;
 let INK_K = 1;
 const inkScale = svg => INK_K === 1 ? svg : svg.replace(/stroke-width="([\d.]+)"/g, (_, w) => `stroke-width="${(+w * INK_K).toFixed(2)}"`);
+const GLOW_SPR = {};
+function glowURL(hex){
+  if (GLOW_SPR[hex]) return GLOW_SPR[hex];
+  const c = document.createElement('canvas'); c.width = c.height = 96;
+  const g = c.getContext('2d'), n = parseInt(hex.slice(1, 7), 16);
+  const rgba = a => `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+  const rg = g.createRadialGradient(48, 48, 1, 48, 48, 46);
+  rg.addColorStop(0, rgba(0.95)); rg.addColorStop(0.28, rgba(0.55)); rg.addColorStop(0.62, rgba(0.16)); rg.addColorStop(1, rgba(0));
+  g.fillStyle = rg; g.fillRect(0, 0, 96, 96);
+  return GLOW_SPR[hex] = c.toDataURL();
+}
+function glowPoly(pts3, op, hex){
+  if (!(op > 0.02) || !pts3 || pts3.length < 3) return '';
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const p of pts3){ const q = P(p[0], p[1], p[2]); if (q[0] < x0) x0 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[0] > x1) x1 = q[0]; if (q[1] > y1) y1 = q[1]; }
+  const pad = 7 * INK_K;
+  return `<image href="${glowURL(hex)}" x="${f(x0 - pad)}" y="${f(y0 - pad)}" width="${f(x1 - x0 + pad * 2)}" height="${f(y1 - y0 + pad * 2)}" preserveAspectRatio="none" opacity="${op.toFixed(3)}"/>`;
+}
+function glowDisc(cx, cy, r, op, hex){
+  if (!(op > 0.02)) return '';
+  return `<image href="${glowURL(hex)}" x="${f(cx - r)}" y="${f(cy - r)}" width="${f(r * 2)}" height="${f(r * 2)}" opacity="${op.toFixed(3)}"/>`;
+}
 
 /* ---------- page shell ---------- */
 const CORE_CSS = `
@@ -613,6 +635,10 @@ function playGrow(){
   const span = Math.max(6, 23 - PLAY_TIME0);
   return clamp01((RTIME - PLAY_TIME0) / span);
 }
+function playGrowNow(){
+  const span = Math.max(6, 23 - PLAY_TIME0);
+  return clamp01((TIMEH - PLAY_TIME0) / span);
+}
 function weatherPool(season){
   if (season === 'winter') return ['snow', 'snow', 'snow', 'snow', 'overcast', 'fog'];   // winter mostly reads snowy
   if (season === 'autumn') return ['leaves', 'leaves', 'overcast', 'fog', 'rain'];
@@ -740,7 +766,7 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
   // ISO-GLOW: a blurred warm (or cool) spill just under the sill, plus a rim on the trim. Not a disc on the lawn.
   if (haloOp > 0){
     const spill = rectUV(cu - hw * 0.75, cv - hh - M(0.7), cu + hw * 0.75, cv - hh + M(0.04));
-    s += `<g filter="url(#${WARM_ID})">${fill(pd(on(plane, spill)), coolRoom ? '#9ec6ff' : '#ffc56a', `opacity="${(0.7 * GLOW).toFixed(2)}"`)}</g>`;
+    s += glowPoly(on(plane, spill), 0.7 * GLOW, coolRoom ? '#9ec6ff' : '#ffc56a');
     tcol = mix(tcol, coolRoom ? '#cfe0ff' : '#ffd7a2', 0.22 * GLOW);
   }
   s += shape(on(plane, frame), tcol, 0.9);                 // trim surround
@@ -984,7 +1010,7 @@ function snowFace(c, ref){
     // icicles (item 4): hang ONLY from a near-horizontal drip edge — a true eave — never a steep gable rake.
     // Clustered + longer so they read at page size.
     if (Math.abs(eA[2] - eB[2]) < len * 0.3){
-      const ig = seasonGrow(0.6 + 0.5 * WGROW, 1.1);
+      const ig = SPLIT_PROPS ? 1.1 : seasonGrow(0.6 + 0.5 * WGROW, 1.1);
       const nC = Math.max(2, Math.round(len / M(1.35)));
       for (let ci = 0; ci < nC; ci++){
         const base = (ci + 0.5) / nC + (jig(ci * 3) - 0.5) * 0.08;
@@ -998,7 +1024,9 @@ function snowFace(c, ref){
           const p1 = [b0[0] - dir[0] * ww, b0[1] - dir[1] * ww, b0[2] + M(0.02)];
           const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] + M(0.02)];
           const tip = [b0[0], b0[1], b0[2] - L - M(0.06)];
-          s += fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
+          const frag = fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
+          if (SPLIT_PROPS && PROP_SINK){ const anc = P(b0[0], b0[1], b0[2]); PROP_SINK.push({ svg: frag, ax: anc[0], ay: anc[1], at: b0, k: 'icicle' }); }
+          else s += frag;
         }
       }
     }
@@ -1251,10 +1279,10 @@ function sconce(cu, cv, x1){
   let s = shape(on(plane, rrUV(cu - M(0.18), cv - M(0.3), cu + M(0.18), cv + M(0.3), M(0.08))), on_ ? '#ffe39a' : tone(n, cmat('#cdb46a')), 0.7);
   if (on_){
     const spill = on(plane, rectUV(cu - M(0.32), cv - M(0.95), cu + M(0.32), cv - M(0.08)));
-    s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffc56a', `opacity="${(0.72 * PORCHGLOW).toFixed(3)}"`)}</g>`;
+    s += glowPoly(spill, 0.72 * PORCHGLOW, '#ffc56a');
     // ISO-GLOW pool cast on the walk below the sconce (item 26)
     const pool = on(PZ(GZ + 0.05), ellUV(x1 + M(1.2), cu, M(1.3), M(0.95), 16));
-    s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffb65e', `opacity="${(0.55 * PORCHGLOW).toFixed(3)}"`)}</g>`;
+    s += glowPoly(pool, 0.55 * PORCHGLOW, '#ffb65e');
   }
   return s;
 }
@@ -1789,13 +1817,13 @@ function apparatusBays(B){
       s += fill(pd(on(plane, rectUV(wu0, za + M(0.08), wu1, zb - M(0.08)))), glaze) + ink(pd(on(plane, rectUV(wu0, za + M(0.08), wu1, zb - M(0.08))), false), 0.4); }
     // apparatus-floor glow leaking under the door at night (ISO-GLOW bloom)
     if (night){ const spill = on(plane, rectUV(u0 - M(0.2), B.z0 - M(0.1), u1 + M(0.2), B.z0 + (B.z1 - B.z0) * 0.3));
-      s += `<g filter="url(#${WARM_ID})">${fill(pd(spill), '#ffce73', `opacity="${(0.42 * g).toFixed(2)}"`)}</g>`; }
+      s += glowPoly(spill, 0.42 * g, '#ffce73'); }
     // red alarm beacon on a bracket above each bay — a saturated RED lens + red ISO-GLOW halo so it reads
     // unmistakably at night (the lens itself is red, not a pale/white core, which is what washed it out before)
     const lampZ = B.z1 + M(0.6);
     if (night){
       const bloom = on(plane, ellUV(cu, lampZ, M(0.98), M(0.98), 16));
-      s += `<g filter="url(#${WARM_ID})">${fill(pd(bloom), '#ff3a1e', `opacity="${(0.72 * g).toFixed(2)}"`)}</g>`;   // soft red bloom behind
+      s += glowPoly(bloom, 0.72 * g, '#ff3a1e');   // soft red bloom behind, pre-rendered sprite; the lens rings stay crisp geometry
       s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.52), M(0.52), 16))), '#ff4326', `opacity="${(0.55 * g).toFixed(2)}"`);   // crisp outer halo ring
       s += fill(pd(on(plane, ellUV(cu, lampZ, M(0.34), M(0.34), 14))), '#ff5a34', `opacity="${(0.88 * g).toFixed(2)}"`);   // crisp inner halo
     }
@@ -2399,7 +2427,7 @@ function groundWeather(model, clip){
       s += fill(pd(pud), mix('#6a7b84', '#1e262c', clamp(NIGHTAMT, 0, 1)), 'opacity="0.55"') + ink(pd(pud), 0.3);
       if (NIGHTAMT > 0.5 && GLOW > 0.15){   // crisp warm reflection of lit windows, bloomed via the ISO-GLOW filter
         const refl = on(PZ(GZ + 0.06), ellUV(x, y + ry * 0.2, rx * 0.5, ry * 0.72, 12));
-        s += `<g filter="url(#${WARM_ID})">${fill(pd(refl), '#ffca6e', `opacity="${(0.45 * GLOW).toFixed(2)}"`)}</g>`;
+        s += glowPoly(refl, 0.45 * GLOW, '#ffca6e');
       }
     }
   } else if (LEAVESW){
@@ -2608,7 +2636,7 @@ function winterParts(model){
   const out = [];
   if (!SNOW_ON) return out;
   const feat = model.feat, b0 = model.mainBox;
-  const push = (x0, y0, x1, y1, svg) => { if (svg) out.push({ at: [Math.min(x0, x1), Math.min(y0, y1), GZ], svg, phase: 'lot' }); };
+  const push = (x0, y0, x1, y1, svg, k) => { if (svg) out.push({ at: [Math.min(x0, x1), Math.min(y0, y1), GZ], svg, phase: 'lot', k: k || 'bank' }); };
   // drifts banked against the viewer-facing main walls, only where that face is the DOWNWIND side, with a clear
   // gap where the entrance walk meets the front wall (item 3)
   const downX = WIND[0] > 0.05, downY = WIND[1] > 0.05;
@@ -2623,8 +2651,8 @@ function winterParts(model){
   const walkX = feat.narthex ? feat.narthex.x1 : b0.x1, pcy = feat.doorU;
   push(walkX, pcy - M(2.9), model.lotD, pcy - M(2), snowPile('y', pcy - M(2), walkX + M(0.4), model.lotD - M(0.7), -1, M(0.4)));
   push(walkX, pcy + M(2), model.lotD, pcy + M(2.9), snowPile('y', pcy + M(2), walkX + M(0.4), model.lotD - M(0.7), 1, M(0.4)));
-  for (const sp of (model.snowPiles || [])){ const p = groundSnowPilePart(sp); if (p) out.push({ ...p, phase: 'lot' }); }   // freestanding plowed mounds
-  if (model.snowman){ const p = snowmanPart(model.snowman); if (p) out.push({ ...p, phase: 'lot' }); }
+  for (const sp of (model.snowPiles || [])){ const p = groundSnowPilePart(sp); if (p) out.push({ ...p, phase: 'lot', k: 'pile' }); }   // freestanding plowed mounds
+  if (model.snowman){ const p = snowmanPart(model.snowman); if (p) out.push({ ...p, phase: 'lot', k: 'man' }); }
   return out;
 }
 // winter events (roof-slide, branch-clump) — in the dynamic layer.
@@ -2704,7 +2732,21 @@ function springPuddles(model, clip){
     const pud = on(PZ(GZ + 0.03), blobUV(pu.x, pu.y, pu.rx, pu.ry, seed, 20));   // irregular edges, not an oval (item 3)
     s += fill(pd(pud), mix('#8aa6b4', '#1e2730', clamp01(NIGHTAMT)), 'opacity="0.55"') + ink(pd(pud), 0.3);
     s += fill(pd(on(PZ(GZ + 0.04), blobUV(pu.x, pu.y - pu.ry * 0.2, pu.rx * 0.6, pu.ry * 0.5, seed + 2, 14))), '#cfe0e8', 'opacity="0.32"');
+    if (NIGHTAMT > 0.5 && GLOW > 0.15){
+      const refl = on(PZ(GZ + 0.05), ellUV(pu.x, pu.y + pu.ry * 0.12, pu.rx * 0.46, pu.ry * 0.5, 12));
+      s += glowPoly(refl, 0.4 * GLOW, '#ffca6e');
+    }
   }
+  return clipTo(clip, s);
+}
+function snowGlow(model, clip){
+  if (!SNOW_ON || !(GLOW > 0.12)) return '';
+  const b = model.blocks[0];
+  const door = model.feat && model.feat.doorU != null ? model.feat.doorU : (b.y0 + b.y1) / 2;
+  const px = b.x1 + M(0.55);
+  let s = glowPoly(on(PZ(GZ + 0.05), ellUV(px, door, M(1.35), M(0.8), 14)), 0.38 * GLOW, '#ffca6e');
+  s += glowPoly(on(PZ(GZ + 0.05), rectUV(b.x1 + M(0.15), b.y0 + M(0.4), b.x1 + M(1.1), b.y1 - M(0.4))), 0.2 * GLOW, '#ffc56a');
+  for (const sp of model.snowPiles || []) s += glowPoly(on(PZ(GZ + 0.06), ellUV(sp.x, sp.y, sp.r * 0.62, sp.r * 0.42, 10)), 0.28 * GLOW, '#ffd978');
   return clipTo(clip, s);
 }
 function flowerPart(fb){
@@ -2760,7 +2802,7 @@ function firefliesSvg(model, occ){
     const x = ff.x + Math.sin(CLOCK * 0.5 + ff.phase * 6) * M(0.6), y = ff.y + Math.cos(CLOCK * 0.42 + ff.phase * 5) * M(0.5);
     const z = GZ + M(0.45 + 0.5 * (0.5 + 0.5 * Math.sin(CLOCK * 0.33 + ff.phase * 4)));
     const c = P(x, y, z), op = (blink - 0.35) / 0.65 * clamp01((NIGHTAMT - 0.4) / 0.3);
-    const g = `<g filter="url(#${WARM_ID})"><circle cx="${f(c[0])}" cy="${f(c[1])}" r="2.2" fill="#d8ff82" opacity="${(0.9 * op).toFixed(2)}"/></g>`
+    const g = glowDisc(c[0], c[1], 7 * INK_K, 0.9 * op, '#d8ff82')
       + `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="0.9" fill="#f4ffcf" opacity="${op.toFixed(2)}"/>`;
     if (occ && depthOf([x, y, GZ]) < occ.dF) behind += g; else front += g;   // fireflies behind the building are hidden by it (item 1)
   }
@@ -2804,6 +2846,7 @@ function drawCivic(model){
   CUR = { wall: cmat(p.wall), trim: cmat(p.trim), roof: cmat(p.roof), glass: cmat('#cfe6ee'),
     doorHex: p.door, trimHex: p.trim, accentHex: p.accent };
   CWEAR = model.wear || 0; CSEASON = PAGE_SEASON || model.season || 'summer'; DOORFIN = model.doorFinish || 'panel';   // one season per page (round 10)
+  model._smoke = (model.feat && model.feat.chimney) ? { x: model.feat.chimney.x, y: model.feat.chimney.y, z: model.feat.chimney.top + M(0.6) } : null;
   CUR.roof = wxRoof(CUR.roof);                        // roofs move with the weather
   const feat = model.feat, b0 = model.mainBox;
   let s = '';
@@ -2828,7 +2871,7 @@ function drawCivic(model){
     for (let yy = ap.y0 + M(1.6); yy < ap.y1 - M(0.5); yy += M(1.6)) s += ink(pd(on(PZ(GZ + 0.17), [[ap.x0, yy], [model.lotD - 0.5, yy]]), false), 0.35);
     // lit apparatus floor spilling warm light out onto the apron at night (ISO-GLOW) (item 6)
     if (GLOW > 0.2){ const pool = on(PZ(GZ + 0.18), rectUV(ap.x0, ap.y0 + M(0.3), ap.x0 + M(5.5), ap.y1 - M(0.3)));
-      s += `<g filter="url(#${WARM_ID})">${fill(pd(pool), '#ffca6e', `opacity="${(0.4 * GLOW).toFixed(2)}"`)}</g>`; }
+      s += glowPoly(pool, 0.4 * GLOW, '#ffca6e'); }
   }
   s += fill(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 0.4, pcy - M(2), walkX, pcy + M(2)))), walkCol);   // walk reaches the lot edge
   s += ink(pd(on(PZ(GZ + 0.16), rectUV(model.lotD - 0.4, pcy - M(2), walkX, pcy + M(2)))), 0.5);
@@ -2860,9 +2903,10 @@ function drawCivic(model){
   for (const t of treeSpots){ const top = GZ + M(t.h) * 0.9, cr = M(t.r); s += castSoft([[t.x, t.y, GZ], [t.x + cr, t.y, GZ], [t.x, t.y, top], [t.x - cr, t.y, GZ], [t.x, t.y + cr, GZ], [t.x, t.y - cr, GZ]], clip, lotQuad); }
   s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
   s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
-  if (SNOW_ON) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
+  if (SNOW_ON && !SPLIT_PROPS) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
   if (!PLAYING) s += blowingLeaves(model, clip);     // settled leaves sit under the building; play draws them in the dynamic layer
   s += springPuddles(model, clip);                   // spring: a few shallow puddles
+  s += snowGlow(model, clip);
 
   // ---- building geometry (ordered back-to-front), wrapped in the ink silhouette filter ----
   const bparts = [];
@@ -2934,10 +2978,28 @@ function drawCivic(model){
   for (const p of model.plantings) loose.push(shrubPart(p));
   if (feat.fence.present) loose.push(hedgePart(feat.fence));
   for (const t of treeSpots.filter(inFront)) loose.push(swayTree(treePart(t), t));
-  for (const wp of winterParts(model)) loose.push(wp);        // winter drifts, piles, snowman (static)
-  // seasonal props (autumn/spring/summer) — drawn in-season, grow with WGROW, depth-sorted among lot items
-  if (CSEASON === 'autumn'){ for (const p of model.leafPiles) { const q = leafPilePart(p); if (q) loose.push(q); } for (const p of model.pumpkins){ const q = pumpkinPart(p); if (q) loose.push(q); } }
-  else if (CSEASON === 'spring'){ for (const fb of model.flowerBeds){ const q = flowerPart(fb); if (q) loose.push(q); } }
+  if (SPLIT_PROPS && PROP_SINK){
+    const sw = WGROW, sply = PLAYING;
+    WGROW = 1; PLAYING = false;
+    const take = (part, k) => {
+      if (!part || !part.svg) return;
+      const piv = P(part.at[0], part.at[1], part.at[2] || GZ);
+      PROP_SINK.push({ svg: part.svg, ax: piv[0], ay: piv[1], at: part.at, k });
+    };
+    for (const wp of winterParts(model)) take(wp, wp.k || 'bank');
+    if (SNOW_ON) for (const a of (model.snowAngels || [])){
+      const svg = snowAngelSvg(a); if (!svg) continue;
+      const piv = P(a.x, a.y, GZ);
+      PROP_SINK.push({ svg, ax: piv[0], ay: piv[1], at: [a.x, a.y, GZ], k: 'ease' });
+    }
+    if (CSEASON === 'autumn'){ for (const p of model.leafPiles) take(leafPilePart(p), 'leaf'); for (const p of model.pumpkins) take(pumpkinPart(p), 'pump'); }
+    else if (CSEASON === 'spring'){ for (const fb of model.flowerBeds) take(flowerPart(fb), 'ease'); }
+    WGROW = sw; PLAYING = sply;
+  } else {
+    for (const wp of winterParts(model)) loose.push(wp);
+    if (CSEASON === 'autumn'){ for (const p of model.leafPiles) { const q = leafPilePart(p); if (q) loose.push(q); } for (const p of model.pumpkins){ const q = pumpkinPart(p); if (q) loose.push(q); } }
+    else if (CSEASON === 'spring'){ for (const fb of model.flowerBeds){ const q = flowerPart(fb); if (q) loose.push(q); } }
+  }
 
   // compose; during reroll each layer fades/rises in on its phase schedule (identity otherwise)
   const bp = ASM ? bparts.map(p => ({ at: p.at, svg: reveal(p.phase || 'walls', p.svg) })) : bparts;
@@ -3001,20 +3063,15 @@ const CSS = `
   .grid{max-width:1560px;margin:0 auto;display:grid;grid-template-columns:repeat(3,1fr);gap:16px 18px;align-items:stretch}
   .card{display:flex;flex-direction:column;align-items:stretch;height:100%}
   .card .wrap{position:relative;width:100%;aspect-ratio:5/4;display:flex;align-items:flex-end;justify-content:center;border-radius:10px;overflow:hidden}
-  /* Three stacked layers, same viewBox. layS: in-flow crisp wobble/ink-filtered static art (drives the wrap size;
-     captured by every screenshot). layB: a Play-only <img> bitmap of that same art — while Play runs layS is
-     hidden and the moving layD composites over this plain raster instead of the live filter, so the heavy #hand
-     turbulence never re-rasters per frame (headless SwiftShader has no GPU filter-cache). object-fit:contain
-     letterboxes the <img> exactly like the SVG's xMidYMid meet, so layB registers pixel-for-pixel with layS.
-     layD: the light moving overlay (props, smoke, veil, precip). */
+  /* Static lot is a canvas bitmap with the wobble baked in. layS is live only during reroll assembly.
+     layD is transform-animated movers. layW is the rain / snow / leaf canvas. */
   .card .wrap svg{width:100%;height:100%;display:block}
-  /* promote layS to its own compositor texture so its cached filter raster is reused while idle — otherwise every
-     ambient overlay (layD) update re-rasters the heavy #hand filter under it (software renderer => slow idle) */
-  .card .wrap .layS{will-change:transform;transform:translateZ(0)}
-  .card .wrap .layB{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
-  .card .wrap .layD{position:absolute;inset:0;will-change:transform;transform:translateZ(0)}
-  body.playing .card .wrap .layS{visibility:hidden}
-  body.playing .card .wrap .layB{display:block}
+  .card .wrap .layS{position:absolute;inset:0;display:none}
+  .card .wrap.asm .layS{display:block}
+  .card .wrap.asm .layB{visibility:hidden}
+  .card .wrap .layB{width:100%;height:100%;display:block;object-fit:contain}
+  .card .wrap .layD{position:absolute;inset:0;pointer-events:none}
+  .card .wrap .layW{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
   .meta{display:flex;align-items:center;gap:10px;margin-top:6px;min-height:36px;width:100%}
   .meta .type{font-weight:700;text-transform:uppercase;font-size:12px;letter-spacing:.07em}
   .meta .seed{color:var(--muted);font-size:12px;letter-spacing:.03em;font-variant-numeric:tabular-nums;margin-left:auto}
@@ -3041,6 +3098,7 @@ const ASM_START = [], ASM_MS = 1.2;
 // (roof-slide, branch-clump, flurry) run off CLOCK regardless, so the page keeps moving once it settles.
 const PROP_START = [], PROP_MS = 24;
 let WGROW = 1;
+let SPLIT_PROPS = false, PROP_SINK = null, PART_SCALE = 1;
 let ASM = null, VBH = 0;
 const PHASE_WIN = { found: [0, 0.3], walls: [0.2, 0.62], roof: [0.5, 0.84], lot: [0.72, 1] };
 const PHASE_RISE = { found: 0.02, walls: 0.055, roof: 0.07, lot: 0.04 };
@@ -3072,19 +3130,24 @@ function buildCard(i){
     `<feMorphology in="SourceAlpha" operator="dilate" radius="${(1.15 * INK_K).toFixed(3)}" result="d"/>` +
     `<feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/>` +
     `<feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
-  const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000"><feGaussianBlur stdDeviation="${(3.4 * INK_K).toFixed(2)}"/></filter>`;
+  const occ = occluderOf(model);
   const scn = `<clipPath id="scn${i}"><path d="${sceneClipPath(model)}"/></clipPath>`;
   const vb = `0 0 ${f(fr.vbW)} ${f(fr.vbH)}`;
-  // layS: crisp wobble/ink-filtered static art (defs live here; the overlay references them document-wide by id).
-  // layB: the Play-only <img> bitmap (baked in drawStat). layD: moving overlay in its OWN svg (no heavy filter).
   CWRAPS[i].innerHTML =
     `<svg id="svgS${i}" class="layS" viewBox="${vb}" role="img" aria-label="${TYPE_LABEL[types[i]]}">` +
-      `<defs>${hand}${cink}${warm}${scn}</defs><g id="st${i}" filter="url(#hand${i})"></g></svg>` +
-    `<img id="imgB${i}" class="layB" decoding="async" alt="">` +
-    `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true">` +
-      `<g id="do${i}"></g><g id="vl${i}"></g><g id="wx${i}"></g></svg>`;
-  STATKEY[i] = null;
+      `<defs>${hand}${cink}${scn}</defs><g id="st${i}" filter="url(#hand${i})"></g></svg>` +
+    `<canvas id="cvB${i}" class="layB"></canvas>` +
+    `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true"><defs>` +
+      `<symbol id="leaf${i}" overflow="visible"><ellipse rx="2.4" ry="1.08" fill="currentColor"/></symbol>` +
+      `<clipPath id="occ${i}"><path clip-rule="evenodd" d="M-90000 -90000H90000V90000H-90000Z${occ.hole}"/></clipPath>` +
+      `</defs><g id="pr${i}"></g><g id="mv${i}"></g></svg>` +
+    `<canvas id="cvW${i}" class="layW"></canvas>`;
+  STATKEY[i] = null; MVKEY[i] = '';
+  const cv = document.getElementById('cvB' + i); if (cv) cv.dataset.ready = '';
+  window.__baked = 0;
 }
+const BAKE_GEN = [], MVKEY = [];
+let BAKE_BUSY = 0;   // one static raster at a time, so a lighting step cannot pile up and stall Play
 // the haze/fog veil (depends on time+weather), rebuilt with the static layer, clipped to the scene silhouette.
 function veilSvg(i, F){
   if (HAZE_WX <= 0) return '';
@@ -3100,11 +3163,206 @@ function precipSvg(i, F){
   if (!wxLayer) return '';
   return RAINING ? `<g clip-path="url(#scn${i})">${wxLayer}</g>` : wxLayer;
 }
-function statKey(i){ return seasonOf(i) + '|' + RTIME.toFixed(3) + '|' + (seeds[i] >>> 0); }
-function isGrowing(i){ const as = ASM_START[i]; return (as != null && CLOCK - as < ASM_MS) || PROP_START[i] != null; }
+function statKey(i){ return seasonOf(i) + '|' + RTIME.toFixed(3) + '|' + (seeds[i] >>> 0) + '|' + wobVal.toFixed(2); }
+function isGrowing(i){ const as = ASM_START[i]; return as != null && CLOCK - as < ASM_MS; }
 function statStale(i){ return isGrowing(i) || STATKEY[i] !== statKey(i); }
 function setProj(i){ const F = CFRAMES[i]; OX = F.OX; OY = F.OY; INK_K = F.INK_K; RC = F.RC; VIEW = 0; FRAME_K[i] = INK_K; CIVICINK_ID = 'civicink' + i; WARM_ID = 'warm' + i; VBH = F.vbH; applyAtmo(seasonOf(i)); }
-// rebuild the heavy static layer (building + lot art + veil) for lot i at the current time/season.
+function syncBaked(){
+  for (let n = 0; n < cardN; n++){ const c = document.getElementById('cvB' + n); if (!c || c.dataset.ready !== '1'){ window.__baked = 0; return; } }
+  window.__baked = 1;
+}
+function bakeLot(i, art, veil){
+  const F = CFRAMES[i], c = document.getElementById('cvB' + i); if (!c || !F) return;
+  c.dataset.ready = ''; window.__baked = 0;
+  const dpr = 2, w = Math.max(2, Math.round(F.vbW * dpr)), h = Math.max(2, Math.round(F.vbH * dpr));
+  const svg = staticDocFrom(i, F, art, veil);
+  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  const gen = (BAKE_GEN[i] = (BAKE_GEN[i] || 0) + 1);
+  BAKE_BUSY++;
+  const release = () => { BAKE_BUSY = Math.max(0, BAKE_BUSY - 1); };
+  const paint = src => {
+    release();
+    if (BAKE_GEN[i] !== gen){ if (src && src.close) src.close(); return; }
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(src, 0, 0, w, h);
+    if (src && src.close) src.close();
+    c.dataset.ready = '1'; syncBaked();
+  };
+  const viaImage = () => {
+    const url = URL.createObjectURL(blob), img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); if (BAKE_GEN[i] !== gen){ release(); return; } const t = document.createElement('canvas'); t.width = w; t.height = h; t.getContext('2d').drawImage(img, 0, 0, w, h); paint(t); };
+    img.onerror = () => { URL.revokeObjectURL(url); release(); };
+    img.src = url;
+  };
+  if (typeof createImageBitmap === 'function') createImageBitmap(blob, { resizeWidth: w, resizeHeight: h }).then(paint).catch(viaImage);
+  else viaImage();
+}
+function staticDocFrom(i, F, art, veil){
+  const k = F.INK_K;
+  const hand = filterFor(k).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"')
+    .replace(/scale="[^"]*"/, 'scale="' + (wobVal * k).toFixed(2) + '"');
+  const cink = `<filter id="civicink${i}" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feMorphology in="SourceAlpha" operator="dilate" radius="${(1.15 * k).toFixed(3)}" result="d"/><feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/><feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
+  const scn = `<clipPath id="scn${i}"><path d="${sceneClipPath(CMODELS[i])}"/></clipPath>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" width="${Math.round(F.vbW)}" height="${Math.round(F.vbH)}">` +
+    `<defs>${hand}${cink}${scn}</defs><g filter="url(#hand${i})">${art}</g>${veil || ''}</svg>`;
+}
+function mountProps(i){
+  const g = document.getElementById('pr' + i); if (!g) return;
+  if (!PROP_SINK || !PROP_SINK.length){ g.innerHTML = ''; return; }
+  const occ = occluderOf(CMODELS[i]);
+  g.innerHTML = PROP_SINK.map(p => {
+    const clip = occ && depthOf(p.at) < occ.dF ? ` clip-path="url(#occ${i})"` : '';
+    return `<g class="pg" data-k="${p.k || 'bank'}" data-ax="${p.ax.toFixed(1)}" data-ay="${p.ay.toFixed(1)}"${clip}>${p.svg}</g>`;
+  }).join('');
+}
+function tickProps(i){
+  const g = document.getElementById('pr' + i); if (!g || !g.childElementCount) return;
+  const reroll = PROP_START[i] != null && !PLAYING;
+  const w = reroll ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : (PLAYING ? playGrowNow() : 1);
+  const easeW = ease(clamp01(w)), playS = 0.12 + 0.88 * w;
+  for (const el of g.children){
+    const k = el.dataset.k; let s;
+    if (k === 'ease') s = easeW;
+    else if (k === 'man') s = 0.5 + 0.5 * easeW;
+    else if (PLAYING && !reroll) s = playS;
+    else if (k === 'leaf') s = 0.4 + 0.6 * easeW;
+    else if (k === 'pump') s = 0.6 + 0.4 * easeW;
+    else if (k === 'pile') s = 0.4 + 0.6 * easeW;
+    else if (k === 'icicle') s = (0.6 + 0.5 * w) / 1.1;
+    else s = 0.5 + 0.5 * w;
+    el.setAttribute('transform', `translate(${el.dataset.ax} ${el.dataset.ay}) scale(${s.toFixed(3)}) translate(${-el.dataset.ax} ${-el.dataset.ay})`);
+  }
+}
+function moverKey(i){
+  const m = CMODELS[i];
+  return (seeds[i] >>> 0) + '|' + seasonOf(i) + '|' + (PLAYING ? 1 : 0) + '|' + (NIGHTAMT > 0.5 ? 1 : 0) + '|' + (m && m._smoke ? 1 : 0) + '|' + ((m && m.birds) || []).length + '|' + ((m && m.fireflies) || []).length + '|' + ((m && m.sprinklers) || []).length + '|' + (SNOW_ON ? 1 : 0);
+}
+function mountMovers(i){
+  const key = moverKey(i); if (MVKEY[i] === key) return; MVKEY[i] = key;
+  const m = CMODELS[i], g = document.getElementById('mv' + i); if (!m || !g) return;
+  const season = seasonOf(i), night = NIGHTAMT > 0.5;
+  let h = '';
+  if (m._smoke && (season === 'autumn' || season === 'winter' || night))
+    for (let k = 0; k < 5; k++) h += `<circle class="sm" data-k="${k}" fill="${night ? '#52565e' : '#d7d3ca'}"/>`;
+  if (season === 'autumn' && PLAYING)
+    for (let k = 0; k < 14; k++) h += `<use class="lf" data-k="${k}" href="#leaf${i}" color="${LEAFCOLS[k % LEAFCOLS.length]}"/>`;
+  if (season === 'spring') for (let k = 0; k < (m.birds || []).length; k++) h += `<g class="bd" data-k="${k}"></g>`;
+  if (season === 'summer'){
+    for (let k = 0; k < (m.sprinklers || []).length; k++) h += `<g class="sp" data-k="${k}"></g>`;
+    const url = glowURL('#d8ff82');
+    for (let k = 0; k < (m.fireflies || []).length; k++)
+      h += `<g class="ff" data-k="${k}"><image href="${url}" x="-8" y="-8" width="16" height="16"/><circle r="0.9" fill="#f4ffcf"/></g>`;
+  }
+  if (SNOW_ON) for (let k = 0; k < 3; k++) h += `<g class="ev" data-k="${k}" opacity="0"></g>`;
+  g.innerHTML = h;
+}
+function tickMovers(i){
+  mountMovers(i);
+  const m = CMODELS[i], root = document.getElementById('mv' + i); if (!m || !root) return;
+  setProj(i);
+  if (m._smoke){
+    const src = m._smoke, n = 5;
+    for (const el of root.querySelectorAll('.sm')){
+      const k = +el.dataset.k;
+      const life = ((CLOCK * 0.15 + k / n + ((src.x * 0.13 + src.y * 0.07) % 1)) % 1);
+      const z = src.z + life * M(4.2);
+      const dx = Math.sin(life * 3.2 + src.y) * M(0.26) + WIND[0] * life * M(1.3);
+      const dy = Math.cos(life * 2.4 + src.x) * M(0.14) + WIND[1] * life * M(1.3);
+      const r = M(0.2) + life * M(0.6), c = P(src.x + dx, src.y + dy, z), op = (1 - life) * (1 - life) * 0.46;
+      el.setAttribute('cx', f(c[0])); el.setAttribute('cy', f(c[1])); el.setAttribute('r', f(r)); el.setAttribute('opacity', op.toFixed(3));
+    }
+  }
+  const occ = occluderOf(m), nLeaf = Math.max(0, Math.round(14 * PART_SCALE));
+  for (const el of root.querySelectorAll('.lf')){
+    const k = +el.dataset.k;
+    if (k >= nLeaf){ el.setAttribute('opacity', '0'); continue; }
+    const hsh = (((m.seed ^ (k * 0x9e3779b1)) >>> 0) % 1000) / 1000, prog = (CLOCK * 0.045 + hsh) % 1;
+    const x = -M(1) + prog * (m.lotD + M(2));
+    const y = m.lotW * (0.12 + 0.72 * hsh) + Math.sin(CLOCK * 1.1 + k * 2) * M(0.7) + WIND[1] * (prog - 0.5) * M(4);
+    const z = GZ + M(0.05) + Math.abs(Math.sin(CLOCK * 2.2 + k)) * M(0.18);
+    const c = P(x, y, z), rot = (CLOCK * 150 + k * 70) % 360;
+    el.setAttribute('transform', `translate(${f(c[0])} ${f(c[1])}) rotate(${rot.toFixed(0)})`);
+    el.setAttribute('opacity', '0.85');
+    if (occ && depthOf([x, y, GZ]) < occ.dF) el.setAttribute('clip-path', 'url(#occ' + i + ')'); else el.removeAttribute('clip-path');
+  }
+  root.querySelectorAll('.bd').forEach(el => { const p = birdPart((m.birds || [])[+el.dataset.k]); el.innerHTML = p ? p.svg : ''; });
+  root.querySelectorAll('.sp').forEach(el => { const p = sprinklerPart((m.sprinklers || [])[+el.dataset.k]); el.innerHTML = p ? p.svg : ''; });
+  root.querySelectorAll('.ff').forEach(el => {
+    const ff = (m.fireflies || [])[+el.dataset.k]; if (!ff) return;
+    const blink = 0.5 + 0.5 * Math.sin(CLOCK * 2.6 + ff.phase * 6.28);
+    if (CSEASON !== 'summer' || NIGHTAMT < 0.4 || blink < 0.35){ el.setAttribute('opacity', '0'); return; }
+    const x = ff.x + Math.sin(CLOCK * 0.5 + ff.phase * 6) * M(0.6), y = ff.y + Math.cos(CLOCK * 0.42 + ff.phase * 5) * M(0.5);
+    const z = GZ + M(0.45 + 0.5 * (0.5 + 0.5 * Math.sin(CLOCK * 0.33 + ff.phase * 4)));
+    const c = P(x, y, z), op = (blink - 0.35) / 0.65 * clamp01((NIGHTAMT - 0.4) / 0.3);
+    el.setAttribute('transform', `translate(${f(c[0])} ${f(c[1])})`);
+    el.setAttribute('opacity', op.toFixed(2));
+    if (occ && depthOf([x, y, GZ]) < occ.dF) el.setAttribute('clip-path', 'url(#occ' + i + ')'); else el.removeAttribute('clip-path');
+  });
+  if (SNOW_ON){
+    const evs = winterEvents(m);
+    root.querySelectorAll('.ev').forEach((el, idx) => {
+      const ev = evs[idx];
+      if (!ev){ el.setAttribute('opacity', '0'); el.innerHTML = ''; return; }
+      el.setAttribute('opacity', '1'); el.innerHTML = ev.svg;
+    });
+  }
+}
+function paintPrecip(i){
+  const F = CFRAMES[i], c = document.getElementById('cvW' + i); if (!c || !F) return;
+  const w = Math.max(2, Math.round(F.vbW)), h = Math.max(2, Math.round(F.vbH));
+  if (c.width !== w || c.height !== h){ c.width = w; c.height = h; }
+  const ctx = c.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h);
+  const seed = seeds[i];
+  const flur = WINTER ? flurryAmt(seed) : 0;
+  if (!SNOWING && !RAINING && !LEAVESW && flur <= 0) return;
+  const hs = (n, k) => { const x = Math.sin(n * 12.9898 + k * 78.233 + ((seed >>> 0) % 9973) * 0.00131) * 43758.5453; return x - Math.floor(x); };
+  const sc = w / 400, scaleN = n => Math.max(0, Math.round(n * PART_SCALE));
+  ctx.save();
+  if (RAINING){ try { ctx.clip(new Path2D(sceneClipPath(CMODELS[i]))); } catch (e) {} }
+  if (SNOWING){
+    const n = scaleN(w * h / 2600), drift = CLOCK * h * 0.03;
+    ctx.fillStyle = '#f4f8fc';
+    for (let k = 0; k < n; k++){
+      const sp = 0.5 + 0.9 * hs(k, 2);
+      let x = hs(k, 1) * w + Math.sin(CLOCK * 0.6 + k * 1.3) * w * 0.015; x = ((x % w) + w) % w;
+      const y = (hs(k, 3) * (h + 12) + drift * sp) % (h + 12), r = (0.7 + 1.5 * hs(k, 4)) * sc;
+      ctx.globalAlpha = 0.5 + 0.4 * hs(k, 5); ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
+    }
+  } else if (RAINING){
+    const n = scaleN(w * h / 3200), drift = CLOCK * h * 1.5, sx = WIND[0] * 7 * sc, len = h * 0.045;
+    ctx.strokeStyle = '#bcc9d6'; ctx.lineCap = 'round'; ctx.globalAlpha = 0.22; ctx.lineWidth = 0.6 * sc; ctx.beginPath();
+    for (let k = 0; k < n; k++){
+      const sp = 0.8 + 0.5 * hs(k, 2), x = hs(k, 1) * w, y = (hs(k, 3) * (h + len) + drift * sp) % (h + len);
+      ctx.moveTo(x, y); ctx.lineTo(x - sx, y - len);
+    }
+    ctx.stroke();
+  } else if (LEAVESW){
+    const n = scaleN(Math.max(3, Math.round(w * h / 16000))), drift = CLOCK * h * 0.05;
+    const cols = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
+    for (let k = 0; k < n; k++){
+      const sp = 0.5 + 0.7 * hs(k, 2);
+      let x = hs(k, 1) * w + Math.sin(CLOCK * 0.8 + k * 2.1) * w * 0.045; x = ((x % w) + w) % w;
+      const y = (hs(k, 3) * (h + 12) + drift * sp) % (h + 12);
+      const rot = (CLOCK * 42 + k * 57) * Math.PI / 180, rw = (2.2 + 1.6 * hs(k, 4)) * sc;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.globalAlpha = 0.82; ctx.fillStyle = cols[Math.floor(hs(k, 6) * cols.length)];
+      ctx.beginPath(); ctx.ellipse(0, 0, rw, rw * 0.45, 0, 0, 6.2832); ctx.fill(); ctx.restore();
+    }
+  }
+  if (flur > 0 && !RAINING && !LEAVESW){
+    const n = scaleN(w * h / 5200 * flur), slant = (WIND[0] * 4 + 3) * sc, drift = CLOCK * h * 0.5;
+    ctx.lineWidth = 0.5 * sc; ctx.lineCap = 'round';
+    for (let k = 0; k < n; k++){
+      const sp = 0.9 + 0.7 * hs(k, 7);
+      const x = (hs(k, 8) * w + CLOCK * w * 0.09 * sp) % w;
+      const y = (hs(k, 9) * (h + 10) + drift * sp) % (h + 10), r = (0.6 + 1.1 * hs(k, 4)) * sc;
+      ctx.fillStyle = '#f4f8fc'; ctx.globalAlpha = 0.4 * flur * (0.5 + 0.5 * hs(k, 5));
+      ctx.beginPath(); ctx.arc(x, y, Math.max(0.2, r), 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = '#eef5fb'; ctx.globalAlpha = 0.22 * flur;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - slant, y - slant * 0.4); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
 function drawStat(i){
   const model = CMODELS[i], F = CFRAMES[i]; if (!model || !F) return;
   setProj(i);
@@ -3114,39 +3372,28 @@ function drawStat(i){
   if (ps != null && CLOCK - ps >= PROP_MS) PROP_START[i] = null;
   if (PLAYING && PROP_START[i] == null) WGROW = playGrow();
   else WGROW = PROP_START[i] != null ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : 1;
+  SPLIT_PROPS = !ASM && (PLAYING || PROP_START[i] != null);
+  PROP_SINK = SPLIT_PROPS ? [] : null;
   STATKEY[i] = isGrowing(i) ? '' : statKey(i);
   const art = inkScale(drawCivic(model));
-  if (PLAYING){
-    // Play: layS is hidden; bake the art into the <img> bitmap so the moving layD composites over a plain raster.
-    // The #hand turbulence then runs once in async image-decode (off the main-thread frame), not every frame.
-    const img = document.getElementById('imgB' + i);
-    if (img) img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(staticDocFrom(i, F, art));
-  } else {
+  mountProps(i);
+  MVKEY[i] = '';
+  const veil = veilSvg(i, F);
+  if (ASM){
+    CWRAPS[i].classList.add('asm');
     document.getElementById('st' + i).innerHTML = art;
     const w = document.getElementById('wob' + i); if (w) w.setAttribute('scale', (wobVal * INK_K).toFixed(2));
+    const cv = document.getElementById('cvB' + i); if (cv){ cv.dataset.ready = '1'; syncBaked(); }
+  } else {
+    CWRAPS[i].classList.remove('asm');
+    document.getElementById('st' + i).innerHTML = '';
+    bakeLot(i, art, veil);
   }
-  document.getElementById('vl' + i).innerHTML = veilSvg(i, F);
 }
-// a standalone SVG document (wobble + ink + glow filters baked in) for the Play-time bitmap; `art` is the already
-// computed inkScale(drawCivic()) output. Same viewBox as layS, so object-fit:contain registers it pixel-for-pixel.
-function staticDocFrom(i, F, art){
-  const k = F.INK_K;
-  const hand = filterFor(k).replace('id="hand"', 'id="hand' + i + '"').replace('id="wob"', 'id="wob' + i + '"')
-    .replace(/scale="[^"]*"/, 'scale="' + (wobVal * k).toFixed(2) + '"');     // bake the live wobble (no setAttribute on an <img>)
-  const cink = `<filter id="civicink${i}" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">` +
-    `<feMorphology in="SourceAlpha" operator="dilate" radius="${(1.15 * k).toFixed(3)}" result="d"/>` +
-    `<feFlood flood-color="#231e16" result="c"/><feComposite in="c" in2="d" operator="in" result="r"/>` +
-    `<feMerge><feMergeNode in="r"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`;
-  const warm = `<filter id="warm${i}" filterUnits="userSpaceOnUse" x="-8000" y="-8000" width="16000" height="16000"><feGaussianBlur stdDeviation="${(3.4 * k).toFixed(2)}"/></filter>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(F.vbW)} ${f(F.vbH)}" width="${f(F.vbW)}" height="${f(F.vbH)}">` +
-    `<defs>${hand}${cink}${warm}</defs><g filter="url(#hand${i})">${art}</g></svg>`;
-}
-// rebuild the light moving layers (smoke, events, birds, sprinklers, fireflies, precipitation) — every frame.
 function drawDyn(i){
-  const model = CMODELS[i], F = CFRAMES[i]; if (!model || !F) return;
-  setProj(i); CSEASON = PAGE_SEASON || model.season || 'summer';
-  document.getElementById('do' + i).innerHTML = drawDynamicCivic(model);
-  document.getElementById('wx' + i).innerHTML = precipSvg(i, F);
+  if (!CMODELS[i] || !CFRAMES[i]) return;
+  setProj(i);
+  tickProps(i); tickMovers(i); paintPrecip(i);
 }
 function drawCard(i, full){ if (!CMODELS[i] || !CFRAMES[i]) return; if (full || statStale(i)) drawStat(i); drawDyn(i); }
 function renderCard(i){ buildCard(i); drawCard(i, true); }                           // full rebuild (reroll one)
@@ -3208,13 +3455,10 @@ function boot(){
     if (on) PLAY_TIME0 = TIMEH;
     playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on);
     syncTime();
-    for (let i = 0; i < cardN; i++) STATKEY[i] = null;          // mark stale: fresh bitmap bake (start) / crisp layS rebuild (stop)
-    if (on){
-      for (let i = 0; i < cardN; i++) if (VIS[i]) drawStat(i);  // pre-bake visible bitmaps so none flash blank on reveal
-      requestAnimationFrame(() => document.body.classList.add('playing'));          // reveal bitmaps next frame (decode lands)
-    } else {
-      document.body.classList.remove('playing');                // show layS again; the staggered loop rebuilds it crisp (cheap scrub)
-    }
+    window.__ms = 0; window.__frames = 0; window.__steadyN = 0; window.__steadySum = 0; window.__steadyMs = 0;
+    for (let i = 0; i < cardN; i++) STATKEY[i] = null;          // props move between the bitmap and the scale layer; one lot rebakes per frame
+    document.body.classList.toggle('playing', on);
+    tv.textContent = fmtTime(TIMEH);
   };
   const stopPlay = () => { if (PLAYING) setPlay(false); };
   playEl.onclick = () => setPlay(!PLAYING);
@@ -3228,7 +3472,7 @@ function boot(){
     for (let n = 0; n < cardN; n++){ LOT_SEASON[n] = SEASON_SET; updSeasonBtn(n); } };
   seasonEl.oninput = e => setSeason(+e.target.value);
   { let s = (q.get('season') || 'summer').toLowerCase(); if (s === 'bare') s = 'winter'; setSeason(SEASONS.indexOf(SEASONS.includes(s) ? s : 'summer')); }   // ?season sets the control's initial state
-  document.getElementById('wb').oninput = e => { wobVal = +e.target.value; for (let n = 0; n < cardN; n++){ const w = document.getElementById('wob' + n); if (w) w.setAttribute('scale', (wobVal * FRAME_K[n]).toFixed(2)); } };
+  document.getElementById('wb').oninput = e => { wobVal = +e.target.value; };
   tv.textContent = fmtTime(TIMEH);
   renderAll();
 
@@ -3253,23 +3497,37 @@ function boot(){
     // for the renderer) back off toward ~3 fps so an unattended page never hogs the renderer. Ambient motion is
     // slow enough that the reduced idle rate reads fine, and a focused GPU page still looks smooth.
     const idleGap = Math.max(66, Math.min(340, peakMs * 3));
-    const moveFrame = PLAYING ? ((tick & 1) === 0) : (now - lastMove >= idleGap);
+    const moveFrame = PLAYING ? true : (now - lastMove >= idleGap);
     if (moveFrame) lastMove = now;
     if (PLAYING){
       TIMEH += dt * 0.55;                      // ~0.55 h per second: a slow sweep of the whole day
       if (TIMEH >= 23){ TIMEH = 23; setPlay(false); }
       timeEl.value = TIMEH.toFixed(2); tv.textContent = fmtTime(TIMEH);
+      if (raw > 20) PART_SCALE = Math.max(0.3, PART_SCALE * 0.9);
+      else if (raw < 14) PART_SCALE = Math.min(1, PART_SCALE + 0.04);
+      if (window.__probeOn && window.__probeGo){
+        window.__ms = (window.__ms || 0) + raw; window.__frames = (window.__frames || 0) + 1;
+        if (window.__frames > 12){
+          window.__frameMs = window.__ms / window.__frames;
+          if (!window.__rebuilt){
+            window.__steadyN = (window.__steadyN || 0) + 1;
+            window.__steadyMs = ((window.__steadySum || 0) + raw) / window.__steadyN;
+            window.__steadySum = (window.__steadySum || 0) + raw;
+          }
+        }
+      }
     }
     syncTime();                                // RTIME quantized during Play -> most frames have no stale static
+    window.__rebuilt = 0;
     for (let i = 0; i < cardN; i++){
       if (!VIS[i] && !isGrowing(i)) continue;
-      if (isGrowing(i)){ drawStat(i); if (ASM_START[i] != null && CLOCK - ASM_START[i] >= ASM_MS) ASM_START[i] = null; }
+      if (isGrowing(i)){ drawStat(i); window.__rebuilt++; if (ASM_START[i] != null && CLOCK - ASM_START[i] >= ASM_MS) ASM_START[i] = null; }
       if (moveFrame || isGrowing(i)) drawDyn(i);
     }
-    let budget = STAT_BUDGET;
+    let budget = BAKE_BUSY > 0 ? 0 : STAT_BUDGET;
     for (let n = 0; n < cardN && budget > 0; n++){
       const i = (statCur + n) % cardN;
-      if (VIS[i] && !isGrowing(i) && statStale(i)){ drawStat(i); budget--; }
+      if (VIS[i] && !isGrowing(i) && statStale(i)){ drawStat(i); window.__rebuilt++; budget--; }
     }
     statCur = (statCur + 1) % cardN;
   };
@@ -3279,6 +3537,21 @@ function boot(){
   // headless fallback: if rAF hasn't fired shortly after load (some --virtual-time-budget renders), drive the
   // same frame() from a timer so screenshots still capture motion (initial renderAll already drew a settled frame).
   setTimeout(function tick(){ if (!rafOn){ frame(); setTimeout(tick, 33); } }, 150);
+  if (q.get('probe') === '1'){
+    window.__probeOn = 1;
+    setTimeout(() => { if (!PLAYING) setPlay(true); }, 400);
+    const arm = () => {
+      if ((window.__baked | 0) !== 1 && performance.now() < 18000){ setTimeout(arm, 80); return; }
+      window.__ms = 0; window.__frames = 0; window.__steadyN = 0; window.__steadySum = 0; window.__steadyMs = 0; window.__probeGo = 1;
+      setTimeout(() => {
+        document.documentElement.dataset.frameMs = (window.__frameMs || 0).toFixed(2);
+        document.documentElement.dataset.steadyMs = (window.__steadyMs || 0).toFixed(2);
+        document.documentElement.dataset.part = PART_SCALE.toFixed(2);
+        document.documentElement.dataset.probeFrames = String(window.__frames || 0);
+      }, 2500);
+    };
+    setTimeout(arm, 700);
+  }
 }
 addEventListener('error', e => { document.documentElement.dataset.errors = (document.documentElement.dataset.errors || '') + ' ' + e.message + ';'; });
 boot();
