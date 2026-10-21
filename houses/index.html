@@ -1539,6 +1539,47 @@ function layoutSite(model){
       { x: (xBack + xFront) / 2, y: y1 - M(0.7), kind: 'agave' },
     ];
   } else { model.courtGeo = null; model.courtPlants = []; }
+  // ---- winter props (placed here, deterministic from the seed; DRAWN only when snow lies). Placing
+  // them in the model keeps them stable across the season toggle and never disturbs the summer
+  // composition (dedicated rng, existing tree/hedge/walk placement untouched). All lot rules reused. ----
+  model.snowman = null; model.snowAngels = [];
+  {
+    const srng = mulberry32((model.seed ^ 0x5e77a0) >>> 0);
+    const openSpot = (x, y, clear) =>
+      x > M(0.7) && x < model.lotD - M(0.7) && y > M(0.7) && y < model.lotW - M(0.7)
+      && masses.every(m => distRect(x, y, m) > clear)
+      && distRect(x, y, model.walk) > clear * 0.8
+      && (!model.drive || distRect(x, y, model.drive) > clear * 0.8)
+      && (model.treeSpots || []).every(t => Math.hypot(x - t.x, y - t.y) > t.rad + clear * 0.6)
+      && (model.shrubs || []).every(s => Math.hypot(x - s.x, y - s.y) > s.r + clear * 0.5)
+      && !crownHits(x, y, 1.9, M(0.6));
+    const taken = [];
+    const freeOf = (x, y, d) => taken.every(t => Math.hypot(x - t[0], y - t[1]) > d);
+    const cands = [
+      [Math.min(model.lotD - M(1.4), outer + M(2.1)), model.walk.y0 - M(2.1)],
+      [Math.min(model.lotD - M(1.4), outer + M(2.1)), model.walk.y1 + M(2.1)],
+      [model.lotD - M(1.7), model.walk.y0 - M(1.5)],
+      [model.lotD - M(1.7), model.walk.y1 + M(1.5)],
+      [Math.min(model.lotD - M(1.5), outer + M(1.3)), M(1.7)],
+      [Math.min(model.lotD - M(1.5), outer + M(1.3)), model.lotW - M(1.7)],
+    ];
+    for (let i = cands.length - 1; i > 0; i--){ const j = Math.floor(srng() * (i + 1)); const t = cands[i]; cands[i] = cands[j]; cands[j] = t; }
+    if (srng() < 0.82){                                       // most winter lots get a snowman
+      for (const [cx, cy] of cands){
+        const x = cx + rRange(srng, -M(0.25), M(0.25)), y = cy + rRange(srng, -M(0.25), M(0.25));
+        if (openSpot(x, y, M(1.0)) && freeOf(x, y, M(1.7))){
+          model.snowman = { x, y, h: M(rRange(srng, 1.55, 1.9)) }; taken.push([x, y]); break;
+        }
+      }
+    }
+    const nAng = 1 + (srng() < 0.5 ? 1 : 0);
+    for (const [cx, cy] of cands){
+      if (model.snowAngels.length >= nAng) break;
+      const x = cx + rRange(srng, -M(0.4), M(0.4)), y = cy + rRange(srng, -M(0.4), M(0.4));
+      if (openSpot(x, y, M(1.1)) && freeOf(x, y, M(1.8)))
+        { model.snowAngels.push({ x, y, ang: rRange(srng, 0, 360) }); taken.push([x, y]); }
+    }
+  }
 }
 /* ---------- roofs ----------
    Pitch is per block (degrees). Eave overhang is per style. Every visible horizontal eave gets a
@@ -1650,14 +1691,15 @@ function snowFace(c, ref){
     for (let i = 0; i <= m; i++){ const fr = i / m, p = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
       top.push([p[0], p[1], p[2] + M(0.18)]); bot.push([p[0], p[1], p[2] - M(0.1) - M(0.12) * jig(i)]); }
     s += fill(pd([...top, ...bot.reverse()]), SNOWMAT.l);       // wavy snow lip overhanging the eave
-    const nI = Math.max(2, Math.round(len / M(1.1)));
-    for (let i = 1; i < nI; i++){ const fr = i / nI + (jig(i) - 0.5) * 0.05; if (fr <= 0.05 || fr >= 0.95) continue;
+    const nI = Math.max(3, Math.round(len / M(0.8)));
+    const ig = 0.55 + 0.45 * WGROW;                          // icicles lengthen as the freeze sets in (big enough to read)
+    for (let i = 1; i < nI; i++){ const fr = i / nI + (jig(i) - 0.5) * 0.06; if (fr <= 0.04 || fr >= 0.96) continue;
       const b0 = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
-      const ww = M(0.05), L = M(0.16 + 0.26 * jig(i + 3));
-      const p1 = [b0[0] - dir[0] * ww, b0[1] - dir[1] * ww, b0[2] - M(0.08)];
-      const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] - M(0.08)];
-      const tip = [b0[0], b0[1], b0[2] - L - M(0.08)];
-      s += fill(pd([p1, p2, tip]), '#dceaf4') + ink(pd([p1, tip, p2], false), 0.3);
+      const ww = M(0.07), L = M(0.3 + 0.5 * jig(i + 3)) * ig;
+      const p1 = [b0[0] - dir[0] * ww, b0[1] - dir[1] * ww, b0[2] + M(0.02)];
+      const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] + M(0.02)];
+      const tip = [b0[0], b0[1], b0[2] - L - M(0.06)];
+      s += fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.35);
     }
   }
   return s;
@@ -3127,10 +3169,152 @@ function smokePart(src){
   }
   return { at: [src.x, src.y, src.z + rise], svg: s };
 }
+
+/* ---------- winter liveliness: drifts, shoveled piles, snowman, snow angels + occasional events ----------
+   All DRAWN only in winter (SNOW_ON). Props appear/deepen with WGROW (0..1): 1 on load and in headless
+   shots (so the shot reads fully settled), and growing 0->1 over PROP_MS seconds after a user reroll — the
+   same signal the building assembly uses, just over a longer window. Occasional events (roof-slide,
+   branch-clump, flurry) run continuously off CLOCK+seed, so the live page keeps moving after it settles. */
+// snow banked against a wall/fence plane: a wavy wedge, highest at the plane, tapering to the ground.
+// ax 'x' -> plane at x=line spanning u in [u0,u1] (u is y); ax 'y' -> plane at y=line spanning u (u is x).
+function snowBank(ax, line, u0, u1, dir, h){
+  if (!SNOW_ON || u1 - u0 < M(0.4)) return '';
+  const grow = 0.5 + 0.5 * WGROW, hz = h * grow, depth = (M(0.45) + h * 0.8) * grow;
+  const n = Math.max(2, Math.round((u1 - u0) / M(0.7)));
+  const mk = (uu, out, z) => ax === 'x' ? [line + out, uu, z] : [uu, line + out, z];
+  const ref = mk((u0 + u1) / 2, -dir * M(0.6), GZ);
+  const crest = i => { const uu = u0 + (u1 - u0) * i / n, j = winHash(line * 0.3 + (ax === 'x' ? 0 : 7), uu);
+    return { uu, z: GZ + hz * (0.72 + 0.28 * j), toe: dir * depth * (0.72 + 0.4 * winHash(uu, line * 0.7)) }; };
+  let s = '', a = crest(0);
+  for (let i = 1; i <= n; i++){ const b = crest(i);
+    s += poly3([mk(a.uu, 0, a.z), mk(b.uu, 0, b.z), mk(b.uu, b.toe, GZ + 0.02), mk(a.uu, a.toe, GZ + 0.02)], SNOWMAT, 0.4, ref);
+    a = b; }
+  return s;
+}
+// a low plowed/shoveled berm running along an edge (two of them flank a walk/drive)
+function snowPile(ax, line, u0, u1, dir, h){
+  if (!SNOW_ON || u1 - u0 < M(0.5)) return '';
+  const grow = 0.5 + 0.5 * WGROW, hz = h * grow, w = M(0.42) * grow;
+  const n = Math.max(2, Math.round((u1 - u0) / M(0.55)));
+  const mk = (uu, out, z) => ax === 'x' ? [line + out, uu, z] : [uu, line + out, z];
+  const ref = mk((u0 + u1) / 2, dir * M(2), GZ);
+  const crest = i => { const uu = u0 + (u1 - u0) * i / n, j = winHash(line * 0.5, uu * 1.3);
+    return { uu, z: GZ + hz * (0.6 + 0.4 * j) }; };
+  let s = '', a = crest(0);
+  for (let i = 1; i <= n; i++){ const b = crest(i);
+    // a rounded berm: inner slope to the edge + outer slope away
+    s += poly3([mk(a.uu, 0, GZ + 0.02), mk(b.uu, 0, GZ + 0.02), mk(b.uu, dir * w, b.z), mk(a.uu, dir * w, a.z)], SNOWMAT, 0.4, ref)
+       + poly3([mk(a.uu, dir * w, a.z), mk(b.uu, dir * w, b.z), mk(b.uu, dir * w * 2, GZ + 0.02), mk(a.uu, dir * w * 2, GZ + 0.02)], SNOWMAT, 0.4, ref);
+    a = b; }
+  return s;
+}
+// a snowman: three stacked balls (screen-space discs shaded light/shadow), carrot + coal face, stick arms.
+function snowmanPart(sm){
+  const g = ease(clamp01(WGROW));
+  if (g < 0.03) return null;
+  const H = sm.h * (0.5 + 0.5 * g);
+  const rB = H * 0.26, rM = H * 0.2, rH = H * 0.145;
+  const zB = GZ + rB, zM = zB + rB * 0.78 + rM * 0.62, zH = zM + rM * 0.62 + rH * 0.66;
+  const ball = (cz, rr) => { const c = P(sm.x, sm.y, cz), r = rr * 0.92;
+    return `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(r)}" fill="#e9f0f6" stroke="${INK}" stroke-width="1"/>`
+      + `<circle cx="${f(c[0] - r * 0.3)}" cy="${f(c[1] - r * 0.34)}" r="${f(r * 0.66)}" fill="#fafdff" opacity="0.7"/>`
+      + `<path d="M${f(c[0] - r * 0.74)} ${f(c[1] + r * 0.4)} A ${f(r)} ${f(r)} 0 0 0 ${f(c[0] + r * 0.74)} ${f(c[1] + r * 0.4)}" fill="#c3d0da" opacity="0.55"/>`; };
+  let svg = '';
+  // stick arms from the middle ball
+  const mc = P(sm.x, sm.y, zM);
+  for (const sgn of [-1, 1]){
+    const a0x = mc[0] + sgn * rM * 0.9 * 0.92, a0y = mc[1] - rM * 0.1, a1x = a0x + sgn * rM * 1.3, a1y = a0y - rM * 0.7;
+    svg += `<path d="M${f(a0x)} ${f(a0y)} L${f(a1x)} ${f(a1y)}" stroke="#6e5436" stroke-width="${f(rM * 0.14)}" stroke-linecap="round"/>`
+      + `<path d="M${f(a1x)} ${f(a1y)} l${f(sgn * rM * 0.4)} ${f(-rM * 0.1)} M${f(a1x)} ${f(a1y)} l${f(sgn * rM * 0.3)} ${f(rM * 0.4)}" stroke="#6e5436" stroke-width="${f(rM * 0.1)}" stroke-linecap="round" fill="none"/>`;
+  }
+  svg += ball(zB, rB) + ball(zM, rM);
+  // a knitted scarf between middle and head
+  const nk = P(sm.x, sm.y, zH - rH * 0.75), rN = rH * 0.95;
+  svg += `<path d="M${f(nk[0] - rN)} ${f(nk[1])} q ${f(rN)} ${f(rN * 0.6)} ${f(2 * rN)} 0" stroke="#b5452f" stroke-width="${f(rN * 0.42)}" fill="none" stroke-linecap="round"/>`
+    + `<path d="M${f(nk[0] + rN * 0.5)} ${f(nk[1] + rN * 0.2)} l ${f(-rN * 0.18)} ${f(rN * 1.1)}" stroke="#b5452f" stroke-width="${f(rN * 0.3)}" stroke-linecap="round"/>`;
+  svg += ball(zH, rH);
+  const h = P(sm.x, sm.y, zH), r = rH * 0.92;
+  // coal eyes + carrot nose + coal smile (screen space, facing the viewer)
+  svg += `<circle cx="${f(h[0] - r * 0.3)}" cy="${f(h[1] - r * 0.28)}" r="${f(r * 0.12)}" fill="#2a2620"/>`
+    + `<circle cx="${f(h[0] + r * 0.34)}" cy="${f(h[1] - r * 0.3)}" r="${f(r * 0.12)}" fill="#2a2620"/>`
+    + `<path d="M${f(h[0] + r * 0.04)} ${f(h[1] - r * 0.02)} L${f(h[0] + r * 1.15)} ${f(h[1] + r * 0.12)} L${f(h[0] + r * 0.12)} ${f(h[1] + r * 0.26)} Z" fill="#d9882b" stroke="${INK}" stroke-width="0.5"/>`
+    + `<path d="M${f(h[0] - r * 0.3)} ${f(h[1] + r * 0.4)} q ${f(r * 0.34)} ${f(r * 0.34)} ${f(r * 0.68)} 0" stroke="#2a2620" stroke-width="0.7" fill="none"/>`;
+  return { at: [sm.x - rB, sm.y - rB, GZ], svg };
+}
+// a flat snow-angel imprint on the lawn: head, dress, two wings. Drawn with the ground, bluish depression.
+function snowAngelSvg(a){
+  const g = ease(clamp01(WGROW)); if (g < 0.03) return '';
+  const S = M(0.9) * (0.65 + 0.35 * g), z = GZ + 0.05;
+  const rot = a.ang * Math.PI / 180, cs = Math.cos(rot), sn = Math.sin(rot);
+  const L = (u, v) => [a.x + (u * cs - v * sn), a.y + (u * sn + v * cs)];
+  const lell = (cu, cv, ru, rv, nn = 14) => { const o = []; for (let k = 0; k < nn; k++){ const t = k / nn * 2 * Math.PI; o.push(L(cu + ru * Math.cos(t), cv + rv * Math.sin(t))); } return o; };
+  const col = mix('#d6e2ed', '#9fb4c6', 0.45), op = (0.5 * g).toFixed(2);
+  const sh = pts => fill(pd(on(PZ(z), pts)), col, `opacity="${op}"`) + ink(pd(on(PZ(z), pts), true), 0.3);
+  let s = '';
+  s += sh([L(0.42 * S, 0.14 * S), L(0.42 * S, -0.14 * S), L(-0.95 * S, -0.55 * S), L(-0.95 * S, 0.55 * S)]);  // dress
+  s += sh(lell(-0.05 * S, 0.52 * S, 0.62 * S, 0.26 * S)) + sh(lell(-0.05 * S, -0.52 * S, 0.62 * S, 0.26 * S)); // wings
+  s += sh(lell(0.72 * S, 0, 0.26 * S, 0.26 * S));                                                              // head
+  return s;
+}
+// an occasional seeded event window: returns 0..1 progress while active, else -1. Period/active in seconds.
+function eventPhase(seed, period, active){
+  const off = ((seed >>> 0) % 1000) / 1000 * period, t = (CLOCK + off) % period;
+  return t < active ? t / active : -1;
+}
+// a small clump of snow dropping (off a roof slope, or off a branch): accelerating fall, slight outward drift, fades.
+function fallClump(x, y, z0, t, scale){
+  const drop = M(4.2) * t * t, out = M(0.7) * t;
+  const z = Math.max(GZ + M(0.05), z0 - drop), xx = x + out, op = (1 - t * t) * 0.85;
+  let s = '';
+  for (let k = 0; k < 3; k++){ const c = P(xx + (k - 1) * M(0.1) * scale, y + (k - 1) * M(0.09), z + k * M(0.07) * scale), rr = M(0.14) * scale * (1.1 - 0.2 * k);
+    s += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(rr)}" fill="#f2f8fd" opacity="${op.toFixed(2)}"/>`; }
+  return s;
+}
+// winter upright props (drifts, piles, snowman, events) as depth-sorted lot parts.
+function winterParts(model){
+  const out = [];
+  if (!SNOW_ON) return out;
+  const b = model.blocks[0], ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, GZ];
+  const push = (x0, y0, x1, y1, svg) => { if (svg) out.push({ at: [Math.min(x0, x1), Math.min(y0, y1), GZ], svg, phase: 'lot' }); };
+  // drifts banked against the two viewer-facing main walls (front x=max, side y=max)
+  for (const bb of model.blocks){
+    push(bb.x1, bb.y0, bb.x1 + M(1.2), bb.y1, snowBank('x', bb.x1, bb.y0 + M(0.1), bb.y1 - M(0.1), 1, M(0.4)));
+    push(bb.x0, bb.y1, bb.x1, bb.y1 + M(1.2), snowBank('y', bb.y1, bb.x0 + M(0.1), bb.x1 - M(0.1), 1, M(0.36)));
+  }
+  // drifts against the front fence, on the yard side
+  for (const g of (model.fenceSegs || [])) if (!g.along)
+    push(g.x - M(1.1), g.y0, g.x, g.y1, snowBank('x', g.x, g.y0, g.y1, -1, M(0.32)));
+  // shoveled berms flanking the walk (both sides) and the drive
+  if (model.walk && model.walk.x1 - model.walk.x0 > M(1.0)){
+    const w = model.walk;
+    push(w.x0, w.y0 - M(0.9), w.x1, w.y0, snowPile('y', w.y0, w.x0 + M(0.2), w.x1 - M(0.1), -1, M(0.3)));
+    push(w.x0, w.y1, w.x1, w.y1 + M(0.9), snowPile('y', w.y1, w.x0 + M(0.2), w.x1 - M(0.1), 1, M(0.3)));
+  }
+  if (model.drive && model.drive.x1 - model.drive.x0 > M(1.0)){
+    const d = model.drive;
+    push(d.x0, d.y1, d.x1, d.y1 + M(0.9), snowPile('y', d.y1, d.x0 + M(0.2), d.x1 - M(0.1), 1, M(0.34)));
+  }
+  if (model.snowman){ const p = snowmanPart(model.snowman); if (p) out.push({ ...p, phase: 'lot' }); }
+  // events: snow sliding off the front eave; a clump dropping from a tree branch
+  const slide = eventPhase((model.seed ^ 0x51ab) >>> 0, 15, 1.8);
+  if (slide >= 0){ const ey = b.y0 + (b.y1 - b.y0) * (0.3 + 0.4 * (((model.seed >>> 7) % 100) / 100));
+    out.push({ at: [b.x1, ey, GZ], svg: fallClump(b.x1 + M(0.25), ey, b.z1, slide, 1.0), phase: 'roof' }); }
+  const ts = model.treeSpots || [];
+  if (ts.length){ const clump = eventPhase((model.seed ^ 0xb77d) >>> 0, 17, 1.5);
+    if (clump >= 0){ const t = ts[(model.seed >>> 3) % ts.length];
+      out.push({ at: [t.x, t.y, GZ], svg: fallClump(t.x + t.rad * 0.3, t.y, GZ + M(t.h * 0.6), clump, 0.8), phase: 'roof' }); } }
+  return out;
+}
+// an occasional wind-blown flurry crossing the card in winter (even when it is not actively snowing).
+function flurryAmt(seed){
+  const T = 22, off = ((seed >>> 0) % 997) / 997 * T, t = (CLOCK + off) % T, win = 3.2;
+  return t > win ? 0 : Math.sin(t / win * Math.PI);
+}
 // falling weather: small slow flakes (snow), thin slanted streaks (rain), a few drifting leaves (autumn).
 // Screen-space over the card (like the fog veil), seeded per card, animated off CLOCK. No ink.
 function weatherOverlay(vbW, vbH, seed){
-  if (!SNOWING && !RAINING && !LEAVESW) return '';
+  const flur = WINTER ? flurryAmt(seed) : 0;
+  if (!SNOWING && !RAINING && !LEAVESW && flur <= 0) return '';
   const hs = (i, k) => { const x = Math.sin(i * 12.9898 + k * 78.233 + ((seed >>> 0) % 9973) * 0.00131) * 43758.5453; return x - Math.floor(x); };
   const sc = vbW / 400;
   let s = '';
@@ -3162,6 +3346,18 @@ function weatherOverlay(vbW, vbH, seed){
       const y = (hs(i, 3) * (vbH + 12) + drift * sp) % (vbH + 12);
       const rot = (CLOCK * 42 + i * 57) % 360, w = (2.2 + 1.6 * hs(i, 4)) * sc;
       s += `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot.toFixed(0)})"><ellipse rx="${w.toFixed(1)}" ry="${(w * 0.45).toFixed(1)}" fill="${cols[Math.floor(hs(i, 6) * cols.length)]}" opacity="0.82"/></g>`;
+    }
+  }
+  // a wind-blown flurry gust crossing in winter — fast, low-opacity, slanted flakes layered over the rest
+  if (flur > 0 && !RAINING && !LEAVESW){
+    const n = Math.round(vbW * vbH / 5200 * flur), slant = (WIND[0] * 4 + 3) * sc, drift = CLOCK * vbH * 0.5;
+    for (let i = 0; i < n; i++){
+      const sp = 0.9 + 0.7 * hs(i, 7);
+      let x = (hs(i, 8) * vbW + CLOCK * vbW * 0.09 * sp) % vbW;
+      const y = (hs(i, 9) * (vbH + 10) + drift * sp) % (vbH + 10);
+      const r = (0.6 + 1.1 * hs(i, 4)) * sc;
+      s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#f4f8fc" opacity="${(0.4 * flur * (0.5 + 0.5 * hs(i, 5))).toFixed(2)}"/>`;
+      s += `<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x - slant).toFixed(1)}" y2="${(y - slant * 0.4).toFixed(1)}" stroke="#eef5fb" stroke-width="${(0.5 * sc).toFixed(2)}" opacity="${(0.22 * flur).toFixed(2)}" stroke-linecap="round"/>`;
     }
   }
   return s;
@@ -3231,6 +3427,7 @@ function drawHouse(model){
   s += clipTo(clip, rawShadow);
   s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
   s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
+  if (SNOW_ON) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
 
   // Every upright — walls, porch, protrusions, hedges, shrubs, fences, walks, trees —
   // sorts by the far corner of its footprint (min x, min y, grade). Smaller depth draws first.
@@ -3274,6 +3471,7 @@ function drawHouse(model){
   for (const sp of shrubParts(model)) lot(sp);
   lot(mailboxPart(model, treeSpots));
   for (const t of treeSpots) lot(swayTree(treePart(t), t));   // gentle species sway about the base
+  for (const wp of winterParts(model)) parts.push(wp);        // winter drifts, piles, snowman + occasional events
   // chimney smoke in autumn/winter or at night (slow rising puffs); sorts above the roof via its height
   if (SMOKE && (SEASON === 'autumn' || SEASON === 'winter' || NIGHT)) parts.push({ ...smokePart(SMOKE), phase: 'roof' });
 
@@ -3347,6 +3545,11 @@ const MODELS = [], FRAMES = [], WRAPS = [];
 // (rise + fade) over ~1.2 s. ASM_START[i] = CLOCK when card i began assembling (null = fully built, the
 // default on load / headless). ASM/VBH are the state the current drawCard hands to drawHouse.
 const ASM_START = [], ASM_MS = 1.2;
+// winter props grow in after a reroll: PROP_START[i] = CLOCK at reroll; null = fully settled (load / headless
+// shots). WGROW (0..1) is 1 at load so shots read, and ramps 0->1 over PROP_MS after a reroll. Ambient events
+// (roof-slide, branch-clump, flurry) run off CLOCK regardless, so the page keeps moving once it settles.
+const PROP_START = [], PROP_MS = 24;
+let WGROW = 1;
 let ASM = null, VBH = 0;
 const PHASE_WIN = { found: [0, 0.3], walls: [0.2, 0.62], roof: [0.5, 0.84], lot: [0.72, 1] };
 const PHASE_RISE = { found: 0.02, walls: 0.055, roof: 0.07, lot: 0.04 };   // fraction of card height to rise from
@@ -3426,6 +3629,9 @@ function drawCard(i){
   VBH = F.vbH;                                               // reroll-assembly rise is a fraction of card height
   const as = ASM_START[i];
   ASM = (as != null && CLOCK - as < ASM_MS) ? { t: clamp01((CLOCK - as) / ASM_MS) } : null;
+  const ps = PROP_START[i];
+  if (ps != null && CLOCK - ps >= PROP_MS) PROP_START[i] = null;
+  WGROW = PROP_START[i] != null ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : 1;
   const body = drawHouse(model);
   // weather haze veil: a flat screen-space mist over the card (denser low), outside the wobble filter.
   let fogDefs = '', fogRect = '';
@@ -3472,9 +3678,9 @@ function boot(){
     const d = document.createElement('div'); d.className = 'house'; d.id = 'h' + i;
     d.innerHTML = `<div class="wrap"></div><div class="meta"><span class="style"></span><span class="seed"></span><button data-i="${i}">Reroll</button></div>`;
     grid.appendChild(d);
-    d.querySelector('button').onclick = () => { rerollOne(i); buildCard(i); ASM_START[i] = CLOCK; };   // assemble on the loop
+    d.querySelector('button').onclick = () => { rerollOne(i); buildCard(i); ASM_START[i] = CLOCK; PROP_START[i] = CLOCK; };   // assemble on the loop; winter props grow in
   }
-  document.getElementById('all').onclick = () => { rerollAll(); for (let n = 0; n < cardN; n++){ buildCard(n); ASM_START[n] = CLOCK + n * 0.03; } };   // slight cascade
+  document.getElementById('all').onclick = () => { rerollAll(); for (let n = 0; n < cardN; n++){ buildCard(n); ASM_START[n] = CLOCK + n * 0.03; PROP_START[n] = CLOCK + n * 0.03; } };   // slight cascade
   const timeEl = document.getElementById('time'), playEl = document.getElementById('play');
   // time-lapse play — the one new control. Plays the day through slowly; any touch of the slider stops it.
   const setPlay = on => { if (on && TIME >= 22.75) TIME = 5; PLAYING = on; playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on); };
