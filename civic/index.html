@@ -579,6 +579,15 @@ let PAGE_SEASON = 'summer', PAGE_WEATHER = 'clear';
 let SHADOW_WX = 1, WARM_WX = 1, HAZE_WX = 0;
 let CLOCK = 0;
 let PLAYING = false;                                 // time-lapse play state
+let PLAY_TIME0 = 5;                                  // slider hour when Play began; seasonal props build across the sweep
+function seasonGrow(settled, full){
+  if (!PLAYING) return settled;
+  return full * (0.12 + 0.88 * clamp01(WGROW));
+}
+function playGrow(){
+  const span = Math.max(6, 23 - PLAY_TIME0);
+  return clamp01((RTIME - PLAY_TIME0) / span);
+}
 function weatherPool(season){
   if (season === 'winter') return ['snow', 'snow', 'snow', 'snow', 'overcast', 'fog'];   // winter mostly reads snowy
   if (season === 'autumn') return ['leaves', 'leaves', 'overcast', 'fog', 'rain'];
@@ -890,7 +899,7 @@ function snowFace(c, ref){
     // icicles (item 4): hang ONLY from a near-horizontal drip edge — a true eave — never a steep gable rake.
     // Clustered + longer so they read at page size.
     if (Math.abs(eA[2] - eB[2]) < len * 0.3){
-      const ig = 0.6 + 0.5 * WGROW;
+      const ig = seasonGrow(0.6 + 0.5 * WGROW, 1.1);
       const nC = Math.max(2, Math.round(len / M(1.35)));
       for (let ci = 0; ci < nC; ci++){
         const base = (ci + 0.5) / nC + (jig(ci * 3) - 0.5) * 0.08;
@@ -2406,7 +2415,7 @@ const winHash = (cu, cv) => Math.abs(Math.sin(cu * 0.41 + cv * 0.83) * 43758.545
 // `gaps` (array of [u0,u1]) leaves clear breaks where a door/path meets the wall. dir = downwind direction.
 function snowBank(ax, line, u0, u1, dir, h, gaps){
   if (!SNOW_ON || u1 - u0 < M(0.4)) return '';
-  const grow = 0.5 + 0.5 * WGROW, hz = h * grow, depth = (M(0.5) + h * 0.95) * grow;
+  const grow = seasonGrow(0.5 + 0.5 * WGROW, 1), hz = h * grow, depth = (M(0.5) + h * 0.95) * grow;
   const n = Math.max(3, Math.round((u1 - u0) / M(0.68)));
   const mk = (uu, out, z) => ax === 'x' ? [line + out, uu, z] : [uu, line + out, z];
   const ref = mk((u0 + u1) / 2, -dir * M(2), GZ);
@@ -2431,7 +2440,7 @@ function snowBank(ax, line, u0, u1, dir, h, gaps){
 // a low plowed/shoveled berm running along an edge (two flank a walk/apron)
 function snowPile(ax, line, u0, u1, dir, h){
   if (!SNOW_ON || u1 - u0 < M(0.5)) return '';
-  const grow = 0.5 + 0.5 * WGROW, hz = h * grow, w = M(0.42) * grow;
+  const grow = seasonGrow(0.5 + 0.5 * WGROW, 1), hz = h * grow, w = M(0.42) * grow;
   const n = Math.max(2, Math.round((u1 - u0) / M(0.55)));
   const mk = (uu, out, z) => ax === 'x' ? [line + out, uu, z] : [uu, line + out, z];
   const ref = mk((u0 + u1) / 2, dir * M(2), GZ);
@@ -2488,6 +2497,7 @@ function snowAngelSvg(a){
   return s;
 }
 function eventPhase(seed, period, active){
+  if (PLAYING){ period = Math.max(5.2, period * 0.36); active = Math.min(active * 1.2, period * 0.45); }
   const off = ((seed >>> 0) % 1000) / 1000 * period, t = (CLOCK + off) % period;
   return t < active ? t / active : -1;
 }
@@ -2528,16 +2538,19 @@ function winterEvents(model){
   if (!SNOW_ON) return out;
   const slide = eventPhase((model.seed ^ 0x51ab) >>> 0, 15, 1.9);
   if (slide >= 0){ const bb = model.blocks[0], ey = bb.y0 + (bb.y1 - bb.y0) * (0.3 + 0.4 * (((model.seed >>> 7) % 100) / 100));
-    out.push({ at: [bb.x1, ey, GZ], svg: fallClump(bb.x1 + M(0.3), ey, bb.z1, slide, 1.2) }); }
+    const sc = PLAYING ? 1.55 : 1;
+    out.push({ at: [bb.x1, ey, GZ], svg: fallClump(bb.x1 + M(0.3), ey, bb.z1, slide, 1.2 * sc) });
+    if (PLAYING) out.push({ at: [bb.x1, ey, GZ], svg: fallClump(bb.x1 + M(0.08), ey + M(0.4), bb.z1 + M(0.35), Math.max(0, slide - 0.2), 0.85 * sc) }); }
   const ts = model.treeSpots || [];
   if (ts.length){ const clump = eventPhase((model.seed ^ 0xb77d) >>> 0, 17, 1.6);
     if (clump >= 0){ const t = ts[(model.seed >>> 3) % ts.length];
-      out.push({ at: [t.x, t.y, GZ], svg: fallClump(t.x + M(t.r) * 0.3, t.y, GZ + M(t.h * 0.6), clump, 0.9) }); } }
+      out.push({ at: [t.x, t.y, GZ], svg: fallClump(t.x + M(t.r) * 0.3, t.y, GZ + M(t.h * 0.6), clump, (PLAYING ? 1.4 : 1) * 0.9) }); } }
   return out;
 }
 function flurryAmt(seed){
-  const T = 22, off = ((seed >>> 0) % 997) / 997 * T, t = (CLOCK + off) % T, win = 3.2;
-  return t > win ? 0 : Math.sin(t / win * Math.PI);
+  const T = PLAYING ? 8 : 22, win = PLAYING ? 2.6 : 3.2, off = ((seed >>> 0) % 997) / 997 * T, t = (CLOCK + off) % T;
+  const a = t > win ? 0 : Math.sin(t / win * Math.PI);
+  return PLAYING ? Math.min(1, a * 1.2) : a;
 }
 
 /* ---------- autumn / spring / summer props (parallel to winter; civic analogues) ----------
@@ -2548,7 +2561,7 @@ function flurryAmt(seed){
 const LEAFCOLS = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
 function leafPilePart(p){
   if (CSEASON !== 'autumn') return null;
-  const g = 0.4 + 0.6 * ease(clamp01(WGROW)), R = p.r * g;
+  const g = seasonGrow(0.4 + 0.6 * ease(clamp01(WGROW)), 1), R = p.r * g;
   const rng = mulberry32((Math.round(p.x * 7 + p.y * 13) ^ 0x1eaf) >>> 0);
   let svg = fill(pd(on(PZ(GZ + 0.03), ellUV(p.x, p.y, R * 1.2, R * 0.82, 16))), '#7a5a2c', 'opacity="0.35"');
   for (let k = 0; k < 11; k++){ const a = rng() * Math.PI * 2, rr = R * (0.15 + 0.85 * rng());
@@ -2565,7 +2578,7 @@ function leafPilePart(p){
 }
 function pumpkinPart(p){
   if (CSEASON !== 'autumn') return null;
-  const g = 0.6 + 0.4 * ease(clamp01(WGROW)), R = p.r * g;
+  const g = seasonGrow(0.6 + 0.4 * ease(clamp01(WGROW)), 1), R = p.r * g;
   const c = P(p.x, p.y, GZ + R * 0.72), r = R * 0.92;
   let svg = `<ellipse cx="${f(c[0])}" cy="${f(c[1])}" rx="${f(r * 1.08)}" ry="${f(r * 0.86)}" fill="#d4772a" stroke="${INK}" stroke-width="1"/>`;
   for (const o of [-0.5, 0, 0.5]) svg += `<path d="M${f(c[0] + o * r)} ${f(c[1] - r * 0.78)} q ${f(o * r * 0.3)} ${f(r * 0.86)} 0 ${f(r * 1.56)}" fill="none" stroke="#b5591f" stroke-width="0.8" opacity="0.7"/>`;
@@ -2576,7 +2589,8 @@ function pumpkinPart(p){
 function blowingLeaves(model, clip){
   if (CSEASON !== 'autumn') return '';
   let s = '';
-  for (let i = 0; i < 8; i++){
+  const nLeaf = PLAYING ? 14 : 8;
+  for (let i = 0; i < nLeaf; i++){
     const hsh = (((model.seed ^ (i * 0x9e3779b1)) >>> 0) % 1000) / 1000, prog = (CLOCK * 0.045 + hsh) % 1;
     const x = -M(1) + prog * (model.lotD + M(2));
     const y = model.lotW * (0.12 + 0.72 * hsh) + Math.sin(CLOCK * 1.1 + i * 2) * M(0.7) + WIND[1] * (prog - 0.5) * M(4);
@@ -2749,7 +2763,7 @@ function drawCivic(model){
   s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
   s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
   if (SNOW_ON) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
-  s += blowingLeaves(model, clip);                   // autumn: leaves skittering across the lot
+  if (!PLAYING) s += blowingLeaves(model, clip);     // settled leaves sit under the building; play draws them in the dynamic layer
   s += springPuddles(model, clip);                   // spring: a few shallow puddles
 
   // ---- building geometry (ordered back-to-front), wrapped in the ink silhouette filter ----
@@ -2839,9 +2853,11 @@ function drawDynamicCivic(model){
   if (feat.chimney && (CSEASON === 'autumn' || CSEASON === 'winter' || NIGHTAMT > 0.5))
     mv.push(smokePart({ x: feat.chimney.x, y: feat.chimney.y, z: feat.chimney.top + M(0.4) + M(0.2) }));
   for (const e of winterEvents(model)) mv.push(e);
+  const clip = boardTop(0, 0, model.lotD, model.lotW, GZ, 6);
+  const leaves = PLAYING ? blowingLeaves(model, clip) : '';
   if (CSEASON === 'spring') for (const bd of model.birds){ const p = birdPart(bd); if (p) mv.push(p); }
   else if (CSEASON === 'summer') for (const sp of model.sprinklers){ const p = sprinklerPart(sp); if (p) mv.push(p); }
-  const s = byDepth(mv) + firefliesSvg(model);
+  const s = byDepth(mv) + leaves + firefliesSvg(model);
   return s ? inkScale(s) : '';
 }
 
@@ -2997,7 +3013,8 @@ function drawStat(i){
   ASM = (as != null && CLOCK - as < ASM_MS) ? { t: clamp((CLOCK - as) / ASM_MS, 0, 1) } : null;
   const ps = PROP_START[i];
   if (ps != null && CLOCK - ps >= PROP_MS) PROP_START[i] = null;
-  WGROW = PROP_START[i] != null ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : 1;
+  if (PLAYING && PROP_START[i] == null) WGROW = playGrow();
+  else WGROW = PROP_START[i] != null ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : 1;
   STATKEY[i] = isGrowing(i) ? '' : statKey(i);
   const art = inkScale(drawCivic(model));
   if (PLAYING){
@@ -3088,7 +3105,9 @@ function boot(){
   // time-lapse play — the one new control. Plays the day through slowly; any touch of the slider stops it.
   const setPlay = on => {
     if (on && TIMEH >= 22.75) TIMEH = 5;
-    PLAYING = on; playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on);
+    PLAYING = on;
+    if (on) PLAY_TIME0 = TIMEH;
+    playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on);
     syncTime();
     for (let i = 0; i < cardN; i++) STATKEY[i] = null;          // mark stale: fresh bitmap bake (start) / crisp layS rebuild (stop)
     if (on){

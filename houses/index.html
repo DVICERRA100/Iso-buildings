@@ -420,6 +420,7 @@ const FOOTPRINT = {
   prairie:    { w:[16, 22], d:[6.6, 8.4] },   // long and low
   shotgun:    { w:[3.8, 4.8], d:[13, 17] },   // one room wide, very deep
   foursquare: { w:[8.8, 11.2], d:[8.8, 11.2] },
+  cabin:      { w:[7.0, 9.2], d:[5.6, 7.4] },  // a one-room-deep log cabin, human scale
 };
 const YARD = { side: 3.5, front: 5.0, back: 3.5 };     // metres of lawn around the house
 // Lot proportion follows the style: deep narrow lots for shotgun and St. Louis, wide shallow
@@ -434,6 +435,7 @@ function yardFor(styleKey, pilings){
   if (styleKey === 'tudor') return { side: 3.8, front: 5.4, back: 4.4 };
   if (styleKey === 'queen') return { side: 3.8, front: 5.6, back: 3.8 };
   if (styleKey === 'foursquare') return { side: 3.6, front: 5.2, back: 3.6 };
+  if (styleKey === 'cabin') return { side: 4.8, front: 6.4, back: 4.4 };   // room for conifers, the woodpile and a split-rail fence
   return { side: YARD.side, front: pilings ? 7.6 : YARD.front, back: YARD.back };
 }
 
@@ -599,13 +601,28 @@ const STYLE_RULES = {
            ['#8d4a3c','#f0e8dc','#3e3a36','#2a2420','#f0e8dc','brick'],
            ['#8a8072','#f3efe6','#4a4038','#3a3028','#f3efe6','shingle'],
            ['#e0d6c4','#f7f3ea','#5c564e','#4a382e','#5c564e','stucco'] ] },
+  cabin: {
+    // round 12: a log cabin built from variation parts. NOT in STYLE_POOL — appending it must not
+    // reshuffle the style pick of any existing seed. Reached by the extra lot, or by ?style=cabin.
+    roofs:['gable'], pitch:[46, 54], floors:[1], footprints:['rect'],
+    windows:['double-hung'], winShapes:['grid'], chimney:['stone'], porch:['shed','gable'],
+    porchPosts:['log'], porchExtent:['full'], dormers:[0, 1], shutters:false, symmetric:true, doorCentered:true,
+    garage:['none'], eave:'medium', long:false, wainscot:['none'], shingleGable:false,
+    doors:[D_PLANK(null), D_PANELED(4, false, false)], arch:null, hood:false, group:false, roofKind:'cedar',
+    halfTimber:false, cupola:false, vents:false, pilings:false, turret:false, court:false, frontGable:false, fullWing:false,
+    pals:[ ['#8d5a34','#efe6d4','#6a5344','#4a3024','#efe6d4','log'],
+           ['#a06b3e','#f3ead8','#5c4638','#3e2a22','#f3ead8','log'],
+           ['#7a4e30','#efe4d2','#4a3c32','#5c3828','#efe4d2','log'] ] },
 };
 const STYLE_LABEL = {
   modern:'modern', cape:'cape', craftsman:'craftsman', colonial:'colonial', ranch:'ranch',
   stl:'st. louis', coastal:'coastal', tudor:'tudor', spanish:'spanish', queen:'queen anne',
-  prairie:'prairie', shotgun:'shotgun', foursquare:'foursquare',
+  prairie:'prairie', shotgun:'shotgun', foursquare:'foursquare', cabin:'log cabin',
 };
-const STYLE_KEYS = Object.keys(STYLE_RULES);
+// STYLE_POOL is the historical 13-style pick. Cabin is appended on STYLE_RULES but excluded here so
+// floor(r() * n) for every existing seed stays on the same style. Cabin is opt-in (extra lot / ?style=).
+const STYLE_POOL = ['modern','cape','craftsman','colonial','ranch','stl','coastal','tudor','spanish','queen','prairie','shotgun','foursquare'];
+const STYLE_KEYS = STYLE_POOL.slice();
 const EAVE_OVER = { shallow: M(0.35), medium: M(0.45), deep: M(0.7), wide: M(1.28) };   // prairie eaves are at least 1.2 m
 let FORCE_STYLE = null;                                        // set by ?style=
 
@@ -618,9 +635,11 @@ function pickOpt(r, list, p){
 }
 
 /* ---------- build a house model from a seed (strictly within its style's rules) ---------- */
-function buildHouse(seed){
+function buildHouse(seed, lotI){
   const r = mulberry32(seed >>> 0);
-  let styleKey = rPick(r, STYLE_KEYS);
+  let styleKey = rPick(r, STYLE_POOL);
+  const lotForce = (lotI != null && FORCE_LOT[lotI]) || null;
+  if (lotForce && STYLE_RULES[lotForce]) styleKey = lotForce;             // the extra log-cabin lot
   if (FORCE_STYLE && STYLE_RULES[FORCE_STYLE]) styleKey = FORCE_STYLE;   // ?style= forces it
   const R = STYLE_RULES[styleKey];
   const palHex = rPick(r, R.pals);
@@ -817,14 +836,14 @@ function buildHouse(seed){
   if (rChance(r, .55)) addons.push('house-number');
   if (!shutters && (styleKey === 'cape' || styleKey === 'craftsman' || styleKey === 'ranch') && rChance(r, .4)) addons.push('window-box');
   if (shutters) addons.push('shutters');
-  const FENCE_KIND = { cape:'picket', colonial:'picket', stl:'iron', queen:'iron', spanish:'stucco', craftsman:'rail', ranch:'none', coastal:'dune', tudor:'picket', shotgun:'picket', foursquare:'picket', prairie:'none', modern:'none' };
+  const FENCE_KIND = { cape:'picket', colonial:'picket', stl:'iron', queen:'iron', spanish:'stucco', craftsman:'rail', ranch:'none', coastal:'dune', tudor:'picket', shotgun:'picket', foursquare:'picket', prairie:'none', modern:'none', cabin:'splitrail' };
   let fenceKind = FENCE_KIND[styleKey] || 'none';
   if (fenceKind === 'rail' && rChance(r, 0.45)) fenceKind = 'none';
   if (fenceKind === 'picket' && styleKey !== 'cape' && styleKey !== 'colonial' && styleKey !== 'shotgun' && rChance(r, 0.35)) fenceKind = 'none';
   const fence = fenceKind !== 'none' && fenceKind !== 'stucco';
-  const hedge = (styleKey === 'coastal' || styleKey === 'spanish') ? false : rChance(r, .5);
+  const hedge = (styleKey === 'coastal' || styleKey === 'spanish' || styleKey === 'cabin') ? false : rChance(r, .5);
   if (fence) addons.push('fence'); if (hedge) addons.push('hedge');
-  const bayOK = !R.turret && styleKey !== 'modern' && styleKey !== 'prairie' && styleKey !== 'shotgun' && styleKey !== 'stl' && porchExtent !== 'wrap' && porchExtent !== 'full';
+  const bayOK = !R.turret && styleKey !== 'modern' && styleKey !== 'prairie' && styleKey !== 'shotgun' && styleKey !== 'stl' && styleKey !== 'cabin' && porchExtent !== 'wrap' && porchExtent !== 'full';
   const bay = bayOK && rChance(r, .38);
   if (bay) addons.push('bay-window');
   const oriel = (styleKey === 'queen' || styleKey === 'tudor') && floors >= 2 && rChance(r, styleKey === 'queen' ? 0.7 : 0.45);
@@ -847,13 +866,13 @@ function buildHouse(seed){
   // exterior chimney on the visible side for styles whose chimney is part of the wall, not a roof pipe
   let chimneyExt = null, chimneyRoof = chimneyKind !== 'none';
   if (chimneyKind === 'brick' || chimneyKind === 'stone' || chimneyKind === 'stucco'){
-    const exterior = styleKey === 'tudor';
+    const exterior = styleKey === 'tudor' || styleKey === 'cabin';
     if (exterior){
       chimneyRoof = false;
-      const along = M(1.7);
-      const out = M(1.15);
+      const along = styleKey === 'cabin' ? M(1.05) : M(1.7);   // a cabin flue is stout, not a Tudor shoulder
+      const out = styleKey === 'cabin' ? M(0.78) : M(1.15);
       const bite = M(0.22);
-      const cx0 = x0 + (x1 - x0) * (styleKey === 'shotgun' ? 0.58 : 0.38);
+      const cx0 = x0 + (x1 - x0) * (styleKey === 'cabin' ? 0.22 : styleKey === 'shotgun' ? 0.58 : 0.38);
       chimneyExt = { x0: cx0, x1: Math.min(x1 - M(0.4), cx0 + along), y0: y1 - bite, y1: y1 - bite + out, z0: pilings ? zBase : GZ, mat: chimneyKind === 'stucco' ? 'stucco' : chimneyKind };
     }
   }
@@ -869,7 +888,7 @@ function buildHouse(seed){
     lotW, lotD, maxZ, pilings, liftM, yardFront, tuckBay, dblGar, turret, cupola, roofVents,
     chimneyExt, chimneyRoof, court: !!R.court, patternGable: !!R.patternGable, roofKind: R.roofKind || 'asphalt', fenceKind,
     cornice: !!R.cornice || mainRoof === 'mansard' || (styleKey === 'stl' && mainRoof === 'flat'),
-    trees: styleKey === 'coastal' ? rInt(r, 3, 5) : styleKey === 'spanish' ? rInt(r, 2, 3) : rInt(r, 1, 3),
+    trees: styleKey === 'cabin' ? rInt(r, 2, 4) : styleKey === 'coastal' ? rInt(r, 3, 5) : styleKey === 'spanish' ? rInt(r, 2, 3) : rInt(r, 1, 3),
     drivewaySide: (garageKind !== 'none') ? 'left' : rPick(r, ['left', 'right']),
     mainBox,
     r2: mulberry32((seed >>> 0) ^ 0x9e3779b9),
@@ -984,7 +1003,9 @@ function planWindows(model, r){
   model.windowsUsed = [...new Set(list.map(w => w.type))];   // the window TYPES actually drawn (⊆ R.windows)
   // ---- mechanical clutter by chance ----
   const clutter = [];
-  for (const c of CLUTTER_ALL){ const p = c === 'satellite-dish' ? 0.18 : c === 'gable-vent' ? 0.5 : 0.45; if (rChance(r, p)) clutter.push(c); }
+  if (model.styleKey !== 'cabin'){
+    for (const c of CLUTTER_ALL){ const p = c === 'satellite-dish' ? 0.18 : c === 'gable-vent' ? 0.5 : 0.45; if (rChance(r, p)) clutter.push(c); }
+  }
   model.clutter = clutter;
   applyWindowConvention(model);
 }
@@ -1030,6 +1051,8 @@ function applyWindowConvention(model){
       w.type = 'double-hung'; w.muntins = '1/1'; setWH(w, 0.85, 1.35, 0.85); w.hood = true;
     } else if (key === 'shotgun'){
       w.type = 'double-hung'; w.muntins = '2/2'; setWH(w, 0.58, 1.5, 0.6); w.hood = true;
+    } else if (key === 'cabin'){
+      w.type = 'double-hung'; w.muntins = '6/6'; setWH(w, 0.68, 1.05, 1.0);   // small, high, no hood — the log courses are the trim
     } else if (key === 'prairie'){
       w.type = 'double-hung'; w.muntins = '1/1'; setWH(w, 0.9, 1.15, 0.85);
     }
@@ -1186,6 +1209,18 @@ let PAGE_SEASON = 'summer', PAGE_WEATHER = 'clear';
 let SHADOW_WX = 1, WARM_WX = 1, HAZE_WX = 0;         // weather multipliers, set by computeAtmo()
 let CLOCK = 0;                                        // animation seconds; all motion derives from this + seed
 let PLAYING = false;                                 // time-lapse play state
+let PLAY_TIME0 = 5;                                  // slider hour when Play began; seasonal props build from here to dusk
+// During play, a prop that is `full` when settled scales across the whole sweep (0.12·full → full) so drifts,
+// piles, icicles, leaves and pumpkins visibly accumulate. A still frame (PLAYING false) returns `settled`
+// unchanged, which is the historical WGROW curve.
+function seasonGrow(settled, full){
+  if (!PLAYING) return settled;
+  return full * (0.12 + 0.88 * clamp01(WGROW));
+}
+function playGrow(){
+  const span = Math.max(6, 23 - PLAY_TIME0);
+  return clamp01((RTIME - PLAY_TIME0) / span);
+}
 // weather belongs to the season: winter snow/overcast/clear/fog; autumn leaves/overcast/fog/rain;
 // spring rain/clear/overcast; summer mostly clear, rain rarely.
 function weatherPool(season){
@@ -1361,6 +1396,11 @@ const STYLE_TREES = {
   shotgun: [
     { kind:'deciduous', h:[3, 5], r:[1.0, 1.5], col:['#5c8a3c', '#6a9444'] },
   ],
+  cabin: [     // conifers only — spruce and fir sized under the 1.2× eave cap
+    { kind:'conifer', h:[5, 9], r:[1.3, 2.0], col:['#2c5634', '#3a6842'], conifer: true },
+    { kind:'conifer', h:[7, 12], r:[1.5, 2.2], col:['#345e3c', '#44724a'], conifer: true },
+    { kind:'conifer', h:[4, 6.5], r:[1.05, 1.6], col:['#3d6644', '#4e7850'], conifer: true },
+  ],
   stl: [
     { kind:'deciduous', h:[3.5, 5.5], r:[1.1, 1.6], col:['#4e7c38', '#6a9444'] },
   ],
@@ -1369,7 +1409,7 @@ function layoutSite(model){
   const b = model.blocks[0], door = model.doorU;
   const porch = model.porchKind !== 'none';
   const extent = model.porchExtent || 'partial';
-  model.porchProj = !porch ? 0 : extent === 'stoop' ? M(1.0) : model.styleKey === 'prairie' ? M(2.35) : (model.styleKey === 'craftsman' || model.styleKey === 'coastal' || model.styleKey === 'foursquare' || model.styleKey === 'shotgun') ? M(2.1) : model.styleKey === 'modern' ? M(1.35) : M(1.7);
+  model.porchProj = !porch ? 0 : extent === 'stoop' ? M(1.0) : model.styleKey === 'cabin' ? M(2.55) : model.styleKey === 'prairie' ? M(2.35) : (model.styleKey === 'craftsman' || model.styleKey === 'coastal' || model.styleKey === 'foursquare' || model.styleKey === 'shotgun') ? M(2.1) : model.styleKey === 'modern' ? M(1.35) : M(1.7);
   const deckZ = b.z0 + M(model.foundationM);
   const outer = porch ? b.x1 + model.porchProj : b.x1;
   const rise = Math.max(M(0.28), deckZ - GZ);
@@ -1556,6 +1596,16 @@ function layoutSite(model){
       { x: (xBack + xFront) / 2, y: y1 - M(0.7), kind: 'agave' },
     ];
   } else { model.courtGeo = null; model.courtPlants = []; }
+  // log cabin: a woodpile in the front yard, off the walk and clear of the porch. Fixed from the plan
+  // (no extra rng) so it cannot shuffle anything else on the lot.
+  model.woodpile = null;
+  if (model.styleKey === 'cabin'){
+    // front yard, on the visible (+y) side of the walk, clear of the porch and the side chimney
+    const px = Math.min(model.lotD - M(1.2), outer + M(1.05));
+    const y0 = Math.min(model.lotW - M(1.7), Math.max(M(0.4), model.walk.y1 + M(0.55)));
+    const y1 = Math.min(model.lotW - M(0.35), y0 + M(1.25));
+    if (y1 - y0 > M(0.7)) model.woodpile = { x: px, y0, y1 };
+  }
   // ---- winter props (placed here, deterministic from the seed; DRAWN only when snow lies). Placing
   // them in the model keeps them stable across the season toggle and never disturbs the summer
   // composition (dedicated rng, existing tree/hedge/walk placement untouched). All lot rules reused. ----
@@ -1727,7 +1777,7 @@ function drawCornice(b, model){
 }
 // fallen snow on one roof slope: a snow blanket shaded by the slope normal, a wavy lip at the eave,
 // and short icicles hanging below. Only on visible, not-too-steep slopes. Follows the roof plane.
-function snowFace(c, ref){
+function snowFace(c, ref, heavy){
   if (!SNOW_ON || !c || c.length < 3) return '';
   let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
   if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
@@ -1747,7 +1797,7 @@ function snowFace(c, ref){
     // icicles (item 4): hang ONLY from a near-horizontal drip edge — a true eave where meltwater runs off — never
     // from a gable rake (a steep lowest edge). Draw them in clusters, longer, so they read at page size.
     if (Math.abs(eA[2] - eB[2]) < len * 0.3){
-      const ig = 0.6 + 0.5 * WGROW;                          // icicles lengthen as the freeze sets in
+      const ig = seasonGrow(0.6 + 0.5 * WGROW, 1.1);         // icicles lengthen as the freeze sets in (play builds them from short to full)
       const nC = Math.max(2, Math.round(len / M(1.35)));      // cluster anchors along the eave
       for (let ci = 0; ci < nC; ci++){
         const base = (ci + 0.5) / nC + (jig(ci * 3) - 0.5) * 0.08;
@@ -1765,6 +1815,16 @@ function snowFace(c, ref){
         }
       }
     }
+  }
+  // heavy blanket (log cabin in winter): a second sheet lifted along the slope normal, plus a thick
+  // eave edge, so the snow reads as a load and not a tint. Other styles never pass heavy.
+  if (heavy){
+    const lift = M(0.52) * (0.4 + 0.6 * clamp01(WGROW));
+    const up = c.map(p => [p[0] + n[0] * lift, p[1] + n[1] * lift, p[2] + n[2] * lift]);
+    s += fill(pd(up), tone(n, SNOWMAT));
+    const ord = c.map((p, i) => i).sort((i, j) => c[i][2] - c[j][2]);
+    const i0 = ord[0], i1 = ord[1];
+    s += poly3([c[i0], c[i1], up[i1], up[i0]], SNOWMAT, 0.4, ref);
   }
   return s;
 }
@@ -1906,7 +1966,7 @@ function roofOf(b, model){
     const c = applyCuts(p, cuts);
     if (c.length < 3) return '';
     const base = poly3(c, mat, w, ref);
-    return base ? base + valleyStrips(c, cuts) + snowFace(c, ref) : '';   // fallen snow follows each visible slope
+    return base ? base + valleyStrips(c, cuts) + snowFace(c, ref, model.styleKey === 'cabin' && !!b.main) : '';   // fallen snow follows each visible slope; cabin mains carry a heavy blanket
   };
   const endInside = (axis, val) => (model.blocks || []).some(o => {
     if (o === b) return false;
@@ -2044,7 +2104,7 @@ function roofOf(b, model){
     const xmW = (b.x0 + b.x1) / 2;
     if (!endInside('y', b.y1)) s += poly3([[b.x0, b.y1, z],[b.x1, b.y1, z],[xmW, b.y1, zp]], CUR.wall, 1.1, ref);
     if (!endInside('y', b.y0)) s += poly3([[b.x0, b.y0, z],[b.x1, b.y0, z],[xmW, b.y0, zp]], CUR.wall, 1.1, ref);
-    if (!endInside('y', b.y1)){ s += gableShingles(PY(b.y1), [0, 1, 0], b.x0, b.x1, xmW, zp); s += gableTimber(PY(b.y1), b.x0, b.x1, xmW, zp); s += gableEnd(PY(b.y1), b.x1, b.x0, xmW); }
+    if (!endInside('y', b.y1)){ s += gableShingles(PY(b.y1), [0, 1, 0], b.x0, b.x1, xmW, zp); s += gableTimber(PY(b.y1), b.x0, b.x1, xmW, zp); s += gableEnd(PY(b.y1), b.x1, b.x0, xmW); if (model.styleKey === 'cabin') s += gableLogCourses(b, b.y1, z, zp, xmW); }
     s += fascia([x1, y0, z],[x1, y1, z]);                                                   // front eave fascia
     s += dripEdge([x1, y0, z],[x1, y1, z]);                                                 // metal drip at front eave
     s += eaveShadow(PX(b.x1), b.y0, b.y1);                                                  // eave shadow on front wall
@@ -2314,6 +2374,7 @@ function bandsOf(b, model, planeF, planeL, nF, nL, useBrick){
   // water-table ledge where the wider foundation steps in to meet the wall (sits above grade)
   if (facing(nF)) s += fill(pd(on(planeF, rectUV(b.y0, b.z0 + found, b.y1, b.z0 + found + M(0.05)))), '#ffffff', 'opacity=".16"') + ink(pd(on(planeF, [[b.y0, b.z0 + found],[b.y1, b.z0 + found]]), false), .7);
   if (facing(nL)) s += fill(pd(on(planeL, rectUV(b.x0, b.z0 + found, b.x1, b.z0 + found + M(0.05)))), '#ffffff', 'opacity=".16"') + ink(pd(on(planeL, [[b.x0, b.z0 + found],[b.x1, b.z0 + found]]), false), .7);
+  if (model.wallKind === 'log') return s;                 // log courses replace corner boards, frieze and downspouts
   // basement window wells on older styles: a small sunk window in the foundation + a metal well apron at grade
   if ((model.styleKey === 'colonial' || model.styleKey === 'cape') && b === model.mainBox && facing(nF)){
     for (const u of [b.y0 + (b.y1 - b.y0) * .32, b.y1 - (b.y1 - b.y0) * .32]){
@@ -2357,23 +2418,101 @@ function clutterOf(b, model, planeF, planeL, nF, nL){
   if (cl.includes('satellite-dish')) s += `<g opacity=".9">` + fill(pd(on(PZ(b.z1 + M(0.3)), ellUV(b.x1 - M(0.4), b.y0 + M(0.5), M(0.35), M(0.22), 12))), '#dadada') + ink(pd(on(PZ(b.z1 + M(0.3)), ellUV(b.x1 - M(0.4), b.y0 + M(0.5), M(0.35), M(0.22), 12))), .6) + `</g>`;
   return s;
 }
+/* ---------- log cabin walls: stacked courses, notched overlapping corners ----------
+   Each course is a rod (a real log, ~23 cm). Even courses run long on the front and stick past the
+   side corners; odd courses run long on the side and stick past the front corners — the saddle-notch
+   overlap. Logs are gapped around doors and windows. The wall box behind them is the chinking. */
+const LOG_TONES = ['#8a5b34', '#9a6840', '#704828', '#a07048', '#65402c', '#86603a'];
+function logMat(i){ return matN(LOG_TONES[((i % LOG_TONES.length) + LOG_TONES.length) % LOG_TONES.length], 0.55); }
+function wallOpenings(model, bi, face){
+  const b = model.blocks[bi], ops = [], floorH = b.floorH || model.floorH;
+  for (const w of model.winList || []){
+    if (w.bi !== bi || w.face !== face) continue;
+    const zf = b.z0 + w.floor * floorH, hw = M(w.wM) / 2 + M(0.12);
+    ops.push({ u0: w.u - hw, u1: w.u + hw, z0: zf + M(w.sillM) - M(0.1), z1: zf + M((w.headM || w.sillM + w.hM)) + M(0.12) });
+  }
+  if (bi === 0 && face === 'front'){
+    const dz = b.z0 + M(model.foundationM);
+    ops.push({ u0: model.doorU - M(0.66), u1: model.doorU + M(0.66), z0: dz - M(0.04), z1: dz + M(DOOR_H) + M(0.18) });
+  }
+  return ops;
+}
+function cutSpans(u0, u1, z, r, ops){
+  let spans = [[u0, u1]];
+  for (const op of ops){
+    if (z + r < op.z0 || z - r > op.z1) continue;
+    const next = [];
+    for (const [a, c] of spans){
+      if (c <= op.u0 + M(0.02) || a >= op.u1 - M(0.02)) next.push([a, c]);
+      else {
+        if (a < op.u0 - M(0.02)) next.push([a, Math.min(c, op.u0)]);
+        if (c > op.u1 + M(0.02)) next.push([Math.max(a, op.u1), c]);
+      }
+    }
+    spans = next;
+  }
+  return spans.filter(([a, c]) => c - a > M(0.22));
+}
+function drawLogs(b, model, bi){
+  const r = M(0.135), step = r * 2.28, notch = M(0.42);   // ~27 cm logs, a visible chink, ends projecting ~0.4 m past the corner
+  const zLo = b.z0 + M(model.foundationM) + r, zHi = b.z1 - r * 0.35;
+  const frontOps = wallOpenings(model, bi, 'front'), sideOps = wallOpenings(model, bi, 'side');
+  let s = '', i = 0;
+  for (let z = zLo; z <= zHi + 0.01; z += step, i++){
+    const mat = logMat(i + bi * 3);
+    const longFront = (i % 2 === 0);
+    const y0 = b.y0 - (longFront ? notch : M(0.02)), y1 = b.y1 + (longFront ? notch : M(0.02));
+    const xC = b.x1 - r * 0.2;
+    for (const [a, c] of cutSpans(y0, y1, z, r, frontOps)) s += rod([xC, a, z], [xC, c, z], r, mat, tone, 0.5, r, 8);
+    const x0 = b.x0 - (longFront ? M(0.02) : notch), x1 = b.x1 + (longFront ? M(0.02) : notch);
+    const yC = b.y1 - r * 0.2;
+    for (const [a, c] of cutSpans(x0, x1, z, r, sideOps)) s += rod([a, yC, z], [c, yC, z], r, mat, tone, 0.5, r, 8);
+  }
+  return s;
+}
+// horizontal log courses filling the visible gable triangle, shortening toward the peak
+function gableLogCourses(b, yFace, zEave, zPeak, xMid){
+  const r = M(0.105);
+  let s = '', i = 0;
+  for (let z = zEave + r * 1.15; z < zPeak - r; z += r * 2.02, i++){
+    const f = (z - zEave) / Math.max(0.01, zPeak - zEave);
+    const half = (b.x1 - b.x0) / 2 * (1 - f) - M(0.08);
+    if (half < M(0.22)) break;
+    s += rod([xMid - half, yFace - r * 0.15, z], [xMid + half, yFace - r * 0.15, z], r, logMat(i + 4), tone, 0.48, r, 8);
+  }
+  return s;
+}
+function woodpilePart(p){
+  if (!p) return null;
+  const diam = M(0.14), courses = 5;
+  let svg = '';
+  for (let i = 0; i < courses; i++){
+    const z = GZ + diam * (i + 0.5), inset = (i % 2) * M(0.05);
+    const mat = logMat(i + 1);
+    svg += rod([p.x, p.y0 + inset, z], [p.x, p.y1 - inset, z], diam * 0.5, mat, tone, 0.45, diam * 0.5, 7);
+    svg += rod([p.x - M(0.16), p.y0 + inset + M(0.04), z], [p.x - M(0.16), p.y1 - inset - M(0.04), z], diam * 0.46, mat, tone, 0.4, diam * 0.46, 7);
+  }
+  return { at: [p.x - M(0.4), p.y0, GZ], svg };
+}
 /* ---------- one massing block: walls + bands + texture + plan windows + roof ---------- */
 function drawBlock(b, model, bi, opt){
   let s = '';
   const planeF = PX(b.x1 + .01), planeL = PY(b.y1 + .01);
   const nF = [1, 0, 0], nL = [0, 1, 0];
   const accMat = matN(model.pal.accent, .5), floorH = b.floorH || model.floorH;
-  const skin = model.wallKind === 'brick' ? 'brick' : model.wallKind === 'stone' ? 'stone' : model.wallKind === 'shingle' ? 'shingle' : model.wallKind === 'stucco' ? 'stucco' : 'lap';
-  const useBrick = skin === 'brick' || skin === 'stone' || skin === 'stucco';
+  const logWall = model.wallKind === 'log';
+  const skin = logWall ? 'log' : model.wallKind === 'brick' ? 'brick' : model.wallKind === 'stone' ? 'stone' : model.wallKind === 'shingle' ? 'shingle' : model.wallKind === 'stucco' ? 'stucco' : 'lap';
+  const useBrick = skin === 'brick' || skin === 'stone' || skin === 'stucco' || logWall;
   if (model.pilings && !b.detached && !b.isGarage && b.z0 > GZ + M(0.25)) s += drawPilings(model, b);
-  // walls
-  s += box(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, CUR.wall, tone, 1.2);
+  // walls — a log cabin's box is the dark chinking; the courses sit on it
+  s += box(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, logWall ? matN('#5a4332', 0.75) : CUR.wall, tone, 1.2);
+  if (logWall) s += drawLogs(b, model, bi);
   // texture + cool tint on shade faces (a cool cast); sun-bleaching on the LIT face (seeded wear)
   const bleach = !NIGHT ? (0.035 + 0.075 * model.wear).toFixed(3) : 0;
-  if (facing(nF)){ s += sidingOn(planeF, b.y0 + 1, b.z0 + 1, b.y1 - 1, b.z1 - 1, skin);
+  if (facing(nF) && !logWall){ s += sidingOn(planeF, b.y0 + 1, b.z0 + 1, b.y1 - 1, b.z1 - 1, skin);
     if (tone(nF, CUR.wall) !== CUR.wall.l) s += fill(pd(on(planeF, rectUV(b.y0, b.z0, b.y1, b.z1))), '#3a5e8c', 'opacity=".07"');
     else if (!NIGHT) s += fill(pd(on(planeF, rectUV(b.y0, b.z0, b.y1, b.z1))), '#fff4e2', `opacity="${bleach}"`); }
-  if (facing(nL)){ s += sidingOn(planeL, b.x0 + 1, b.z0 + 1, b.x1 - 1, b.z1 - 1, skin);
+  if (facing(nL) && !logWall){ s += sidingOn(planeL, b.x0 + 1, b.z0 + 1, b.x1 - 1, b.z1 - 1, skin);
     if (tone(nL, CUR.wall) !== CUR.wall.l) s += fill(pd(on(planeL, rectUV(b.x0, b.z0, b.x1, b.z1))), '#3a5e8c', 'opacity=".07"');
     else if (!NIGHT) s += fill(pd(on(planeL, rectUV(b.x0, b.z0, b.x1, b.z1))), '#fff4e2', `opacity="${bleach}"`); }
   // mixed material: stone/brick wainscot on the ground floor (water-table cap on top)
@@ -2543,6 +2682,9 @@ function columnAt(x, y, z0, z1, kind, postMat, stoneMat){
     return box(x - M(0.2), y - M(0.2), z0, x + M(0.2), y + M(0.2), pierH, stoneMat, tone, 0.7)
       + rod([x, y, pierH], [x, y, z1], M(0.14), postMat, tone, 0.7, M(0.07));
   }
+  if (kind === 'log'){
+    return rod([x, y, z0], [x, y, z1], M(0.10), postMat, tone, 0.7, M(0.10), 8);
+  }
   if (kind === 'tuscan'){
     const pl = M(0.16);
     let s = box(x - pl, y - pl, z0, x + pl, y + pl, z0 + M(0.1), stoneMat, tone, 0.55);
@@ -2567,7 +2709,7 @@ function drawPorch(model){
   beamZ = Math.min(beamZ, underEave);
   beamZ = Math.max(beamZ, deck + M(2.15));
   const refP = [(px0 + px1) / 2, pcy, deck];
-  const deckMat = matN(model.wallKind === 'brick' || model.styleKey === 'spanish' ? '#cfc4b0' : '#cdbfa6', .5);
+  const deckMat = matN(model.styleKey === 'cabin' ? '#b08960' : model.wallKind === 'brick' || model.styleKey === 'spanish' ? '#cfc4b0' : '#cdbfa6', .5);
   let s = '';
   if (model.pilings){
     s += box(px0, py0, deck - M(0.16), px1, py1, deck, deckMat, tone, 0.9);
@@ -2587,7 +2729,7 @@ function drawPorch(model){
     }
     return s;
   }
-  const postMat = matN(model.pal.trim, .4), stoneMat = matN(model.styleKey === 'craftsman' ? '#8d4034' : '#9a8f7c', .5);
+  const postMat = matN(model.styleKey === 'cabin' ? '#6e4a2e' : model.pal.trim, .4), stoneMat = matN(model.styleKey === 'craftsman' ? '#8d4034' : '#9a8f7c', .5);
   const kind = model.porchKind === 'arcade' ? 'arcade' : model.styleKey === 'foursquare' ? 'heavy' : (model.porchPosts || 'square');
   const oy0 = py0, oy1 = py1, ox1 = px1;
   const pxp = ox1 - M(0.16);
@@ -2609,7 +2751,12 @@ function drawPorch(model){
   if (gap0 > py0 + M(0.25)) spans.push([py0 + M(0.08), gap0]);
   if (py1 - M(0.08) > gap1 + M(0.15)) spans.push([gap1, py1 - M(0.08)]);
   const balGap = model.styleKey === 'queen' ? M(0.14) : M(0.28);
-  for (const [a, bq] of spans){
+  if (model.styleKey === 'cabin'){
+    for (const [a, bq] of spans){
+      s += rod([pxp, a, railZ], [pxp, bq, railZ], M(0.045), postMat, tone, 0.5, M(0.045), 7);
+      s += rod([pxp, a, deck + M(0.16)], [pxp, bq, deck + M(0.16)], M(0.035), postMat, tone, 0.45, M(0.035), 7);
+    }
+  } else for (const [a, bq] of spans){
     s += rod([pxp, a, railZ], [pxp, bq, railZ], M(0.028), railM, tone, 0.5);
     const nb = Math.max(2, Math.round((bq - a) / balGap));
     for (let i = 0; i <= nb; i++){ const y = a + (bq - a) * i / nb; s += rod([pxp, y, deck + M(0.1)], [pxp, y, railZ], M(0.012), railM, tone, 0.35); }
@@ -2622,10 +2769,15 @@ function drawPorch(model){
     s += poly3([[px0, oy0, zSide],[ox1, oy0, zSide],[ox1, pcy, zPeak],[px0, pcy, zPeak]], CUR.roof, 0.85, refP);
     s += poly3([[px0, oy1, zSide],[ox1, oy1, zSide],[ox1, pcy, zPeak],[px0, pcy, zPeak]], CUR.roof, 0.85, refP);
     s += poly3([[ox1, oy0, zSide],[ox1, oy1, zSide],[ox1, pcy, zPeak]], CUR.roof, 0.7, refP);
+    if (model.styleKey === 'cabin'){
+      s += snowFace([[px0, oy0, zSide],[ox1, oy0, zSide],[ox1, pcy, zPeak],[px0, pcy, zPeak]], refP, true);
+      s += snowFace([[px0, oy1, zSide],[ox1, oy1, zSide],[ox1, pcy, zPeak],[px0, pcy, zPeak]], refP, true);
+    }
   } else {
     const zW = zMeet, zF = zW - M(0.12);
     s += poly3([[px0, oy0, zW],[px0, oy1, zW],[ox1, oy1, zF],[ox1, oy0, zF]], CUR.roof, 0.9, refP);
     s += poly3([[ox1, oy0, zF],[ox1, oy1, zF],[ox1, oy1, zF - M(0.06)],[ox1, oy0, zF - M(0.06)]], matOf(mix(CUR.roof.d, '#000000', .12)), 0.5, refP);
+    if (model.styleKey === 'cabin') s += snowFace([[px0, oy0, zW],[px0, oy1, zW],[ox1, oy1, zF],[ox1, oy0, zF]], refP, true);
   }
   if (model.styleKey === 'queen' || model.styleKey === 'shotgun' || model.styleKey === 'craftsman'){
     for (let i = 0; i < ys.length; i++){
@@ -2915,7 +3067,7 @@ function dormerParts(model){
     let svg = poly3([[xF, yL, zF],[xF, yR, zF],[xF, yR, top],[xF, yL, top]], CUR.wall, 0.9, refL);
     svg += poly3([[xF, yL, zF],[xB, yL, zB],[xF, yL, top]], CUR.wall, 0.75, refL);
     svg += poly3([[xF, yR, zF],[xB, yR, zB],[xF, yR, top]], CUR.wall, 0.75, refL);
-    const pitched = model.styleKey === 'cape' || model.styleKey === 'coastal' || model.styleKey === 'craftsman';
+    const pitched = model.styleKey === 'cape' || model.styleKey === 'coastal' || model.styleKey === 'craftsman' || model.styleKey === 'cabin';
     if (model.styleKey === 'foursquare'){
       const pk = Math.min(top + M(0.42), zR - M(0.12));
       const mx = (xF + xB) / 2;
@@ -3059,21 +3211,27 @@ function fenceParts(model){
   if (!model.fence) return parts;
   const kind = model.fenceKind || 'picket';
   const fz = GZ;
-  const ft = GZ + M(kind === 'dune' ? 0.7 : kind === 'rail' ? 0.85 : kind === 'iron' ? 0.95 : 1.0);
-  const postM = matN(kind === 'iron' ? '#3a3e42' : kind === 'dune' ? '#cbb892' : kind === 'rail' ? '#8d6a42' : '#e9e3d2', .5);
+  const ft = GZ + M(kind === 'dune' ? 0.7 : kind === 'rail' ? 0.85 : kind === 'splitrail' ? 0.95 : kind === 'iron' ? 0.95 : 1.0);
+  const postM = matN(kind === 'iron' ? '#3a3e42' : kind === 'dune' ? '#cbb892' : kind === 'splitrail' ? '#7a5532' : kind === 'rail' ? '#8d6a42' : '#e9e3d2', .5);
   const seg = (x, y0, y1) => {
     let svg = '';
     const step = kind === 'iron' ? M(1.15) : kind === 'dune' ? M(1.8) : M(1.5);
     const n = Math.max(2, Math.round((y1 - y0) / step));
     for (let i = 0; i <= n; i++){
       const y = y0 + (y1 - y0) * i / n;
-      svg += rod([x, y, fz], [x, y, ft], kind === 'iron' ? M(0.035) : M(0.05), postM, tone, 0.7);
+      svg += rod([x, y, fz], [x, y, ft], kind === 'iron' ? M(0.035) : kind === 'splitrail' ? M(0.07) : M(0.05), postM, tone, 0.7);
     }
     if (kind === 'iron'){
       svg += ink(pd([[x, y0, ft - M(0.08)],[x, y1, ft - M(0.08)]], false), 0.9);
       svg += ink(pd([[x, y0, fz + M(0.18)],[x, y1, fz + M(0.18)]], false), 0.7);
       const nb = Math.max(3, Math.round((y1 - y0) / M(0.18)));
       for (let i = 0; i <= nb; i++){ const y = y0 + (y1 - y0) * i / nb; svg += ink(pd([[x, y, fz + M(0.18)],[x, y, ft - M(0.08)]], false), 0.45); }
+    } else if (kind === 'splitrail'){
+      const zLo = fz + M(0.38), zHi = ft - M(0.12), mid = (y0 + y1) / 2;
+      svg += rod([x, y0, zHi], [x, mid, zHi - M(0.05)], M(0.065), postM, tone, 0.6, M(0.065), 7);
+      svg += rod([x, mid, zHi - M(0.05)], [x, y1, zHi], M(0.065), postM, tone, 0.6, M(0.065), 7);
+      svg += rod([x, y0, zLo], [x, mid, zLo - M(0.035)], M(0.055), postM, tone, 0.55, M(0.055), 7);
+      svg += rod([x, mid, zLo - M(0.035)], [x, y1, zLo], M(0.055), postM, tone, 0.55, M(0.055), 7);
     } else if (kind === 'rail' || kind === 'dune'){
       svg += ink(pd([[x, y0, ft - M(0.1)],[x, y1, ft - M(0.1)]], false), 1.15);
       svg += ink(pd([[x, y0, fz + M(0.28)],[x, y1, fz + M(0.28)]], false), 1.0);
@@ -3294,7 +3452,7 @@ function smokePart(src){
 // where a door or path meets the wall. dir = +1/-1 is the downwind direction (which side the drift tails onto).
 function snowBank(ax, line, u0, u1, dir, h, gaps){
   if (!SNOW_ON || u1 - u0 < M(0.4)) return '';
-  const grow = 0.5 + 0.5 * WGROW, hz = h * grow, depth = (M(0.5) + h * 0.95) * grow;
+  const grow = seasonGrow(0.5 + 0.5 * WGROW, 1), hz = h * grow, depth = (M(0.5) + h * 0.95) * grow;
   const n = Math.max(3, Math.round((u1 - u0) / M(0.68)));
   const mk = (uu, out, z) => ax === 'x' ? [line + out, uu, z] : [uu, line + out, z];
   const ref = mk((u0 + u1) / 2, -dir * M(2), GZ);
@@ -3319,7 +3477,7 @@ function snowBank(ax, line, u0, u1, dir, h, gaps){
 // a low plowed/shoveled berm running along an edge (two of them flank a walk/drive)
 function snowPile(ax, line, u0, u1, dir, h){
   if (!SNOW_ON || u1 - u0 < M(0.5)) return '';
-  const grow = 0.5 + 0.5 * WGROW, hz = h * grow, w = M(0.42) * grow;
+  const grow = seasonGrow(0.5 + 0.5 * WGROW, 1), hz = h * grow, w = M(0.42) * grow;
   const n = Math.max(2, Math.round((u1 - u0) / M(0.55)));
   const mk = (uu, out, z) => ax === 'x' ? [line + out, uu, z] : [uu, line + out, z];
   const ref = mk((u0 + u1) / 2, dir * M(2), GZ);
@@ -3383,6 +3541,8 @@ function snowAngelSvg(a){
 }
 // an occasional seeded event window: returns 0..1 progress while active, else -1. Period/active in seconds.
 function eventPhase(seed, period, active){
+  // play compresses the wait so a day-sweep shows several slides and clumps; a still frame uses the long period
+  if (PLAYING){ period = Math.max(5.2, period * 0.36); active = Math.min(active * 1.2, period * 0.45); }
   const off = ((seed >>> 0) % 1000) / 1000 * period, t = (CLOCK + off) % period;
   return t < active ? t / active : -1;
 }
@@ -3434,17 +3594,20 @@ function winterEvents(model){
   const b = model.blocks[0];
   const slide = eventPhase((model.seed ^ 0x51ab) >>> 0, 15, 1.8);
   if (slide >= 0){ const ey = b.y0 + (b.y1 - b.y0) * (0.3 + 0.4 * (((model.seed >>> 7) % 100) / 100));
-    out.push({ at: [b.x1, ey, GZ], svg: fallClump(b.x1 + M(0.25), ey, b.z1, slide, 1.0) }); }
+    const sc = PLAYING ? 1.65 : 1;
+    out.push({ at: [b.x1, ey, GZ], svg: fallClump(b.x1 + M(0.25), ey, b.z1, slide, 1.0 * sc) });
+    if (PLAYING) out.push({ at: [b.x1, ey, GZ], svg: fallClump(b.x1 + M(0.05), ey + M(0.35), b.z1 + M(0.4), Math.max(0, slide - 0.22), 0.72 * sc) }); }
   const ts = model.treeSpots || [];
   if (ts.length){ const clump = eventPhase((model.seed ^ 0xb77d) >>> 0, 17, 1.5);
     if (clump >= 0){ const t = ts[(model.seed >>> 3) % ts.length];
-      out.push({ at: [t.x, t.y, GZ], svg: fallClump(t.x + t.rad * 0.3, t.y, GZ + M(t.h * 0.6), clump, 0.8) }); } }
+      out.push({ at: [t.x, t.y, GZ], svg: fallClump(t.x + t.rad * 0.3, t.y, GZ + M(t.h * 0.6), clump, (PLAYING ? 1.45 : 1) * 0.8) }); } }
   return out;
 }
 // an occasional wind-blown flurry crossing the card in winter (even when it is not actively snowing).
 function flurryAmt(seed){
-  const T = 22, off = ((seed >>> 0) % 997) / 997 * T, t = (CLOCK + off) % T, win = 3.2;
-  return t > win ? 0 : Math.sin(t / win * Math.PI);
+  const T = PLAYING ? 8 : 22, win = PLAYING ? 2.6 : 3.2, off = ((seed >>> 0) % 997) / 997 * T, t = (CLOCK + off) % T;
+  const a = t > win ? 0 : Math.sin(t / win * Math.PI);
+  return PLAYING ? Math.min(1, a * 1.2) : a;
 }
 
 /* ---------- autumn / spring / summer props (parallel to winter) ----------
@@ -3455,7 +3618,7 @@ const LEAFCOLS = ['#c9772e', '#b5532a', '#d39a2e', '#9c5a24', '#8a6a2e'];
 // a low pile of fallen leaves (overlapping warm clumps), optionally with a leaf rake leaning on it.
 function leafPilePart(p){
   if (SEASON !== 'autumn') return null;
-  const g = 0.4 + 0.6 * ease(clamp01(WGROW)), R = p.r * g;
+  const g = seasonGrow(0.4 + 0.6 * ease(clamp01(WGROW)), 1), R = p.r * g;
   const rng = mulberry32((Math.round(p.x * 7 + p.y * 13) ^ 0x1eaf) >>> 0);
   let svg = fill(pd(on(PZ(GZ + 0.03), ellUV(p.x, p.y, R * 1.2, R * 0.82, 16))), '#7a5a2c', 'opacity="0.35"');
   for (let k = 0; k < 11; k++){ const a = rng() * Math.PI * 2, rr = R * (0.15 + 0.85 * rng());
@@ -3473,7 +3636,7 @@ function leafPilePart(p){
 // a squat ribbed pumpkin with a stem (screen-space disc, shaded); grows a touch with WGROW.
 function pumpkinPart(p){
   if (SEASON !== 'autumn') return null;
-  const g = 0.6 + 0.4 * ease(clamp01(WGROW)), R = p.r * g;
+  const g = seasonGrow(0.6 + 0.4 * ease(clamp01(WGROW)), 1), R = p.r * g;
   const c = P(p.x, p.y, GZ + R * 0.72), r = R * 0.92;
   let svg = `<ellipse cx="${f(c[0])}" cy="${f(c[1])}" rx="${f(r * 1.08)}" ry="${f(r * 0.86)}" fill="#d4772a" stroke="${INK}" stroke-width="1"/>`;
   for (const o of [-0.5, 0, 0.5]) svg += `<path d="M${f(c[0] + o * r)} ${f(c[1] - r * 0.78)} q ${f(o * r * 0.3)} ${f(r * 0.86)} 0 ${f(r * 1.56)}" fill="none" stroke="#b5591f" stroke-width="0.8" opacity="0.7"/>`;
@@ -3485,7 +3648,8 @@ function pumpkinPart(p){
 function blowingLeaves(model, clip){
   if (SEASON !== 'autumn') return '';
   let s = '';
-  for (let i = 0; i < 7; i++){
+  const nLeaf = PLAYING ? 14 : 7;
+  for (let i = 0; i < nLeaf; i++){
     const hsh = (((model.seed ^ (i * 0x9e3779b1)) >>> 0) % 1000) / 1000, prog = (CLOCK * 0.045 + hsh) % 1;
     const x = -M(1) + prog * (model.lotD + M(2));
     const y = model.lotW * (0.12 + 0.72 * hsh) + Math.sin(CLOCK * 1.1 + i * 2) * M(0.7) + WIND[1] * (prog - 0.5) * M(4);
@@ -3716,7 +3880,7 @@ function drawHouse(model){
   s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
   s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
   if (SNOW_ON) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
-  s += blowingLeaves(model, clip);                   // autumn: leaves skittering across the lot
+  if (!PLAYING) s += blowingLeaves(model, clip);     // autumn leaves: under the house when settled; the dynamic layer carries them during play
   s += springPuddles(model, clip);                   // spring: a few shallow puddles
 
   // Every upright — walls, porch, protrusions, hedges, shrubs, fences, walks, trees —
@@ -3756,6 +3920,7 @@ function drawHouse(model){
   const driveP = model.drive ? flatPart(model.drive, mix('#7c7f82', '#1c1e22', clamp01(NT * 0.78)), rawShadow) : null;
   lot(walkP); lot(driveP);
   for (const fp of fenceParts(model)) lot(fp);
+  if (model.woodpile) lot(woodpilePart(model.woodpile));
   for (const hp of hedgeParts(model)) lot(hp);
   for (const pp of planterParts(model)) lot(pp);
   for (const sp of shrubParts(model)) lot(sp);
@@ -3779,9 +3944,11 @@ function drawDynamic(model){
   const mv = [];
   if (model._smoke && (SEASON === 'autumn' || SEASON === 'winter' || NIGHT)) mv.push(smokePart(model._smoke));
   for (const e of winterEvents(model)) mv.push(e);
+  const clip = boardTop(0, 0, model.lotD, model.lotW, GZ, 6);
+  const leaves = PLAYING ? blowingLeaves(model, clip) : '';
   if (SEASON === 'spring') for (const bd of model.birds){ const p = birdPart(bd); if (p) mv.push(p); }
   else if (SEASON === 'summer') for (const sp of model.sprinklers){ const p = sprinklerPart(sp); if (p) mv.push(p); }
-  let s = byDepth(mv) + firefliesSvg(model);                  // fireflies float on top
+  let s = byDepth(mv) + leaves + firefliesSvg(model);        // fireflies float on top; play-mode leaves skate across the lot
   return s ? inkScale(s) : '';
 }
 
@@ -3856,6 +4023,7 @@ const CSS = `
 let houses = [];               // current seeds
 let wobVal = 2.4, HOUSEINK_ID = 'houseink', WARM_ID = 'warm';
 let cardN = 12;
+const FORCE_LOT = [];                                 // per-card style force; the extra lot is 'cabin', existing lots stay unset
 const FRAME_K = [];                                    // per-house INK_K (each house frames independently)
 // animation caches: the model + frame are static per seed, so continuous motion only re-runs drawHouse (drawCard),
 // not the grammar (buildHouse) or framing (computeFrameFor). Big win for the 60 fps liveliness loop.
@@ -3908,10 +4076,11 @@ function rerollOne(i){
 }
 function rerollAll(){
   houses = [];
-  const order = STYLE_KEYS.slice();
+  const order = STYLE_POOL.slice();
   for (let i = order.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); const t = order[i]; order[i] = order[j]; order[j] = t; }
   const used = new Set();
   for (let i = 0; i < cardN; i++){
+    if (FORCE_LOT[i] && STYLE_RULES[FORCE_LOT[i]]){ houses.push(randSeed()); continue; }   // the log-cabin lot keeps its style
     const want = order[i % order.length];
     let chosen = randSeed();
     for (let t = 0; t < 80; t++){
@@ -3919,7 +4088,7 @@ function rerollAll(){
       if (FORCE_STYLE){ chosen = s; break; }
       const m = buildHouse(s);
       if (m.styleKey !== want) continue;
-      if (used.has(m.styleKey) && used.size < Math.min(cardN, STYLE_KEYS.length)) continue;
+      if (used.has(m.styleKey) && used.size < Math.min(cardN, STYLE_POOL.length)) continue;
       if (i > 0 && conflict(s, houses[i - 1])) continue;
       chosen = s; used.add(m.styleKey); break;
     }
@@ -3932,7 +4101,7 @@ function rerollAll(){
 // static defs (wobble/ink/glow filters + the scene clip) and four layer <g>s (static art, dynamic-over,
 // veil, precipitation). The static defs/clip depend only on the seed+framing, so they are built here once.
 function buildCard(i){
-  const model = buildHouse(houses[i]);
+  const model = buildHouse(houses[i], i);
   const fr = computeFrameFor(model);                    // sets OX, OY, INK_K, RC, VIEW for THIS house
   MODELS[i] = model;
   FRAMES[i] = { vbW: fr.vbW, vbH: fr.vbH, OX, OY, INK_K, RC };
@@ -3990,7 +4159,8 @@ function drawStat(i){
   ASM = (as != null && CLOCK - as < ASM_MS) ? { t: clamp01((CLOCK - as) / ASM_MS) } : null;
   const ps = PROP_START[i];
   if (ps != null && CLOCK - ps >= PROP_MS) PROP_START[i] = null;
-  WGROW = PROP_START[i] != null ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : 1;
+  if (PLAYING && PROP_START[i] == null) WGROW = playGrow();     // props accumulate across the day; stills stay settled (WGROW 1)
+  else WGROW = PROP_START[i] != null ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : 1;
   STATKEY[i] = isGrowing(i) ? '' : statKey(i);                 // '' while growing -> stays stale, rebuilds next frame
   const art = drawHouse(model);
   if (PLAYING){
@@ -4050,6 +4220,7 @@ function boot(){
   const grid = document.getElementById('grid');
   const q0 = new URLSearchParams(location.search);
   if (q0.has('seeds')){ houses = q0.get('seeds').split(',').map(s => (parseInt(s, 16) || parseInt(s, 10) || 1) >>> 0); cardN = Math.max(1, houses.length); }
+  else { cardN = 13; FORCE_LOT[12] = 'cabin'; }     // a new lot after the original twelve; URL seeds keep the locked page
   // per-lot season stepper (round 12 item 2): a compact button beside Reroll that cycles this lot's season
   // (spring→summer→autumn→winter), same stepping as the page control. The lot keeps its season across rerolls.
   const SEASON_GLYPH = { spring: '🌱', summer: '☀', autumn: '🍂', winter: '❄' };
@@ -4066,7 +4237,9 @@ function boot(){
   // time-lapse play — the one new control. Plays the day through slowly; any touch of the slider stops it.
   const setPlay = on => {
     if (on && TIME >= 22.75) TIME = 5;
-    PLAYING = on; playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on);
+    PLAYING = on;
+    if (on) PLAY_TIME0 = TIME;                       // seasonal props start sparse and fill in as the day advances
+    playEl.textContent = on ? '❚❚ Pause' : '▶ Play'; playEl.setAttribute('aria-pressed', on);
     syncTime();
     for (let i = 0; i < cardN; i++) STATKEY[i] = null;          // mark stale: fresh bitmap bake (start) / crisp layS rebuild (stop)
     if (on){
