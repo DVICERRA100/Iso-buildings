@@ -1686,10 +1686,20 @@ function treePart(t){
   const col = (CSEASON === 'autumn' && !t.conifer) ? autumnPal[Math.floor(wh * autumnPal.length)] : t.col;
   const canopyM = amb(matOf(col));
   if ((CSEASON === 'winter' || CSEASON === 'bare') && !t.conifer){
-    const tTop = GZ + M(h * 0.5), bm = cmat('#6e5438');
-    let svg = rod([x, y, GZ], [x, y, tTop], M(0.1) * Math.sqrt(h / 8), bm, tone, 1.0);
-    for (let k = 0; k < 6; k++){ const a = k / 6 * 2 * Math.PI, bx = x + Math.cos(a) * M(cr) * 0.7, by = y + Math.sin(a) * M(cr) * 0.7, bz = tTop + (topZ - tTop) * (0.5 + 0.45 * ((wh * (k + 1)) % 1));
-      svg += rod([x, y, tTop], [bx, by, bz], M(0.05) * Math.sqrt(h / 8), bm, tone, 0.8); }
+    // bare winter crown: branches leave the UPPER trunk at varying heights/angles/lengths and fork near the
+    // tip, so it reads as a tree, not a broom. Shape only — same position, height and crown radius.
+    const bm = cmat('#6e5438'), tw = M(0.1) * Math.sqrt(h / 8), rad = M(cr), tTop = GZ + M(h * 0.52);
+    let svg = rod([x, y, GZ], [x, y, tTop], tw, bm, tone, 1.0);
+    svg += rod([x, y, tTop], [x + rad * 0.12, y - rad * 0.08, GZ + M(h * 0.82)], tw * 0.5, bm, tone, 0.7);
+    const nB = 5;
+    for (let k = 0; k < nB; k++){
+      const hh = winHash(x + k * 3.1, y - k * 1.7), h2 = winHash(x - k * 2.3, y + k * 1.9);
+      const a = k / nB * Math.PI * 2 + (hh - 0.5) * 1.0, z0 = tTop - M(h * 0.14 * hh);
+      const len = rad * (0.58 + 0.42 * h2), bx = x + Math.cos(a) * len, by = y + Math.sin(a) * len * 0.85, bz = z0 + M(h * (0.26 + 0.22 * hh));
+      svg += rod([x, y, z0], [bx, by, bz], tw * 0.55, bm, tone, 0.75);
+      const fa = a + (h2 - 0.5) * 0.9, fl = len * (0.4 + 0.25 * hh);
+      svg += rod([bx, by, bz], [bx + Math.cos(fa) * fl, by + Math.sin(fa) * fl * 0.85, bz + M(h * 0.12)], tw * 0.33, bm, tone, 0.6);
+    }
     return { at: [x, y, GZ + 1], svg };
   }
   if (t.conifer){
