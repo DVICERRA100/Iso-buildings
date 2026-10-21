@@ -69,7 +69,8 @@ const SHADOW_LEN = 0.45;
 let L = [0,0,1], SH = [0,0];
 function setLight(deg){ const a=deg*Math.PI/180; SH=[SHADOW_K*Math.cos(a), SHADOW_K*Math.sin(a)]; L=norm([-SH[0],-SH[1],1]); }
 const LIN = norm([.6,.2,1]);                       // fixed light for interiors / small props
-let SUNWARM = 0;   // 0 midday .. 1 golden hour; warms sunlit faces at low sun (item 23)
+let SUNWARM = 0;   // 0 midday .. 1 golden hour; warms sunlit faces at low sun (item 23) — = SUNWARM0 × WARM_WX
+let SUNWARM0 = 0;  // weather-free warm-rake base (set by setTime); applyAtmo() scales it by the lot's WARM_WX
 const tone  = (n,m) => { const d=dot(rotV(n),L); const base = d>-.15 ? m.l : d>-.45 ? m.m : m.d;
   return SUNWARM > 0 && d > -.45 ? mix(base, '#ffb866', (d > -.15 ? 0.2 : 0.11) * SUNWARM) : base; };   // exterior, follows the sun
 const toneI = (n,m) => { const d=dot(rotV(n),LIN); return d>.6 ? m.l : d>.05 ? m.m : m.d; };      // interior / props
@@ -548,7 +549,8 @@ function setTime(t){
   NIGHTAMT = 1 - clamp((elev + 6) / 15, 0, 1);
   GLOW = NIGHTAMT;
   { const t = clamp((NIGHTAMT - 0.12) / 0.34, 0, 1); PORCHGLOW = t * t * (3 - 2 * t); }   // entry lamps ease on through dusk
-  SUNWARM = clamp((0.8 - elev / 64) / 0.8, 0, 1) * (1 - NIGHTAMT) * WARM_WX;   // warm rake near sunrise/sunset (item 23); killed under overcast/fog/rain/snow
+  SUNWARM0 = clamp((0.8 - elev / 64) / 0.8, 0, 1) * (1 - NIGHTAMT);   // weather-free warm-rake base
+  applyAtmo(SEASON_SET);                              // page sky atmosphere (per-lot atmo is reset in setProj); sets SUNWARM = SUNWARM0 × WARM_WX
   const eUse = Math.max(elev, 6);                     // keep a low grazing light after dusk for form
   SUN = { az, elev: eUse };
   SHK = clamp(1 / Math.tan(eUse * PI / 180), 0.42, 2.7);   // raking ratio (==0.85 near houses' default)
@@ -570,7 +572,9 @@ const cmat = hex => amb(matOf(hex));
    global like the time-of-day slider. WEATHER is NOT a control — it follows the season,
    seeded from all the lot seeds. ?season= only sets the control's initial state. */
 const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
-let SEASON_SET = 'summer';                           // the season-control value (global)
+let SEASON_SET = 'summer';                           // the page season-control value (sets every lot at once)
+let LOT_SEASON = [];                                 // per-lot season (round 12 item 2): survives reroll; page control sets all
+const seasonOf = i => LOT_SEASON[i] || SEASON_SET;   // the season a given lot renders in
 let PAGE_SEASON = 'summer', PAGE_WEATHER = 'clear';
 let SHADOW_WX = 1, WARM_WX = 1, HAZE_WX = 0;
 let CLOCK = 0;
@@ -603,16 +607,25 @@ let WIND = [1, 0.35], CLOUD_STR = 1;                 // gentle page wind (drives
 let SNOWING = false, RAINING = false, LEAVESW = false;   // SNOWING = snow actively falling
 let WINTER = false, SNOW_ON = false;                 // WINTER = winter season; SNOW_ON = snow lies on ground/roofs
 const SNOWMAT = { l: '#f3f7fb', m: '#e4ebf1', d: '#ccd6de' };   // fallen-snow material (shaded like any face)
-function computeAtmo(seeds){
-  PAGE_SEASON = SEASON_SET;                           // from the season control
-  PAGE_WEATHER = pickWeather(seeds, PAGE_SEASON);     // seeded within the season's legal pool
-  SNOWING = PAGE_WEATHER === 'snow'; RAINING = PAGE_WEATHER === 'rain'; LEAVESW = PAGE_WEATHER === 'leaves';
-  WINTER = PAGE_SEASON === 'winter'; SNOW_ON = WINTER || SNOWING;   // winter always lies snow; snow weather also falls
-  const p = wxOf(); SHADOW_WX = p.shadow; WARM_WX = p.warm; HAZE_WX = p.haze;
-  CLOUD_STR = CLOUD_BY_WX[PAGE_WEATHER] != null ? CLOUD_BY_WX[PAGE_WEATHER] : 1;
+// page-level atmosphere that does NOT depend on season: one seeded wind direction so clouds, smoke, sway and the
+// new wind-driven drifts all agree.
+function computeAtmoPage(seeds){
   let h = 2166136261; for (const s of seeds) h = Math.imul(h ^ (s >>> 0), 16777619);
   const ang = ((h >>> 0) % 360) * Math.PI / 180;
   WIND = [Math.cos(ang) * 0.9 + 0.4, Math.sin(ang) * 0.5 + 0.2];
+}
+// per-lot atmosphere (round 12 item 2): sets CSEASON + weather flags + shading multipliers for the season being
+// drawn. Weather still follows the season deterministically — pickWeather over ALL page seeds — so lots that share
+// a season share a sky, and a uniform-season page is identical to the old page-global behaviour. Called per lot
+// (setProj) and once for the page sky (SEASON_SET).
+function applyAtmo(season){
+  CSEASON = PAGE_SEASON = season;
+  PAGE_WEATHER = pickWeather(seeds, season);
+  SNOWING = PAGE_WEATHER === 'snow'; RAINING = PAGE_WEATHER === 'rain'; LEAVESW = PAGE_WEATHER === 'leaves';
+  WINTER = season === 'winter'; SNOW_ON = WINTER || SNOWING;   // winter always lies snow; snow weather also falls
+  const p = wxOf(); SHADOW_WX = p.shadow; WARM_WX = p.warm; HAZE_WX = p.haze;
+  CLOUD_STR = CLOUD_BY_WX[PAGE_WEATHER] != null ? CLOUD_BY_WX[PAGE_WEATHER] : 1;
+  SUNWARM = SUNWARM0 * WARM_WX;                        // overcast/fog/rain/snow kill the golden rake (per lot)
 }
 function wxSky(top, bot){
   const p = wxOf(); if (!p.skyGrey && !p.skyLift) return [top, bot];
@@ -874,15 +887,26 @@ function snowFace(c, ref){
     for (let i = 0; i <= mm; i++){ const fr = i / mm, p = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
       top.push([p[0], p[1], p[2] + M(0.18)]); bot.push([p[0], p[1], p[2] - M(0.1) - M(0.12) * jig(i)]); }
     s += fill(pd([...top, ...bot.reverse()]), SNOWMAT.l);
-    const nI = Math.max(3, Math.round(len / M(0.9)));
-    const ig = 0.55 + 0.45 * WGROW;                          // icicles lengthen as the freeze sets in (big enough to read)
-    for (let i = 1; i < nI; i++){ const fr = i / nI + (jig(i) - 0.5) * 0.06; if (fr <= 0.04 || fr >= 0.96) continue;
-      const b0 = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
-      const ww = M(0.07), L = M(0.3 + 0.5 * jig(i + 3)) * ig;
-      const p1 = [b0[0] - dir[0] * ww, b0[1] - dir[1] * ww, b0[2] + M(0.02)];
-      const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] + M(0.02)];
-      const tip = [b0[0], b0[1], b0[2] - L - M(0.06)];
-      s += fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.35);
+    // icicles (item 4): hang ONLY from a near-horizontal drip edge — a true eave — never a steep gable rake.
+    // Clustered + longer so they read at page size.
+    if (Math.abs(eA[2] - eB[2]) < len * 0.3){
+      const ig = 0.6 + 0.5 * WGROW;
+      const nC = Math.max(2, Math.round(len / M(1.35)));
+      for (let ci = 0; ci < nC; ci++){
+        const base = (ci + 0.5) / nC + (jig(ci * 3) - 0.5) * 0.08;
+        const cnt = 2 + Math.floor(jig(ci * 5 + 1) * 3);
+        for (let j = 0; j < cnt; j++){
+          const fr = base + (j - (cnt - 1) / 2) * (M(0.15) / len);
+          if (fr <= 0.03 || fr >= 0.97) continue;
+          const jg = jig(ci * 7 + j * 2), mid = Math.floor(cnt / 2);
+          const b0 = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
+          const ww = M(0.085), L = M(0.5 + 0.8 * jg) * ig * (j === mid ? 1.18 : 0.78 + 0.4 * jg);
+          const p1 = [b0[0] - dir[0] * ww, b0[1] - dir[1] * ww, b0[2] + M(0.02)];
+          const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] + M(0.02)];
+          const tip = [b0[0], b0[1], b0[2] - L - M(0.06)];
+          s += fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
+        }
+      }
     }
   }
   return s;
@@ -2377,18 +2401,30 @@ function smokePart(src){
    branch-clump, flurry) run continuously off CLOCK+seed, so the page keeps moving after it settles. */
 const clamp01 = x => clamp(x, 0, 1);
 const winHash = (cu, cv) => Math.abs(Math.sin(cu * 0.41 + cv * 0.83) * 43758.5453) % 1;
-// snow banked against a wall/fence plane: a wavy wedge, highest at the plane, tapering to the ground.
-function snowBank(ax, line, u0, u1, dir, h){
+// A snowdrift banked against a wall/fence on its DOWNWIND side (item 3): a lumpy mound with an uneven crest, a
+// rounded outer slope and a brighter lip curling just past the crest. Each face is sun-shaded by its own normal.
+// `gaps` (array of [u0,u1]) leaves clear breaks where a door/path meets the wall. dir = downwind direction.
+function snowBank(ax, line, u0, u1, dir, h, gaps){
   if (!SNOW_ON || u1 - u0 < M(0.4)) return '';
-  const grow = 0.5 + 0.5 * WGROW, hz = h * grow, depth = (M(0.45) + h * 0.8) * grow;
-  const n = Math.max(2, Math.round((u1 - u0) / M(0.7)));
+  const grow = 0.5 + 0.5 * WGROW, hz = h * grow, depth = (M(0.5) + h * 0.95) * grow;
+  const n = Math.max(3, Math.round((u1 - u0) / M(0.68)));
   const mk = (uu, out, z) => ax === 'x' ? [line + out, uu, z] : [uu, line + out, z];
-  const ref = mk((u0 + u1) / 2, -dir * M(0.6), GZ);
-  const crest = i => { const uu = u0 + (u1 - u0) * i / n, j = winHash(line * 0.3 + (ax === 'x' ? 0 : 7), uu);
-    return { uu, z: GZ + hz * (0.72 + 0.28 * j), toe: dir * depth * (0.72 + 0.4 * winHash(uu, line * 0.7)) }; };
+  const ref = mk((u0 + u1) / 2, -dir * M(2), GZ);
+  const crest = i => { const uu = u0 + (u1 - u0) * i / n;
+    const j1 = winHash(line * 0.3 + (ax === 'x' ? 0 : 7), uu * 1.7), j2 = winHash(uu * 0.9, line * 0.5);
+    const lump = 0.56 + 0.34 * j1 + 0.12 * Math.sin(uu * 2.3 + line * 0.7);
+    return { uu, cz: GZ + hz * Math.max(0.3, lump), toe: dir * depth * (0.7 + 0.5 * j2) }; };
+  const inGap = uu => gaps && gaps.some(g => uu > g[0] && uu < g[1]);
   let s = '', a = crest(0);
   for (let i = 1; i <= n; i++){ const b = crest(i);
-    s += poly3([mk(a.uu, 0, a.z), mk(b.uu, 0, b.z), mk(b.uu, b.toe, GZ + 0.02), mk(a.uu, a.toe, GZ + 0.02)], SNOWMAT, 0.4, ref);
+    if (inGap((a.uu + b.uu) / 2)){ a = b; continue; }
+    const sh = u => GZ + (u.cz - GZ) * 0.5;
+    const wa = mk(a.uu, 0, a.cz), wb = mk(b.uu, 0, b.cz);
+    const sa = mk(a.uu, a.toe * 0.5, sh(a)), sb = mk(b.uu, b.toe * 0.5, sh(b));
+    const ta = mk(a.uu, a.toe, GZ + 0.02), tb = mk(b.uu, b.toe, GZ + 0.02);
+    s += poly3([wa, wb, sb, sa], SNOWMAT, 0.4, ref) + poly3([sa, sb, tb, ta], SNOWMAT, 0.3, ref);
+    const la = mk(a.uu, dir * depth * 0.2, a.cz + M(0.05)), lb = mk(b.uu, dir * depth * 0.2, b.cz + M(0.05));
+    s += poly3([wa, wb, lb, la], { l: '#fcfdff', m: SNOWMAT.l, d: SNOWMAT.m }, 0.25, ref);
     a = b; }
   return s;
 }
@@ -2412,10 +2448,10 @@ function snowmanPart(sm){
   const g = ease(clamp01(WGROW));
   if (g < 0.03) return null;
   const H = sm.h * (0.5 + 0.5 * g);
-  const rB = H * 0.26, rM = H * 0.2, rH = H * 0.145;
+  const rB = H * 0.285, rM = H * 0.225, rH = H * 0.16;      // chunkier + clearer so it reads at page size (item 6)
   const zB = GZ + rB, zM = zB + rB * 0.78 + rM * 0.62, zH = zM + rM * 0.62 + rH * 0.66;
   const ball = (cz, rr) => { const c = P(sm.x, sm.y, cz), r = rr * 0.92;
-    return `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(r)}" fill="#e9f0f6" stroke="${INK}" stroke-width="1"/>`
+    return `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(r)}" fill="#e9f0f6" stroke="${INK}" stroke-width="1.3"/>`
       + `<circle cx="${f(c[0] - r * 0.3)}" cy="${f(c[1] - r * 0.34)}" r="${f(r * 0.66)}" fill="#fafdff" opacity="0.7"/>`
       + `<path d="M${f(c[0] - r * 0.74)} ${f(c[1] + r * 0.4)} A ${f(r)} ${f(r)} 0 0 0 ${f(c[0] + r * 0.74)} ${f(c[1] + r * 0.4)}" fill="#c3d0da" opacity="0.55"/>`; };
   let svg = '';
@@ -2469,12 +2505,17 @@ function winterParts(model){
   if (!SNOW_ON) return out;
   const feat = model.feat, b0 = model.mainBox;
   const push = (x0, y0, x1, y1, svg) => { if (svg) out.push({ at: [Math.min(x0, x1), Math.min(y0, y1), GZ], svg, phase: 'lot' }); };
+  // drifts banked against the viewer-facing main walls, only where that face is the DOWNWIND side, with a clear
+  // gap where the entrance walk meets the front wall (item 3)
+  const downX = WIND[0] > 0.05, downY = WIND[1] > 0.05;
+  const entryGapY = [[feat.doorU - M(2.6), feat.doorU + M(2.6)]];
   for (const bb of model.blocks){
-    push(bb.x1, bb.y0, bb.x1 + M(1.4), bb.y1, snowBank('x', bb.x1, bb.y0 + M(0.2), bb.y1 - M(0.2), 1, M(0.5)));
-    push(bb.x0, bb.y1, bb.x1, bb.y1 + M(1.4), snowBank('y', bb.y1, bb.x0 + M(0.2), bb.x1 - M(0.2), 1, M(0.45)));
+    if (downX) push(bb.x1, bb.y0, bb.x1 + M(1.6), bb.y1, snowBank('x', bb.x1, bb.y0 + M(0.2), bb.y1 - M(0.2), 1, M(0.5), entryGapY));
+    if (downY) push(bb.x0, bb.y1, bb.x1, bb.y1 + M(1.6), snowBank('y', bb.y1, bb.x0 + M(0.2), bb.x1 - M(0.2), 1, M(0.45)));
   }
+  const fdir = WIND[0] > 0 ? 1 : -1;
   if (feat.fence && feat.fence.present) for (const [y0, y1] of feat.fence.segs)
-    push(feat.fence.x - M(1.2), y0, feat.fence.x, y1, snowBank('x', feat.fence.x, y0, y1, -1, M(0.36)));
+    push(feat.fence.x, y0, feat.fence.x + fdir * M(1.3), y1, snowBank('x', feat.fence.x, y0, y1, fdir, M(0.36)));
   const walkX = feat.narthex ? feat.narthex.x1 : b0.x1, pcy = feat.doorU;
   push(walkX, pcy - M(2.9), model.lotD, pcy - M(2), snowPile('y', pcy - M(2), walkX + M(0.4), model.lotD - M(0.7), -1, M(0.4)));
   push(walkX, pcy + M(2), model.lotD, pcy + M(2.9), snowPile('y', pcy + M(2), walkX + M(0.4), model.lotD - M(0.7), 1, M(0.4)));
@@ -2575,24 +2616,28 @@ function birdPart(bd){
   if (t > 0.62 && t < 0.86){ const u = (t - 0.62) / 0.24, arc = Math.sin(u * Math.PI);
     x = bd.x + Math.cos(bd.phase * 6.28) * M(1.3) * u; y = bd.y + Math.sin(bd.phase * 6.28) * M(1.0) * u; z = GZ + M(0.06) + arc * M(0.8); flap = 1; }
   else { z = GZ + M(0.06) + Math.abs(Math.sin(t * Math.PI * 5)) * M(0.07); x = bd.x + Math.sin(t * 6) * M(0.15); }
-  const c = P(x, y, z), r = M(0.1), wing = flap ? Math.abs(Math.sin(CLOCK * 18)) * r * 0.9 : r * 0.3;
-  let svg = `<ellipse cx="${f(c[0])}" cy="${f(c[1])}" rx="${f(r)}" ry="${f(r * 0.6)}" fill="${bd.col}" stroke="${INK}" stroke-width="0.5"/>`;
-  svg += `<circle cx="${f(c[0] - r * 0.8)}" cy="${f(c[1] - r * 0.4)}" r="${f(r * 0.45)}" fill="${bd.col}" stroke="${INK}" stroke-width="0.4"/>`;
-  svg += `<path d="M${f(c[0] - r * 1.18)} ${f(c[1] - r * 0.42)} l ${f(-r * 0.4)} ${f(r * 0.12)} l ${f(r * 0.36)} ${f(r * 0.2)} Z" fill="#e0a52a"/>`;
-  svg += `<path d="M${f(c[0] + r * 0.6)} ${f(c[1])} l ${f(r * 0.7)} ${f(-r * 0.2)} l ${f(-r * 0.1)} ${f(r * 0.32)} Z" fill="${mix(bd.col, '#000000', 0.2)}"/>`;
-  svg += `<path d="M${f(c[0])} ${f(c[1] - r * 0.1)} q ${f(r * 0.3)} ${f(-wing)} ${f(r * 0.7)} ${f(-wing * 0.3)}" fill="none" stroke="${INK}" stroke-width="1"/>`;
+  const c = P(x, y, z), r = M(0.17), wing = flap ? Math.abs(Math.sin(CLOCK * 18)) * r * 0.9 : r * 0.3;   // bigger so it reads at page size (item 6)
+  let svg = `<ellipse cx="${f(c[0])}" cy="${f(c[1])}" rx="${f(r)}" ry="${f(r * 0.6)}" fill="${bd.col}" stroke="${INK}" stroke-width="0.8"/>`;
+  svg += `<circle cx="${f(c[0] - r * 0.8)}" cy="${f(c[1] - r * 0.4)}" r="${f(r * 0.46)}" fill="${bd.col}" stroke="${INK}" stroke-width="0.7"/>`;
+  svg += `<path d="M${f(c[0] - r * 1.2)} ${f(c[1] - r * 0.42)} l ${f(-r * 0.46)} ${f(r * 0.12)} l ${f(r * 0.4)} ${f(r * 0.22)} Z" fill="#e0a52a" stroke="${INK}" stroke-width="0.4"/>`;
+  svg += `<path d="M${f(c[0] + r * 0.6)} ${f(c[1])} l ${f(r * 0.8)} ${f(-r * 0.22)} l ${f(-r * 0.1)} ${f(r * 0.36)} Z" fill="${mix(bd.col, '#000000', 0.2)}" stroke="${INK}" stroke-width="0.4"/>`;
+  svg += `<path d="M${f(c[0])} ${f(c[1] - r * 0.1)} q ${f(r * 0.3)} ${f(-wing)} ${f(r * 0.72)} ${f(-wing * 0.3)}" fill="none" stroke="${INK}" stroke-width="1.2"/>`;
   return { at: [bd.x, bd.y, GZ], svg };
 }
 function sprinklerPart(sp){
   if (CSEASON !== 'summer' || NIGHTAMT > 0.4) return null;
   const sweep = Math.sin(CLOCK * 1.1 + sp.phase) * 0.6, base = P(sp.x, sp.y, GZ + M(0.12));
-  let svg = `<circle cx="${f(base[0])}" cy="${f(base[1])}" r="1.6" fill="#3a4a3a"/>`;
+  // a clearer sprinkler: a stand-pipe head + a bolder fan of arcs that read at page size (item 6)
+  const head = P(sp.x, sp.y, GZ + M(0.22));
+  let svg = `<path d="M${f(base[0])} ${f(base[1])} L${f(head[0])} ${f(head[1])}" stroke="#2f3c2f" stroke-width="2.2" stroke-linecap="round"/>`
+    + `<circle cx="${f(head[0])}" cy="${f(head[1])}" r="2.3" fill="#3a4a3a" stroke="${INK}" stroke-width="0.6"/>`;
   const dir = Math.PI * 0.75 + sweep;
   for (let k = 0; k < 7; k++){
     const a = dir + (k - 3) * 0.12, dist = M(1.8 + 0.4 * Math.cos(k));
     const lx = sp.x + Math.cos(a) * dist, ly = sp.y + Math.sin(a) * dist;
-    const p0 = P(sp.x, sp.y, GZ + M(0.15)), p1 = P((sp.x + lx) / 2, (sp.y + ly) / 2, GZ + M(1.1)), p2 = P(lx, ly, GZ + 0.05);
-    svg += `<path d="M${f(p0[0])} ${f(p0[1])} Q ${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])}" fill="none" stroke="#bcdcea" stroke-width="1" opacity="0.5" stroke-linecap="round"/>`;
+    const p0 = head, p1 = P((sp.x + lx) / 2, (sp.y + ly) / 2, GZ + M(1.15)), p2 = P(lx, ly, GZ + 0.05);
+    svg += `<path d="M${f(p0[0])} ${f(p0[1])} Q ${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])}" fill="none" stroke="#bcdcea" stroke-width="1.6" opacity="0.62" stroke-linecap="round"/>`;
+    svg += `<circle cx="${f(p2[0])}" cy="${f(p2[1])}" r="1.1" fill="#cfe7f2" opacity="0.6"/>`;
   }
   return { at: [sp.x, sp.y, GZ], svg };
 }
@@ -2859,6 +2904,7 @@ const CSS = `
   .meta .type{font-weight:700;text-transform:uppercase;font-size:12px;letter-spacing:.07em}
   .meta .seed{color:var(--muted);font-size:12px;letter-spacing:.03em;font-variant-numeric:tabular-nums;margin-left:auto}
   .meta button{padding:4px 12px;font-size:12px}
+  .meta .seasonbtn{padding:3px 8px;font-size:15px;line-height:1}
   .made{max-width:1560px;margin:22px auto 0;text-align:right;font-size:11px;letter-spacing:.1em;text-transform:uppercase}
   .made a{color:var(--muted);text-decoration:none}
   @media (max-width:1100px){.grid{grid-template-columns:repeat(2,1fr)}}
@@ -2939,10 +2985,10 @@ function precipSvg(i, F){
   if (!wxLayer) return '';
   return RAINING ? `<g clip-path="url(#scn${i})">${wxLayer}</g>` : wxLayer;
 }
-function statKey(i){ return PAGE_SEASON + '|' + RTIME.toFixed(3) + '|' + (seeds[i] >>> 0); }
+function statKey(i){ return seasonOf(i) + '|' + RTIME.toFixed(3) + '|' + (seeds[i] >>> 0); }
 function isGrowing(i){ const as = ASM_START[i]; return (as != null && CLOCK - as < ASM_MS) || PROP_START[i] != null; }
 function statStale(i){ return isGrowing(i) || STATKEY[i] !== statKey(i); }
-function setProj(i){ const F = CFRAMES[i]; OX = F.OX; OY = F.OY; INK_K = F.INK_K; RC = F.RC; VIEW = 0; FRAME_K[i] = INK_K; CIVICINK_ID = 'civicink' + i; WARM_ID = 'warm' + i; VBH = F.vbH; }
+function setProj(i){ const F = CFRAMES[i]; OX = F.OX; OY = F.OY; INK_K = F.INK_K; RC = F.RC; VIEW = 0; FRAME_K[i] = INK_K; CIVICINK_ID = 'civicink' + i; WARM_ID = 'warm' + i; VBH = F.vbH; applyAtmo(seasonOf(i)); }
 // rebuild the heavy static layer (building + lot art + veil) for lot i at the current time/season.
 function drawStat(i){
   const model = CMODELS[i], F = CFRAMES[i]; if (!model || !F) return;
@@ -2991,7 +3037,7 @@ function renderCard(i){ buildCard(i); drawCard(i, true); }                      
 // resolve the render time: raw slider TIMEH when idle/scrubbing/screenshotting (still frames byte-identical), or
 // quantized to the PLAY_QUANT grid while Play runs (static art rebuilds a few times per simulated hour, not every
 // frame). setTime() derives the atmosphere from it; applySky() paints the sky from it.
-function syncTime(){ computeAtmo(seeds); setTime(PLAYING ? Math.round(TIMEH / PLAY_QUANT) * PLAY_QUANT : TIMEH); applySky(); }
+function syncTime(){ computeAtmoPage(seeds); setTime(PLAYING ? Math.round(TIMEH / PLAY_QUANT) * PLAY_QUANT : TIMEH); applySky(); }
 function renderAll(){ syncTime(); for (let i = 0; i < cardN; i++){ buildCard(i); drawCard(i, true); } }
 function frameAll(){ syncTime(); for (let i = 0; i < cardN; i++) drawCard(i, true); }
 function applySky(){
@@ -3026,11 +3072,16 @@ function boot(){
   if (q.has('type')){ let tk = q.get('type').toLowerCase(); tk = typeAlias[tk] || tk; if (CIVIC_RULES[tk]) types = Array.from({ length: cardN }, () => tk); }
   else if (cardN !== 6){ types = Array.from({ length: cardN }, (_, i) => TYPES[i % TYPES.length]); }
   while (seeds.length < cardN) seeds.push(randSeed());
+  // per-lot season stepper (round 12 item 2): a compact button beside Reroll that cycles this lot's season,
+  // same stepping as the page control. The lot keeps its season across rerolls.
+  const SEASON_GLYPH = { spring: '🌱', summer: '☀', autumn: '🍂', winter: '❄' };
+  const updSeasonBtn = i => { const b = document.getElementById('sb' + i); if (b){ const s = seasonOf(i); b.textContent = SEASON_GLYPH[s]; b.title = 'Season: ' + s + ' (click to change)'; } };
   for (let i = 0; i < cardN; i++){
     const d = document.createElement('div'); d.className = 'card'; d.id = 'h' + i;
-    d.innerHTML = `<div class="wrap"></div><div class="meta"><span class="type"></span><button data-i="${i}">Reroll</button><span class="seed"></span></div>`;
+    d.innerHTML = `<div class="wrap"></div><div class="meta"><span class="type"></span><button class="seasonbtn" id="sb${i}" data-i="${i}">☀</button><button data-i="${i}">Reroll</button><span class="seed"></span></div>`;
     grid.appendChild(d);
-    d.querySelector('button').onclick = () => { seeds[i] = randSeed(); buildCard(i); ASM_START[i] = CLOCK; PROP_START[i] = CLOCK; drawCard(i, true); };   // assemble on the loop; winter props grow in
+    d.querySelector('.seasonbtn').onclick = () => { LOT_SEASON[i] = SEASONS[(SEASONS.indexOf(seasonOf(i)) + 1) % 4]; updSeasonBtn(i); };   // loop rebuilds (statKey changes)
+    d.querySelector('.meta > button:not(.seasonbtn)').onclick = () => { seeds[i] = randSeed(); buildCard(i); ASM_START[i] = CLOCK; PROP_START[i] = CLOCK; drawCard(i, true); };   // reroll keeps the lot's season
   }
   document.getElementById('all').onclick = () => { for (let i = 0; i < cardN; i++){ seeds[i] = randSeed(); buildCard(i); ASM_START[i] = CLOCK + i * 0.04; PROP_START[i] = CLOCK + i * 0.04; drawCard(i, true); } };   // slight cascade
   const timeEl = document.getElementById('time'), playEl = document.getElementById('play');
@@ -3054,7 +3105,9 @@ function boot(){
   timeEl.oninput = e => { stopPlay(); TIMEH = +e.target.value; tv.textContent = fmtTime(TIMEH); };
   // season control — stepped slider spring→summer→autumn→winter, global like the time slider
   const seasonEl = document.getElementById('season'), seasonLbl = document.getElementById('seasonlbl');
-  const setSeason = idx => { SEASON_SET = SEASONS[((idx % 4) + 4) % 4]; seasonEl.value = SEASONS.indexOf(SEASON_SET); seasonLbl.textContent = SEASON_SET; };
+  // the page control still sets EVERY lot at once (round 12 item 2); per-lot steppers then override individually
+  const setSeason = idx => { SEASON_SET = SEASONS[((idx % 4) + 4) % 4]; seasonEl.value = SEASONS.indexOf(SEASON_SET); seasonLbl.textContent = SEASON_SET;
+    for (let n = 0; n < cardN; n++){ LOT_SEASON[n] = SEASON_SET; updSeasonBtn(n); } };
   seasonEl.oninput = e => setSeason(+e.target.value);
   { let s = (q.get('season') || 'summer').toLowerCase(); if (s === 'bare') s = 'winter'; setSeason(SEASONS.indexOf(SEASONS.includes(s) ? s : 'summer')); }   // ?season sets the control's initial state
   document.getElementById('wb').oninput = e => { wobVal = +e.target.value; for (let n = 0; n < cardN; n++){ const w = document.getElementById('wob' + n); if (w) w.setAttribute('scale', (wobVal * FRAME_K[n]).toFixed(2)); } };
