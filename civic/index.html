@@ -1366,7 +1366,11 @@ function drawModernEntry(E){
 
 /* ---------- clock face with hands set to the current time ---------- */
 function clockFace(plane, cu, cv, r){
-  let s = fill(pd(on(plane, ellUV(cu, cv, r, r, 28))), NIGHTAMT > 0.3 ? '#efe9d6' : '#f7f3e6');
+  // At night the dial is lit (round 14 item 5): a warm ISO-GLOW halo behind an illuminated face.
+  const lit = GLOW > 0.15;
+  let s = '';
+  if (lit) s += glowPoly(on(plane, ellUV(cu, cv, r * 1.3, r * 1.3, 20)), 0.55 * GLOW, '#ffd98a');
+  s += fill(pd(on(plane, ellUV(cu, cv, r, r, 28))), lit ? '#fff3cf' : (NIGHTAMT > 0.3 ? '#efe9d6' : '#f7f3e6'));
   s += ink(pd(on(plane, ellUV(cu, cv, r, r, 28))), 1.0);
   for (let k = 0; k < 12; k++){ const a = k * PI / 6; s += ink(pd(on(plane, [[cu + Math.sin(a) * r * 0.82, cv + Math.cos(a) * r * 0.82], [cu + Math.sin(a) * r * 0.95, cv + Math.cos(a) * r * 0.95]]), false), 0.6); }
   const hr = ((RTIME % 12) + (RTIME % 1)) / 12 * 2 * PI, mn = (RTIME % 1) * 2 * PI;
@@ -1475,10 +1479,15 @@ function cupola(C){
   // C: {cx, cy, baseZ, kind}
   if (C.kind === 'clockTower'){
     const hw = M(2.1), shaftZ = C.baseZ + M(5.5), cz0 = shaftZ, cz1 = shaftZ + M(3.0);
-    let s = box(C.cx - hw - M(0.3), C.cy - hw - M(0.3), C.baseZ, C.cx + hw + M(0.3), C.cy + hw + M(0.3), C.baseZ + M(0.4), cmat(CUR.trimHex), tone, 1.0);  // base
-    s += box(C.cx - hw, C.cy - hw, C.baseZ + M(0.4), C.cx + hw, C.cy + hw, cz0, CUR.wall, tone, 1.1);                                                      // shaft
+    // A proper base transition where the shaft emerges from the roof (round 14 item 5): a wide skirt at the roof,
+    // a stepped plinth, then the shaft, capped by a cornice band under the clock stage.
+    let s = box(C.cx - hw - M(0.5), C.cy - hw - M(0.5), C.baseZ - M(0.35), C.cx + hw + M(0.5), C.cy + hw + M(0.5), C.baseZ + M(0.25), cmat(CUR.trimHex), tone, 1.1);  // skirt at the roof line
+    s += box(C.cx - hw - M(0.25), C.cy - hw - M(0.25), C.baseZ + M(0.25), C.cx + hw + M(0.25), C.cy + hw + M(0.25), C.baseZ + M(0.75), cmat(CUR.trimHex), tone, 1.0);  // stepped plinth
+    s += box(C.cx - hw, C.cy - hw, C.baseZ + M(0.75), C.cx + hw, C.cy + hw, cz0 - M(0.45), CUR.wall, tone, 1.1);                                           // shaft
+    s += box(C.cx - hw - M(0.2), C.cy - hw - M(0.2), cz0 - M(0.45), C.cx + hw + M(0.2), C.cy + hw + M(0.2), cz0, cmat(CUR.trimHex), tone, 1.0);            // cornice band under the clock stage
     s += box(C.cx - hw - M(0.15), C.cy - hw - M(0.15), cz0, C.cx + hw + M(0.15), C.cy + hw + M(0.15), cz1, cmat(CUR.trimHex), tone, 1.0);                   // clock stage
-    if (facing([1, 0, 0])) s += clockFace(PX(C.cx + hw + 0.02), C.cy, (cz0 + cz1) / 2, hw * 0.7);
+    if (facing([1, 0, 0])) s += clockFace(PX(C.cx + hw + 0.17), C.cy, (cz0 + cz1) / 2, hw * 0.7);
+    if (facing([0, 1, 0])) s += clockFace(PY(C.cy + hw + 0.17), C.cx, (cz0 + cz1) / 2, hw * 0.7);   // a clock on each viewer-facing side
     // pyramidal cap
     const capZ = cz1 + M(0.3), apex = [C.cx, C.cy, capZ + M(2.6)], bc = [[C.cx - hw, C.cy - hw, capZ], [C.cx + hw, C.cy - hw, capZ], [C.cx + hw, C.cy + hw, capZ], [C.cx - hw, C.cy + hw, capZ]];
     s += box(C.cx - hw, C.cy - hw, cz1, C.cx + hw, C.cy + hw, capZ, cmat(CUR.trimHex), tone, 0.9);

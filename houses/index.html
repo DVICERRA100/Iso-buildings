@@ -944,20 +944,29 @@ function buildHouse(seed, lotI){
       const along = styleKey === 'cabin' ? M(1.05) : M(1.7);   // a cabin flue is stout, not a Tudor shoulder
       const out = styleKey === 'cabin' ? M(0.78) : M(1.15);
       const bite = M(0.22);
+      // An exterior masonry chimney must climb a GABLE-END wall (a triangular wall reaching the ridge) so it reads
+      // as attached and tops out ~0.8 m above the ridge — never a stack floating off a side eave (round 14 item 6).
+      // Centre it on the ridge line so the gable wall carries it right up to the ridge. ridge 'y' -> +-y walls are
+      // gable ends; ridge 'x' -> +-x walls are gable ends.
+      const cxm = (x0 + x1) / 2, cym = (y0 + y1) / 2;
       if (styleKey === 'cabin'){
         const cr = mulberry32((seed >>> 0) ^ 0xc0a1b);
         porchDepthM = rRange(cr, 1.65, 3.3);
         logShift = Math.floor(cr() * 6);
         const side = blocks.some(bb => bb.wing) ? -1 : (cr() < 0.5 ? 1 : -1);   // a +y wing keeps the flue on the far side
-        const alongF = 0.18 + cr() * 0.55;
-        const cx0 = x0 + (x1 - x0) * alongF;
-        const cx1 = Math.max(cx0 + M(0.7), Math.min(x1 - M(0.35), cx0 + along));
-        const yA = side > 0 ? y1 - bite : y0 + bite - out;
-        const yB = side > 0 ? y1 - bite + out : y0 + bite;
-        chimneyExt = { x0: cx0, x1: cx1, y0: Math.min(yA, yB), y1: Math.max(yA, yB), z0: pilings ? zBase : GZ, mat: 'stone', side };
+        const nudge = (cr() - 0.5) * (x1 - x0) * 0.1;                            // slight seeded offset
+        const xc = x0 + (x1 - x0) * 0.3 + nudge;                                // back shoulder of the gable, clear of the central front dormer
+        const cx0 = xc - along / 2;
+        const yA = side > 0 ? y1 - bite : y0 + bite - out, yB = side > 0 ? y1 - bite + out : y0 + bite;
+        chimneyExt = { x0: cx0, x1: cx0 + along, y0: Math.min(yA, yB), y1: Math.max(yA, yB), z0: pilings ? zBase : GZ, mat: 'stone', side, axis: 'y' };
+      } else if (mainRidge === 'y'){
+        const cx0 = cxm - along / 2;
+        chimneyExt = { x0: cx0, x1: cx0 + along, y0: y1 - bite, y1: y1 - bite + out, z0: pilings ? zBase : GZ, mat: chimneyKind === 'stucco' ? 'stucco' : chimneyKind, axis: 'y' };
       } else {
-        const cx0 = x0 + (x1 - x0) * (styleKey === 'shotgun' ? 0.58 : 0.38);
-        chimneyExt = { x0: cx0, x1: Math.min(x1 - M(0.4), cx0 + along), y0: y1 - bite, y1: y1 - bite + out, z0: pilings ? zBase : GZ, mat: chimneyKind === 'stucco' ? 'stucco' : chimneyKind };
+        // ridge along x: the +x FRONT gable faces the viewer, so a chimney drawn in front of it reads as attached
+        // (not floating off a side eave). Offset to the -y shoulder so it clears the central entry.
+        const yy0 = y0 + M(0.5);
+        chimneyExt = { x0: x1 - bite, x1: x1 - bite + out, y0: yy0, y1: yy0 + along, z0: pilings ? zBase : GZ, mat: chimneyKind === 'stucco' ? 'stucco' : chimneyKind, axis: 'x' };
       }
     }
   }
@@ -2221,15 +2230,18 @@ function roofOf(b, model){
     // point only). Ridge runs along the long axis, inset half the short span -> a square gives a pyramid.
     const zp = z + peak, hg = hipGeom(b), inset = hg.inset;
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    // Foursquare reads as a pyramid: collapse the ridge to a single central apex so the four hips meet cleanly
+    // at one point instead of along a short ridge segment (round 14 item 5).
+    const pyr = model.styleKey === 'foursquare';
     const faces = [];   // [pts, isViewerSorted anchor]
     if (hg.axis === 'y'){
-      const R0 = [cx, y0 + inset, zp], R1 = [cx, y1 - inset, zp];
+      const R0 = pyr ? [cx, cy, zp] : [cx, y0 + inset, zp], R1 = pyr ? [cx, cy, zp] : [cx, y1 - inset, zp];
       faces.push([[[x1, y0, z],[x1, y1, z], R1, R0], (x1 + cy) / 2]);        // +x long slope
       faces.push([[[x0, y0, z],[x0, y1, z], R1, R0], (x0 + cy) / 2]);        // -x long slope
       faces.push([[[x0, y1, z],[x1, y1, z], R1], (cx + y1) / 2]);            // +y end triangle
       faces.push([[[x0, y0, z],[x1, y0, z], R0], (cx + y0) / 2]);            // -y end triangle
     } else {
-      const R0 = [x0 + inset, cy, zp], R1 = [x1 - inset, cy, zp];
+      const R0 = pyr ? [cx, cy, zp] : [x0 + inset, cy, zp], R1 = pyr ? [cx, cy, zp] : [x1 - inset, cy, zp];
       faces.push([[[x0, y1, z],[x1, y1, z], R1, R0], (cx + y1) / 2]);        // +y long slope
       faces.push([[[x0, y0, z],[x1, y0, z], R1, R0], (cx + y0) / 2]);        // -y long slope
       faces.push([[[x1, y0, z],[x1, y1, z], R1], (x1 + cy) / 2]);            // +x end triangle
@@ -2240,9 +2252,9 @@ function roofOf(b, model){
     s += fascia([x1, y0, z],[x1, y1, z]);                                                           // front eave fascia
     s += fascia([x0, y1, z],[x1, y1, z]);                                                           // left eave fascia
     // shingle courses on the viewer-facing slopes + the front end triangle
-    if (hg.axis === 'y'){ const R0 = [cx, y0 + inset, zp], R1 = [cx, y1 - inset, zp];
+    if (hg.axis === 'y'){ const R0 = pyr ? [cx, cy, zp] : [cx, y0 + inset, zp], R1 = pyr ? [cx, cy, zp] : [cx, y1 - inset, zp];
       s += roofTex([x1, y0, z],[x1, y1, z], R0, R1) + roofTex([x0, y0, z],[x1, y0, z], R0, R0);
-    } else { const R0 = [x0 + inset, cy, zp], R1 = [x1 - inset, cy, zp];
+    } else { const R0 = pyr ? [cx, cy, zp] : [x0 + inset, cy, zp], R1 = pyr ? [cx, cy, zp] : [x1 - inset, cy, zp];
       s += roofTex([x0, y1, z],[x1, y1, z], R0, R1) + roofTex([x1, y0, z],[x1, y1, z], R1, R1);
     }
     s += dripEdge([x1, y0, z],[x1, y1, z]) + dripEdge([x0, y1, z],[x1, y1, z]);
@@ -3062,15 +3074,20 @@ function missionParapet(b){
   const edge = [];
   for (let i = 0; i <= n; i++) edge.push([y0 + (y1 - y0) * (i / n), z + hAt(i / n)]);
   const face = [[y0, z - M(0.02)], ...edge, [y1, z - M(0.02)]];
-  const xP = b.x1 + M(0.06);
-  let s = shape(on(PX(xP), face), tone([1, 0, 0], CUR.wall), 0.65);
-  // barrel-tile coping: a terracotta capping run that follows the curved top (keeps the Spanish tile identity)
-  const tileM = matN('#b0582e', .5), ref = [xP, (y0 + y1) / 2, z + M(0.8)], up = M(0.14);
+  // The parapet is a WALL with thickness (round 14 item 5): the viewer face stays put at xP; it is backed by an
+  // inner face pt behind it, with a flat coping ribbon + the barrel-tile roll bridging the two, so it reads as a
+  // raised Mission wall with a capped top, not a thin curved vault shell.
+  const xP = b.x1 + M(0.06), pt = M(0.42), xB = xP - pt;
+  const stucco = tone([1, 0, 0], CUR.wall);
+  let s = shape(on(PX(xB), face), mix(tone([0, 1, 0], CUR.wall), '#000000', 0.14), 0.5);   // inner (back) face -> thickness
+  const tileM = matN('#b0582e', .5), capM = matN(mix(tone([0, 0, 1], CUR.wall), '#ffffff', 0.08), .5), ref = [xP, (y0 + y1) / 2, z + M(0.8)], up = M(0.16);
   for (let i = 0; i < n; i++){
     const a = edge[i], c = edge[i + 1];
-    s += poly3(on(PX(xP + 0.05), [[a[0], a[1]], [c[0], c[1]], [c[0], c[1] + up], [a[0], a[1] + up]]), tileM, 0.3, ref);
+    s += poly3([[xB, a[0], a[1]], [xP, a[0], a[1]], [xP, c[0], c[1]], [xB, c[0], c[1]]], capM, 0.4, ref);   // flat coping cap on top of the wall
+    s += poly3(on(PX(xP + 0.05), [[a[0], a[1]], [c[0], c[1]], [c[0], c[1] + up], [a[0], a[1] + up]]), tileM, 0.3, ref);   // terracotta roll on the front lip
     if (i % 2 === 0) s += `<path d="${pd(on(PX(xP + 0.06), [[(a[0] + c[0]) / 2, (a[1] + c[1]) / 2], [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2 + up]]), false)}" fill="none" stroke="#7e3a1e" stroke-width="0.5" opacity="0.6"/>`;   // tile ridges
   }
+  s += shape(on(PX(xP), face), stucco, 0.65);   // viewer-facing stucco face (drawn last, in its original place)
   return s;
 }
 function courtParts(model){
@@ -3115,8 +3132,18 @@ function clayPots(x, y, z, n){
 }
 function drawChimneyExt(model){
   const C = model.chimneyExt; if (!C) return '';
-  const peak = roofPeak(model.blocks[0]);
-  const top = peak + M(0.85);
+  const main = model.blocks[0];
+  const peak = roofPeak(main);
+  // Top ~0.8 m above the roof surface the chimney actually climbs (its local gable rake), clamped so an apex
+  // chimney tops the ridge by 0.8 m and a shoulder chimney stays a modest stack, never a tower (round 14 item 6).
+  let rakeZ = peak;
+  if (main.roof === 'gable'){
+    if ((C.axis || 'y') === 'y'){ const xm = (main.x0 + main.x1) / 2, cc = (C.x0 + C.x1) / 2;
+      rakeZ = main.z1 + (peak - main.z1) * Math.max(0, 1 - Math.abs(cc - xm) / Math.max(1, xm - main.x0)); }
+    else { const ym = (main.y0 + main.y1) / 2, cc = (C.y0 + C.y1) / 2;
+      rakeZ = main.z1 + (peak - main.z1) * Math.max(0, 1 - Math.abs(cc - ym) / Math.max(1, ym - main.y0)); }
+  }
+  const top = Math.min(peak + M(0.85), Math.max(main.z1 + M(1.4), rakeZ + M(0.85)));
   const col = C.mat === 'stone' ? '#9a9386' : '#8d4d3e';
   const skin = C.mat === 'stone' ? 'stone' : 'brick';
   const x0 = C.x0 - M(0.12), x1 = C.x1 + M(0.12), y0 = C.y0 - M(0.08), y1 = C.y1 + M(0.12);
@@ -3124,8 +3151,9 @@ function drawChimneyExt(model){
   let s = box(x0, y0, C.z0, x1, y1, h1, matN(col, .5), tone, 0.9);
   s += box(x0 + M(0.1), y0 + M(0.06), h1, x1 - M(0.1), y1 - M(0.06), h2, matN(col, .5), tone, 0.8);
   s += box(x0 + M(0.18), y0 + M(0.1), h2, x1 - M(0.18), y1 - M(0.1), top, matN(col, .5), tone, 0.75);
-  if (facing([0, 1, 0])) s += sidingOn(PY(y1 + 0.02), x0 + M(0.08), C.z0 + M(0.4), x1 - M(0.08), h1 - M(0.1), skin);
-  if (model.styleKey === 'cabin' && facing([1, 0, 0])) s += sidingOn(PX(x1 + 0.02), y0 + M(0.06), C.z0 + M(0.35), y1 - M(0.06), top - M(0.15), skin);
+  const tallX = C.axis === 'x' || model.styleKey === 'cabin';
+  if (facing([0, 1, 0])) s += sidingOn(PY(y1 + 0.02), x0 + M(0.08), C.z0 + M(0.4), x1 - M(0.08), (C.axis === 'y' ? h1 : top) - M(0.12), skin);
+  if (tallX && facing([1, 0, 0])) s += sidingOn(PX(x1 + 0.02), y0 + M(0.06), C.z0 + M(0.35), y1 - M(0.06), top - M(0.15), skin);
   s += box(x0 + M(0.12), y0 + M(0.04), top, x1 - M(0.12), y1 - M(0.02), top + M(0.12), matN('#6e6258', .45), tone, 0.5);
   s += clayPots((x0 + x1) / 2, (y0 + y1) / 2, top + M(0.12), 2);
   SMOKE = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: top + M(0.12) + M(0.24) };
@@ -3226,9 +3254,11 @@ function dormerParts(model){
   const zAt = x => zE + (zR - zE) * ((x - xE) / span);
   for (const w of dl){
     const cy = w.u, hy = M(0.58);
-    const xF = xE + span * 0.58, xB = xE + span * 0.8;
+    // Sit the dormer mid-slope (base well up from the eave, head clearly below the ridge) rather than jammed
+    // near the ridge, so it reads as a real dormer centred on the slope (round 14 item 5: cape, coastal).
+    const xF = xE + span * 0.4, xB = xE + span * 0.62;
     const zF = zAt(xF), zB = zAt(xB);
-    const top = Math.min(zF + M(0.95), zR - M(0.35));
+    const top = Math.min(zF + M(0.95), zR - M(0.55));
     if (top < zF + M(0.5)) continue;
     const yL = cy - hy, yR = cy + hy, refL = [xF, cy, zF];
     let svg = poly3([[xF, yL, zF],[xF, yR, zF],[xF, yR, top],[xF, yL, top]], CUR.wall, 0.9, refL);
