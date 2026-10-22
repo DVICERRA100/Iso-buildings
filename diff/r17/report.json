@@ -1,0 +1,566 @@
+{
+  "crops": [
+    {
+      "file": "houses-winter-day-01.png",
+      "box": {
+        "x": 638,
+        "y": 218,
+        "x1": 1062,
+        "y1": 510
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-02.png",
+      "box": {
+        "x": 1466,
+        "y": 282,
+        "x1": 1534,
+        "y1": 350
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-03.png",
+      "box": {
+        "x": 130,
+        "y": 458,
+        "x1": 442,
+        "y1": 654
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-04.png",
+      "box": {
+        "x": 1114,
+        "y": 766,
+        "x1": 1546,
+        "y1": 1094
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-05.png",
+      "box": {
+        "x": 66,
+        "y": 778,
+        "x1": 434,
+        "y1": 994
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-06.png",
+      "box": {
+        "x": 598,
+        "y": 826,
+        "x1": 1042,
+        "y1": 1110
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-07.png",
+      "box": {
+        "x": 734,
+        "y": 1206,
+        "x1": 826,
+        "y1": 1326
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-08.png",
+      "box": {
+        "x": 78,
+        "y": 1326,
+        "x1": 306,
+        "y1": 1546
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-09.png",
+      "box": {
+        "x": 1186,
+        "y": 1342,
+        "x1": 1378,
+        "y1": 1626
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-10.png",
+      "box": {
+        "x": 614,
+        "y": 1382,
+        "x1": 810,
+        "y1": 1542
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-11.png",
+      "box": {
+        "x": 850,
+        "y": 1382,
+        "x1": 1062,
+        "y1": 1570
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-12.png",
+      "box": {
+        "x": 1486,
+        "y": 1410,
+        "x1": 1530,
+        "y1": 1454
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-13.png",
+      "box": {
+        "x": 1318,
+        "y": 1710,
+        "x1": 1434,
+        "y1": 1814
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-14.png",
+      "box": {
+        "x": 1478,
+        "y": 1834,
+        "x1": 1522,
+        "y1": 1886
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-15.png",
+      "box": {
+        "x": 1170,
+        "y": 1862,
+        "x1": 1338,
+        "y1": 2062
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-16.png",
+      "box": {
+        "x": 630,
+        "y": 1878,
+        "x1": 1034,
+        "y1": 2094
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-winter-day-17.png",
+      "box": {
+        "x": 46,
+        "y": 1918,
+        "x1": 466,
+        "y1": 2118
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-01.png",
+      "box": {
+        "x": 638,
+        "y": 218,
+        "x1": 1062,
+        "y1": 510
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-02.png",
+      "box": {
+        "x": 1454,
+        "y": 294,
+        "x1": 1522,
+        "y1": 370
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-03.png",
+      "box": {
+        "x": 130,
+        "y": 498,
+        "x1": 422,
+        "y1": 650
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-04.png",
+      "box": {
+        "x": 110,
+        "y": 818,
+        "x1": 242,
+        "y1": 922
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-05.png",
+      "box": {
+        "x": 586,
+        "y": 838,
+        "x1": 670,
+        "y1": 954
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-06.png",
+      "box": {
+        "x": 1246,
+        "y": 926,
+        "x1": 1494,
+        "y1": 1082
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-07.png",
+      "box": {
+        "x": 782,
+        "y": 986,
+        "x1": 966,
+        "y1": 1106
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-08.png",
+      "box": {
+        "x": 738,
+        "y": 1206,
+        "x1": 826,
+        "y1": 1322
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-09.png",
+      "box": {
+        "x": 70,
+        "y": 1378,
+        "x1": 226,
+        "y1": 1542
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-10.png",
+      "box": {
+        "x": 886,
+        "y": 1382,
+        "x1": 1058,
+        "y1": 1546
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-11.png",
+      "box": {
+        "x": 558,
+        "y": 1394,
+        "x1": 638,
+        "y1": 1454
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-12.png",
+      "box": {
+        "x": 1470,
+        "y": 1422,
+        "x1": 1538,
+        "y1": 1486
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-13.png",
+      "box": {
+        "x": 1218,
+        "y": 1518,
+        "x1": 1366,
+        "y1": 1622
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-14.png",
+      "box": {
+        "x": 1314,
+        "y": 1718,
+        "x1": 1426,
+        "y1": 1814
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-15.png",
+      "box": {
+        "x": 1078,
+        "y": 1890,
+        "x1": 1138,
+        "y1": 1942
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-16.png",
+      "box": {
+        "x": 1182,
+        "y": 1934,
+        "x1": 1338,
+        "y1": 2058
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-17.png",
+      "box": {
+        "x": 162,
+        "y": 1954,
+        "x1": 406,
+        "y1": 2110
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-18.png",
+      "box": {
+        "x": 662,
+        "y": 1954,
+        "x1": 922,
+        "y1": 2090
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-01.png",
+      "box": {
+        "x": 114,
+        "y": 214,
+        "x1": 546,
+        "y1": 594
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-02.png",
+      "box": {
+        "x": 1134,
+        "y": 266,
+        "x1": 1598,
+        "y1": 594
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-03.png",
+      "box": {
+        "x": 826,
+        "y": 466,
+        "x1": 870,
+        "y1": 510
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-04.png",
+      "box": {
+        "x": 966,
+        "y": 546,
+        "x1": 1074,
+        "y1": 594
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-05.png",
+      "box": {
+        "x": 1182,
+        "y": 726,
+        "x1": 1526,
+        "y1": 938
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-06.png",
+      "box": {
+        "x": 658,
+        "y": 770,
+        "x1": 702,
+        "y1": 814
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-07.png",
+      "box": {
+        "x": 762,
+        "y": 830,
+        "x1": 842,
+        "y1": 970
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-08.png",
+      "box": {
+        "x": 250,
+        "y": 890,
+        "x1": 410,
+        "y1": 966
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-09.png",
+      "box": {
+        "x": 442,
+        "y": 1014,
+        "x1": 546,
+        "y1": 1062
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-10.png",
+      "box": {
+        "x": 966,
+        "y": 1014,
+        "x1": 1074,
+        "y1": 1062
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-11.png",
+      "box": {
+        "x": 1494,
+        "y": 1014,
+        "x1": 1598,
+        "y1": 1062
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-summer-day-01.png",
+      "box": {
+        "x": 0,
+        "y": 0,
+        "x1": 1600,
+        "y1": 2400
+      },
+      "commit": "22b134e"
+    }
+  ],
+  "perf": {
+    "houses": {
+      "HEAD": {
+        "steadyMs": 50,
+        "frameMs": 483.3,
+        "frames": 27,
+        "steadyN": 5,
+        "part": 0.3,
+        "pageSteady": 43.9,
+        "imgs": 23,
+        "vecs": 0,
+        "samples": [
+          50,
+          50
+        ]
+      },
+      "7c3cc7c": {
+        "steadyMs": 50,
+        "frameMs": 433.3,
+        "frames": 28,
+        "steadyN": 4,
+        "part": 0.3,
+        "pageSteady": 39.45,
+        "imgs": 24,
+        "vecs": 0,
+        "samples": [
+          50,
+          50
+        ]
+      }
+    },
+    "civic": {
+      "HEAD": {
+        "steadyMs": 33.3,
+        "frameMs": 333.3,
+        "frames": 69,
+        "steadyN": 50,
+        "part": 0.3,
+        "pageSteady": 42.27,
+        "imgs": 8,
+        "vecs": 0,
+        "samples": [
+          33.3,
+          33.3
+        ]
+      },
+      "7c3cc7c": {
+        "steadyMs": 33.3,
+        "frameMs": 50.1,
+        "frames": 86,
+        "steadyN": 67,
+        "part": 0.3,
+        "pageSteady": 47.82,
+        "imgs": 8,
+        "vecs": 0,
+        "samples": [
+          33.3,
+          33.3
+        ]
+      }
+    }
+  },
+  "scenes": [
+    {
+      "commit": "22b134e",
+      "key": "houses-winter-day",
+      "exact": 108986,
+      "regions": 17,
+      "labels": "queen anne #00000002 | coastal · on pilings #0000000a | craftsman #0000001d | spanish #00000001 | shotgun #00000029 | st. louis #0000000e | prairie #0000002c | foursquare #00000059 | tudor #0000000d | colonial #0000000c | cape #00000017 | ranch #0000003c"
+    },
+    {
+      "commit": "22b134e",
+      "key": "houses-summer-day",
+      "exact": 61186,
+      "regions": 18,
+      "labels": "queen anne #00000002 | coastal · on pilings #0000000a | craftsman #0000001d | spanish #00000001 | shotgun #00000029 | st. louis #0000000e | prairie #0000002c | foursquare #00000059 | tudor #0000000d | colonial #0000000c | cape #00000017 | ranch #0000003c"
+    },
+    {
+      "commit": "22b134e",
+      "key": "civic-winter-day",
+      "exact": 3537976,
+      "regions": 11,
+      "labels": "library #00000005 | church #00000001 | school #00000001 | post office #00000001 | fire station #00000002 | town hall #00000003"
+    },
+    {
+      "commit": "22b134e",
+      "key": "civic-summer-day",
+      "exact": 3501898,
+      "regions": 1,
+      "labels": "library #00000005 | church #00000001 | school #00000001 | post office #00000001 | fire station #00000002 | town hall #00000003"
+    }
+  ]
+}
