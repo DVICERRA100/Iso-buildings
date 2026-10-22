@@ -1959,17 +1959,11 @@ function roofLeaves(c, ref){
   }
   return s;
 }
-// Roof snow leaves the static bitmap whenever the prop layer is live, so a play sweep scales it
-// every frame instead of stepping with the lighting quant. A still draws it at full size.
-function emitSnow(svg, at){
-  if (!svg) return '';
-  if (SPLIT_PROPS && PROP_SINK && at){
-    const anc = P(at[0], at[1], at[2] == null ? GZ : at[2]);
-    PROP_SINK.push({ svg, ax: anc[0], ay: anc[1], at, k: 'snow' });
-    return '';
-  }
-  return svg;
-}
+// Roof snow is drawn inline with its roof face so it depth-sorts as one unit with the slope it sits on
+// (round 15 item 1). It belongs to the building art, not the occlusion-masked prop layer: as a prop it was
+// clipped away where it overlapped the building silhouette, leaving front slopes bare. It bakes into the
+// static bitmap per lighting quant like the rest of the roof.
+function emitSnow(svg, at){ return svg || ''; }
 function snowFace(c, ref, heavy){
   if (!SNOW_ON || !c || c.length < 3) return '';
   let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
@@ -1995,9 +1989,8 @@ function snowFace(c, ref, heavy){
     // icicles (item 4): hang ONLY from a near-horizontal drip edge — a true eave where meltwater runs off — never
     // from a gable rake (a steep lowest edge). Draw them in clusters, longer, so they read at page size.
     if (Math.abs(eA[2] - eB[2]) < len * 0.3){
-      // While Play (or a reroll grow) is running, icicles are drawn at full length into PROP_SINK and scaled
-      // every frame. A still leaves them in the roof art at the settled length.
-      const ig = SPLIT_PROPS ? 1.1 : seasonGrow(0.6 + 0.5 * WGROW, 1.1);
+      // icicles hang with their eave in the roof art (item 1) at the settled length.
+      const ig = 1.1;
       const nC = Math.max(2, Math.round(len / M(1.35)));      // cluster anchors along the eave
       for (let ci = 0; ci < nC; ci++){
         const base = (ci + 0.5) / nC + (jig(ci * 3) - 0.5) * 0.08;
@@ -2012,8 +2005,7 @@ function snowFace(c, ref, heavy){
           const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] + M(0.02)];
           const tip = [b0[0], b0[1], b0[2] - L - M(0.06)];
           const frag = fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
-          if (SPLIT_PROPS && PROP_SINK){ const anc = P(b0[0], b0[1], b0[2]); PROP_SINK.push({ svg: frag, ax: anc[0], ay: anc[1], at: b0, k: 'icicle' }); }
-          else s += frag;
+          s += frag;
         }
       }
     }
@@ -2021,14 +2013,14 @@ function snowFace(c, ref, heavy){
   // heavy blanket (log cabin in winter): a second sheet lifted along the slope normal, plus a thick
   // eave edge, so the snow reads as a load and not a tint. Other styles never pass heavy.
   if (heavy){
-    const lift = SPLIT_PROPS ? M(0.52) : M(0.52) * (0.4 + 0.6 * clamp01(WGROW));
+    const lift = M(0.52) * (0.4 + 0.6 * clamp01(WGROW));
     const up = c.map(p => [p[0] + n[0] * lift, p[1] + n[1] * lift, p[2] + n[2] * lift]);
     s += fill(pd(up), tone(n, SNOWMAT));
     const ord = c.map((p, i) => i).sort((i, j) => c[i][2] - c[j][2]);
     const i0 = ord[0], i1 = ord[1];
     s += poly3([c[i0], c[i1], up[i1], up[i0]], SNOWMAT, 0.4, ref);
   }
-  return emitSnow(s, c[0]);
+  return s;
 }
 // a plain shaded snow sheet on a small roof face (dormer slope, cupola face, turret bell) — no eave lip or
 // icicles. Steep faces hold a light dusting, flatter faces a fuller cap (round 14 item 8).
@@ -3782,34 +3774,41 @@ function smokePart(src){
    shots (so the shot reads fully settled), and growing 0->1 over PROP_MS seconds after a user reroll — the
    same signal the building assembly uses, just over a longer window. Occasional events (roof-slide,
    branch-clump, flurry) run continuously off CLOCK+seed, so the live page keeps moving after it settles. */
-// snow banked against a wall/fence plane: a wavy wedge, highest at the plane, tapering to the ground.
 // ax 'x' -> plane at x=line spanning u in [u0,u1] (u is y); ax 'y' -> plane at y=line spanning u (u is x).
-// A snowdrift banked against a wall/fence on its DOWNWIND side (item 3): a lumpy mound with an uneven crest, a
-// rounded outer slope and a brighter lip curling just past the crest (downwind). Each face is sun-shaded by its
-// own normal (poly3), so the slope away from the sun reads darker. `gaps` (array of [u0,u1]) leaves clear breaks
-// where a door or path meets the wall. dir = +1/-1 is the downwind direction (which side the drift tails onto).
+// A drift banked against a wall / fence / step on its downwind side (round 15 item 2): ONE filled lumpy
+// silhouette per run, not a strip of lofted quads — no grid, no seams. The crest at the wall is uneven, a
+// bright lip curls over the downwind edge, the sunlit roll sits on top and a soft shade hugs the foot. Gaps
+// leave the door/path clear; each contiguous run is its own filled shape.
 function snowBank(ax, line, u0, u1, dir, h, gaps){
   if (!SNOW_ON || u1 - u0 < M(0.4)) return '';
   const grow = seasonGrow(0.5 + 0.5 * WGROW, 1), hz = h * grow, depth = (M(0.5) + h * 0.95) * grow;
-  const n = Math.max(3, Math.round((u1 - u0) / M(0.68)));
   const mk = (uu, out, z) => ax === 'x' ? [line + out, uu, z] : [uu, line + out, z];
-  const ref = mk((u0 + u1) / 2, -dir * M(2), GZ);
-  const crest = i => { const uu = u0 + (u1 - u0) * i / n;
-    const j1 = winHash(line * 0.3 + (ax === 'x' ? 0 : 7), uu * 1.7), j2 = winHash(uu * 0.9, line * 0.5);
+  const crestZ = uu => { const j1 = winHash(line * 0.3 + (ax === 'x' ? 0 : 7), uu * 1.7);
     const lump = 0.56 + 0.34 * j1 + 0.12 * Math.sin(uu * 2.3 + line * 0.7);     // uneven, rounded crest
-    return { uu, cz: GZ + hz * Math.max(0.3, lump), toe: dir * depth * (0.7 + 0.5 * j2) }; };
-  const inGap = uu => gaps && gaps.some(g => uu > g[0] && uu < g[1]);
-  let s = '', a = crest(0);
-  for (let i = 1; i <= n; i++){ const b = crest(i);
-    if (inGap((a.uu + b.uu) / 2)){ a = b; continue; }                           // leave the door/path clear
-    const sh = u => GZ + (u.cz - GZ) * 0.5;                                      // mid shoulder rounds the profile
-    const wa = mk(a.uu, 0, a.cz), wb = mk(b.uu, 0, b.cz);                        // crest at the wall
-    const sa = mk(a.uu, a.toe * 0.5, sh(a)), sb = mk(b.uu, b.toe * 0.5, sh(b)); // shoulder
-    const ta = mk(a.uu, a.toe, GZ + 0.02), tb = mk(b.uu, b.toe, GZ + 0.02);     // toe at the ground
-    s += poly3([wa, wb, sb, sa], SNOWMAT, 0.4, ref) + poly3([sa, sb, tb, ta], SNOWMAT, 0.3, ref);
-    const la = mk(a.uu, dir * depth * 0.2, a.cz + M(0.05)), lb = mk(b.uu, dir * depth * 0.2, b.cz + M(0.05));
-    s += poly3([wa, wb, lb, la], { l: '#fcfdff', m: SNOWMAT.l, d: SNOWMAT.m }, 0.25, ref);   // bright lip curling downwind
-    a = b; }
+    return GZ + hz * Math.max(0.3, lump); };
+  const toeOut = uu => dir * depth * (0.7 + 0.5 * winHash(uu * 0.9, line * 0.5));
+  // split the span into contiguous runs around the gaps
+  const cuts = [u0];
+  if (gaps) for (const g of gaps){ const a = Math.max(u0, g[0]), b = Math.min(u1, g[1]); if (b > a) cuts.push(a, b); }
+  cuts.push(u1);
+  let s = '';
+  for (let e = 0; e + 1 < cuts.length; e += 2){
+    const ua = cuts[e], ub = cuts[e + 1];
+    if (ub - ua < M(0.4)) continue;
+    const ns = Math.max(5, Math.round((ub - ua) / M(0.28)));
+    const crest = [], shoulder = [], toe = [], lip = [];
+    for (let i = 0; i <= ns; i++){ const uu = ua + (ub - ua) * i / ns, cz = crestZ(uu), to = toeOut(uu);
+      crest.push(mk(uu, 0, cz));
+      shoulder.push(mk(uu, to * 0.4, GZ + (cz - GZ) * 0.5));
+      toe.push(mk(uu, to, GZ + 0.02));
+      lip.push(mk(uu, dir * depth * 0.18, cz + M(0.05))); }
+    const sil = [...toe, ...crest.slice().reverse()];
+    s += `<path d="${pd(sil)}" fill="${SNOWMAT.m}"/>`;                                            // filled drift body
+    s += `<path d="${pd([...shoulder, ...crest.slice().reverse()])}" fill="${SNOWMAT.l}"/>`;     // sunlit upper roll
+    s += `<path d="${pd([...toe, ...shoulder.slice().reverse()])}" fill="${SNOWMAT.d}" opacity="0.4"/>`;   // shaded foot
+    s += `<path d="${pd([...crest, ...lip.slice().reverse()])}" fill="#fcfdff"/>`;                // bright lip curling downwind
+    s += `<path d="${pd(sil)}" fill="none" stroke="${mix(SNOWMAT.d, INK, 0.22)}" stroke-width="0.7" opacity="0.4"/>`;   // one soft rim
+  }
   return s;
 }
 // a low plowed/shoveled berm running along an edge (two of them flank a walk/drive)
