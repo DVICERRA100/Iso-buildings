@@ -205,8 +205,11 @@ function occluderOf(model){
 const occludeBehind = (hole, inner) => { if (!hole || !inner) return inner; const id = 'oc' + (++_clipN);
   return `<clipPath id="${id}"><path clip-rule="evenodd" d="M-90000 -90000H90000V90000H-90000Z${hole}"/></clipPath><g clip-path="url(#${id})">${inner}</g>`; };
 // depth-sort the moving parts and mask each one that sits behind the building mass
+// One visibility path for anything drawn over the baked building: depth order, then the
+// building silhouette hides a part whose anchor is behind the mass. forceClip is for a part
+// whose anchor sits in the yard while its geometry (a rake handle, a spray arc) crosses the roof.
 const byDepthOcc = (parts, occ) => parts.filter(Boolean).sort((p, q) => depthOf(p.at) - depthOf(q.at))
-  .map(p => depthOf(p.at) < occ.dF ? occludeBehind(occ.hole, p.svg) : p.svg).join('');
+  .map(p => (p.forceClip || depthOf(p.at) < occ.dF) ? occludeBehind(occ.hole, p.svg) : p.svg).join('');
 
 /* ---------- constant on-screen line weight ----------
    Stroke widths are written in model units, and each figure is zoomed to fill the frame, so a small
@@ -1452,7 +1455,9 @@ function applyCuts(pts, cuts){
   return p.length >= 3 ? p : [];
 }
 function valleyStrips(pts, cuts){
-  if (!cuts.length) return '';
+  // Snow covers the valley the way it covers shingle courses. The raised flashing
+  // is a light band along the cut, and under snow it reads as a white diagonal strip.
+  if (!cuts.length || SNOW_ON) return '';
   const flash = matN('#d4cfc2', 0.4); let s = '';
   for (let i = 0; i < pts.length; i++){
     const a = pts[i], b = pts[(i + 1) % pts.length];
@@ -1937,6 +1942,24 @@ function drawCornice(b, model){
 }
 // fallen snow on one roof slope: a snow blanket shaded by the slope normal, a wavy lip at the eave,
 // and short icicles hanging below. Only on visible, not-too-steep slopes. Follows the roof plane.
+// A drip edge is a real side of the face: near-horizontal and in the face's lowest band.
+// The two globally lowest vertices are not always that side — after a valley cut they can be
+// a chord across the slope, which draws a white snow diagonal and hangs icicles mid-slope.
+function dripEdges(c){
+  const out = [];
+  let zMin = Infinity;
+  for (let i = 0; i < c.length; i++) if (c[i][2] < zMin) zMin = c[i][2];
+  const band = zMin + M(0.4);
+  for (let i = 0; i < c.length; i++){
+    const a = c[i], b = c[(i + 1) % c.length];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    if (len < M(0.5)) continue;
+    if (Math.abs(a[2] - b[2]) > len * 0.22) continue;   // a gable rake sheds; it does not drip
+    if (Math.max(a[2], b[2]) > band) continue;          // valley, dormer eave, mid-slope cut
+    out.push([a, b, len]);
+  }
+  return out;
+}
 // autumn: a scatter of fallen leaves on a visible, not-too-steep roof slope, denser toward the eave/gutter
 // (round 13 item 5). In the static roof art, so iso-figure draw order culls it where a nearer part covers it.
 function roofLeaves(c, ref){
@@ -1944,8 +1967,10 @@ function roofLeaves(c, ref){
   let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
   if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
   if (n[2] < 0.12 || !facing(n)) return '';
-  const sorted = c.slice().sort((a, b) => a[2] - b[2]), eA = sorted[0], eB = sorted[1], cen = avg(c);
-  const len = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]);
+  const edges = dripEdges(c);
+  if (!edges.length) return '';
+  edges.sort((a, b) => b[2] - a[2]);
+  const eA = edges[0][0], eB = edges[0][1], len = edges[0][2], cen = avg(c);
   if (len < M(0.6)) return '';
   const mid = [(eA[0] + eB[0]) / 2, (eA[1] + eB[1]) / 2, (eA[2] + eB[2]) / 2];
   const up = norm([cen[0] - mid[0], cen[1] - mid[1], cen[2] - mid[2]]);     // eave -> up the slope
@@ -1971,41 +1996,32 @@ function snowFace(c, ref, heavy){
   if (n[2] < 0.1) return '';                                   // steep faces shed snow
   const cov = clamp01((n[2] - 0.1) / 0.5);                     // flatter slopes hold more
   let s = fill(pd(c), tone(n, SNOWMAT), `opacity="${(0.55 + 0.45 * cov).toFixed(2)}"`);
-  const sorted = c.slice().sort((a, b) => a[2] - b[2]);
-  const eA = sorted[0], eB = sorted[1];
-  const len = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]);
-  // the overhanging lip + icicles stick out past the eave into the air below it. A roof slope's normal points UP,
-  // so every slope passes the up-facing visibility test — but on a BACK slope the eave is the far (upper) edge and
-  // its icicles would drape down over the roof in front. Only draw them where the eave's OUTWARD horizontal
-  // direction points toward the viewer, i.e. a true front/side eave with open air below (item 1).
+  // Lip and icicles only on a visible drip edge (dripEdges). A roof normal points up, so a back
+  // slope still passes visibility; its eave faces away and must not drape icicles over the roof in front.
   const [_ra, _rb] = rotXY(n[0], n[1]);
-  if (_ra + _rb > 0.02 && len > M(0.5)){
-    const dir = [(eB[0] - eA[0]) / len, (eB[1] - eA[1]) / len, (eB[2] - eA[2]) / len];
-    const jig = i => { const x = Math.sin((eA[0] + eB[1] + i * 1.7) * 12.9898) * 43758.5453; return x - Math.floor(x); };
-    const m = Math.max(3, Math.round(len / M(0.6))), top = [], bot = [];
-    for (let i = 0; i <= m; i++){ const fr = i / m, p = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
-      top.push([p[0], p[1], p[2] + M(0.18)]); bot.push([p[0], p[1], p[2] - M(0.1) - M(0.12) * jig(i)]); }
-    s += fill(pd([...top, ...bot.reverse()]), SNOWMAT.l);       // wavy snow lip overhanging the eave
-    // icicles (item 4): hang ONLY from a near-horizontal drip edge — a true eave where meltwater runs off — never
-    // from a gable rake (a steep lowest edge). Draw them in clusters, longer, so they read at page size.
-    if (Math.abs(eA[2] - eB[2]) < len * 0.3){
-      // icicles hang with their eave in the roof art (item 1) at the settled length.
+  if (_ra + _rb > 0.02){
+    for (const [eA, eB, len] of dripEdges(c)){
+      const dir = [(eB[0] - eA[0]) / len, (eB[1] - eA[1]) / len, (eB[2] - eA[2]) / len];
+      const jig = i => { const x = Math.sin((eA[0] + eB[1] + i * 1.7) * 12.9898) * 43758.5453; return x - Math.floor(x); };
+      const m = Math.max(3, Math.round(len / M(0.6))), top = [], bot = [];
+      for (let i = 0; i <= m; i++){ const fr = i / m, p = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
+        top.push([p[0], p[1], p[2] + M(0.18)]); bot.push([p[0], p[1], p[2] - M(0.1) - M(0.12) * jig(i)]); }
+      s += fill(pd([...top, ...bot.reverse()]), SNOWMAT.l);
       const ig = 1.1;
-      const nC = Math.max(2, Math.round(len / M(1.35)));      // cluster anchors along the eave
+      const nC = Math.max(2, Math.round(len / M(1.35)));
       for (let ci = 0; ci < nC; ci++){
         const base = (ci + 0.5) / nC + (jig(ci * 3) - 0.5) * 0.08;
-        const cnt = 2 + Math.floor(jig(ci * 5 + 1) * 3);      // 2..4 icicles per cluster
+        const cnt = 2 + Math.floor(jig(ci * 5 + 1) * 3);
         for (let j = 0; j < cnt; j++){
           const fr = base + (j - (cnt - 1) / 2) * (M(0.15) / len);
           if (fr <= 0.03 || fr >= 0.97) continue;
           const jg = jig(ci * 7 + j * 2), mid = Math.floor(cnt / 2);
           const b0 = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
-          const ww = M(0.085), L = M(0.5 + 0.8 * jg) * ig * (j === mid ? 1.18 : 0.78 + 0.4 * jg);   // middle icicle longest
+          const ww = M(0.085), L = M(0.5 + 0.8 * jg) * ig * (j === mid ? 1.18 : 0.78 + 0.4 * jg);
           const p1 = [b0[0] - dir[0] * ww, b0[1] - dir[1] * ww, b0[2] + M(0.02)];
           const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] + M(0.02)];
           const tip = [b0[0], b0[1], b0[2] - L - M(0.06)];
-          const frag = fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
-          s += frag;
+          s += fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
         }
       }
     }
@@ -2016,9 +2032,10 @@ function snowFace(c, ref, heavy){
     const lift = M(0.52) * (0.4 + 0.6 * clamp01(WGROW));
     const up = c.map(p => [p[0] + n[0] * lift, p[1] + n[1] * lift, p[2] + n[2] * lift]);
     s += fill(pd(up), tone(n, SNOWMAT));
-    const ord = c.map((p, i) => i).sort((i, j) => c[i][2] - c[j][2]);
-    const i0 = ord[0], i1 = ord[1];
-    s += poly3([c[i0], c[i1], up[i1], up[i0]], SNOWMAT, 0.4, ref);
+    for (const [eA, eB] of dripEdges(c)){
+      const i0 = c.indexOf(eA), i1 = c.indexOf(eB);
+      if (i0 >= 0 && i1 >= 0) s += poly3([c[i0], c[i1], up[i1], up[i0]], SNOWMAT, 0.4, ref);
+    }
   }
   return s;
 }
@@ -3994,13 +4011,17 @@ function leafPilePart(p){
     const cx = p.x + Math.cos(a) * rr * 0.72, cy = p.y + Math.sin(a) * rr * 0.5, cz = GZ + M(0.04) + rng() * R * 0.16, rad = R * (0.3 + 0.24 * rng());
     svg += fill(pd(on(PZ(cz), blobUV(cx, cy, rad, rad * 0.68, seed + k * 3, 10))), LEAFCOLS[Math.floor(rng() * LEAFCOLS.length)], 'opacity="0.92"'); }
   svg += ink(pd(on(PZ(GZ + M(0.05)), blobUV(p.x, p.y, R * 0.85, R * 0.55, seed + 1, 14)), false), 0.3);
+  // The rake is tall enough to cross the roof in screen space. It is its own sorted part so the
+  // building silhouette can hide the handle where the handle is behind the roof; the pile stays low.
+  let rake = '';
   if (p.rake){
     const bx = p.x - R * 0.7, by = p.y + R * 0.2, tx = p.x - R * 1.7, ty = p.y - M(0.25), tz = GZ + M(1.5);
-    svg += rod([bx, by, GZ + M(0.05)], [tx, ty, tz], M(0.022), matN('#b98a4a', .4), tone, 0.8);
+    rake += rod([bx, by, GZ + M(0.05)], [tx, ty, tz], M(0.022), matN('#b98a4a', .4), tone, 0.8);
     const hd = P(bx, by, GZ + M(0.04));
-    for (let k = -3; k <= 3; k++){ const tp = P(bx + k * M(0.05), by, GZ + M(0.01)); svg += `<path d="M${f(hd[0])} ${f(hd[1])} L${f(tp[0])} ${f(tp[1])}" stroke="#9c7238" stroke-width="1" stroke-linecap="round"/>`; }
+    for (let k = -3; k <= 3; k++){ const tp = P(bx + k * M(0.05), by, GZ + M(0.01)); rake += `<path d="M${f(hd[0])} ${f(hd[1])} L${f(tp[0])} ${f(tp[1])}" stroke="#9c7238" stroke-width="1" stroke-linecap="round"/>`; }
   }
-  return { at: [p.x - R, p.y - R, GZ], svg };
+  if (!SPLIT_PROPS) svg += rake;
+  return { at: [p.x - R, p.y - R, GZ], svg, rake: SPLIT_PROPS ? rake : '' };
 }
 // a squat ribbed pumpkin with a stem (screen-space disc, shaded); grows a touch with WGROW.
 function pumpkinPart(p){
@@ -4106,7 +4127,7 @@ function sprinklerPart(sp){
   return { at: [sp.x, sp.y, GZ], svg };
 }
 // The spray is mounted once and only rotated. Rebuilding the arcs every frame repainted the whole card.
-function sprinklerMount(sp, k){
+function sprinklerMount(sp, k, card){
   const base = P(sp.x, sp.y, GZ + M(0.12)), head = P(sp.x, sp.y, GZ + M(0.22));
   let spray = '';
   const dir = Math.PI * 0.75, capR = sp.maxR || M(1.9);
@@ -4119,7 +4140,10 @@ function sprinklerMount(sp, k){
   }
   const stand = `<path d="M${f(base[0])} ${f(base[1])} L${f(head[0])} ${f(head[1])}" stroke="#2f3c2f" stroke-width="2.2" stroke-linecap="round"/>`
     + `<circle cx="${f(head[0])}" cy="${f(head[1])}" r="2.3" fill="#3a4a3a" stroke="${INK}" stroke-width="0.6"/>`;
-  return `<g class="sp" data-k="${k}" data-ph="${sp.phase.toFixed(4)}" data-hx="${f(head[0])}" data-hy="${f(head[1])}">${stand}<g class="spray">${spray}</g></g>`;
+  // The fan points back toward the house and bows up in screen space. Clip it to the building
+  // silhouette so the arcs cannot paint over the roof; the stand stays in the yard.
+  const clip = card == null ? '' : ` clip-path="url(#occ${card})"`;
+  return `<g class="sp" data-k="${k}" data-ph="${sp.phase.toFixed(4)}" data-hx="${f(head[0])}" data-hy="${f(head[1])}">${stand}<g${clip}><g class="spray">${spray}</g></g></g>`;
 }
 // summer dusk/night: a few tiny blinking fireflies drifting low over the lawn (ISO-GLOW bloom, very subtle).
 function firefliesSvg(model, occ){
@@ -4370,21 +4394,24 @@ function drawHouse(model){
   for (const sp of shrubParts(model)) lot(sp);
   lot(mailboxPart(model, treeSpots));
   if (!ASM && TREE_SINK){
-    for (const t of treeSpots){ const part = treePart(t); if (part && part.svg) TREE_SINK.push({ svg: part.svg, at: part.at, x: t.x, y: t.y }); }
+    for (const t of treeSpots){ const part = treePart(t); if (part && part.svg) TREE_SINK.push({ svg: part.svg, at: part.at, x: t.x, y: t.y, rad: t.rad || 0 }); }
   } else for (const t of treeSpots) lot(swayTree(treePart(t), t));
   // During Play or a reroll grow, seasonal props are captured at full settled size and scaled by a
   // transform every frame (continuous, not the 0.33 h lighting step). Stills keep them in the bitmap.
   if (SPLIT_PROPS && PROP_SINK){
     const sw = WGROW, sply = PLAYING;
     WGROW = 1; PLAYING = false;
-    const take = (part, k) => {
+    const take = (part, k, forceClip) => {
       if (!part || !part.svg) return;
       const piv = P(part.at[0], part.at[1], part.at[2] || GZ);
-      PROP_SINK.push({ svg: part.svg, ax: piv[0], ay: piv[1], at: part.at, k });
+      PROP_SINK.push({ svg: part.svg, ax: piv[0], ay: piv[1], at: part.at, k, forceClip: !!forceClip });
     };
     for (const wp of winterParts(model)) take(wp, wp.k || 'bank');
     // snow angels dropped (round 14 item 1)
-    if (SEASON === 'autumn'){ for (const p of model.leafPiles) take(leafPilePart(p), 'leaf'); for (const p of model.pumpkins) take(pumpkinPart(p), 'pump'); }
+    if (SEASON === 'autumn'){
+      for (const p of model.leafPiles){ const lp = leafPilePart(p); take(lp, 'leaf'); if (lp && lp.rake) take({ svg: lp.rake, at: lp.at }, 'leaf', true); }
+      for (const p of model.pumpkins) take(pumpkinPart(p), 'pump');
+    }
     else if (SEASON === 'spring'){ for (const fb of model.flowerBeds) take(flowerPart(fb), 'ease'); }
     WGROW = sw; PLAYING = sply;
   } else {
@@ -4587,7 +4614,7 @@ function buildCard(i){
     `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true"><defs>` +
       `<symbol id="leaf${i}" overflow="visible"><ellipse rx="2.4" ry="1.08" fill="currentColor"/></symbol>` +
       `<clipPath id="occ${i}"><path clip-rule="evenodd" d="M-90000 -90000H90000V90000H-90000Z${occ.hole}"/></clipPath>` +
-      `</defs><g id="tr${i}"></g><g id="pr${i}"></g><g id="mv${i}"></g></svg>` +
+      `</defs><g id="ov${i}"></g><g id="mv${i}"></g></svg>` +
     `<canvas id="cvW${i}" class="layW"></canvas>`;
   STATKEY[i] = null;
   MVKEY[i] = '';
@@ -4690,25 +4717,27 @@ function freezeGroups(root){
     img.src = url;
   }
 }
-function mountProps(i){
-  const g = document.getElementById('pr' + i); if (!g) return;
-  if (!PROP_SINK || !PROP_SINK.length){ g.innerHTML = ''; return; }
-  const occ = occluderOf(MODELS[i]);
-  g.innerHTML = PROP_SINK.map(p => {
+// Trees and yard props share one depth sort. A tree sorts at the near corner of its crown,
+// so a snow lump or leaf pile under the canopy is painted first and the canopy covers it.
+// The building clip still uses the far corner, so a tree in front of the house is not punched out.
+function mountOverlay(i){
+  const g = document.getElementById('ov' + i); if (!g) return;
+  const model = MODELS[i];
+  const occ = model ? occluderOf(model) : null;
+  const items = [];
+  (TREE_SINK || []).forEach((p, k) => {
+    const rad = p.rad || 0, piv = P(p.x, p.y, GZ);
     const clip = occ && depthOf(p.at) < occ.dF ? ` clip-path="url(#occ${i})"` : '';
-    return `<g class="pg" data-k="${p.k || 'bank'}" data-ax="${p.ax.toFixed(1)}" data-ay="${p.ay.toFixed(1)}"${clip}>${p.svg}</g>`;
-  }).join('');
-  freezeGroups(g);
-}
-function mountTrees(i){
-  const g = document.getElementById('tr' + i); if (!g) return;
-  if (!TREE_SINK || !TREE_SINK.length){ g.innerHTML = ''; return; }
-  const occ = occluderOf(MODELS[i]);
-  g.innerHTML = TREE_SINK.map((p, k) => {
-    const piv = P(p.x, p.y, GZ);
-    const clip = occ && depthOf(p.at) < occ.dF ? ` clip-path="url(#occ${i})"` : '';
-    return `<g class="tr" data-k="${k}" data-px="${piv[0].toFixed(1)}" data-py="${piv[1].toFixed(1)}"${clip}>${p.svg}</g>`;
-  }).join('');
+    items.push({ sort: depthOf([p.x + rad, p.y + rad, GZ]),
+      html: `<g class="tr" data-k="${k}" data-px="${piv[0].toFixed(1)}" data-py="${piv[1].toFixed(1)}"${clip}>${p.svg}</g>` });
+  });
+  (PROP_SINK || []).forEach(p => {
+    const clip = (p.forceClip || (occ && depthOf(p.at) < occ.dF)) ? ` clip-path="url(#occ${i})"` : '';
+    items.push({ sort: depthOf(p.at),
+      html: `<g class="pg" data-k="${p.k || 'bank'}" data-ax="${p.ax.toFixed(1)}" data-ay="${p.ay.toFixed(1)}"${clip}>${p.svg}</g>` });
+  });
+  items.sort((a, b) => a.sort - b.sort);
+  g.innerHTML = items.map(it => it.html).join('');
   freezeGroups(g);
 }
 // Play repaints a card-sized layer on every attribute change. Six cards, one group each, stays
@@ -4723,8 +4752,11 @@ function beginCardMotion(i){
   for (let k = 0; k < span; k++) if ((start + k) % cardN === i) live = true;
   if (!live){ SLOT = { i, kind: 'none', gen: MOTION_GEN, play: true }; return; }
   const jobs = [];
-  const tr = document.getElementById('tr' + i); if (tr) for (const el of tr.children) jobs.push({ kind: 'tree', el });
-  const pr = document.getElementById('pr' + i); if (pr) for (const el of pr.children) jobs.push({ kind: 'prop', el });
+  const ov = document.getElementById('ov' + i);
+  if (ov){
+    for (const el of ov.querySelectorAll(':scope > .tr')) jobs.push({ kind: 'tree', el });
+    for (const el of ov.querySelectorAll(':scope > .pg')) jobs.push({ kind: 'prop', el });
+  }
   const mv = document.getElementById('mv' + i);
   if (mv){
     if (SEASON === 'summer' && NT <= 0.4) for (const el of mv.querySelectorAll('.sp')) jobs.push({ kind: 'spray', el });
@@ -4746,12 +4778,13 @@ function slotHas(i, kind, el){
 }
 function tickTrees(i){
   beginCardMotion(i);
-  const g = document.getElementById('tr' + i); if (!g || !g.childElementCount) return;
+  const g = document.getElementById('ov' + i); if (!g) return;
+  const els = g.querySelectorAll(':scope > .tr'); if (!els.length) return;
   const trees = (MODELS[i] && MODELS[i].treeSpots) || [];
   const reroll = PROP_START[i] != null && !PLAYING;
   const w = reroll ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : (PLAYING ? playGrowNow() : 1);
   const bs = (PLAYING || reroll) ? (0.15 + 0.85 * w) : 1;
-  for (const el of g.children){
+  for (const el of els){
     if (!slotHas(i, 'tree', el)) continue;
     const t = trees[+el.dataset.k]; if (!t) continue;
     const tf = `rotate(${treeSway(t).toFixed(2)} ${el.dataset.px} ${el.dataset.py})`;
@@ -4765,11 +4798,12 @@ function tickTrees(i){
 }
 function tickProps(i){
   beginCardMotion(i);
-  const g = document.getElementById('pr' + i); if (!g || !g.childElementCount) return;
+  const g = document.getElementById('ov' + i); if (!g) return;
+  const els = g.querySelectorAll(':scope > .pg'); if (!els.length) return;
   const reroll = PROP_START[i] != null && !PLAYING;
   const w = reroll ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : (PLAYING ? playGrowNow() : 1);
   const easeW = ease(clamp01(w)), playS = 0.12 + 0.88 * w;
-  for (const el of g.children){
+  for (const el of els){
     if (!slotHas(i, 'prop', el)) continue;
     const k = el.dataset.k; let s;
     if (k === 'ease') s = easeW;
@@ -4799,7 +4833,7 @@ function mountMovers(i){
     for (let k = 0; k < 14; k++) h += `<use class="lf" data-k="${k}" href="#leaf${i}" color="${LEAFCOLS[k % LEAFCOLS.length]}"/>`;
   if (season === 'spring') for (let k = 0; k < (m.birds || []).length; k++) h += `<g class="bd" data-k="${k}"></g>`;
   if (season === 'summer'){
-    for (let k = 0; k < (m.sprinklers || []).length; k++) h += sprinklerMount(m.sprinklers[k], k);
+    for (let k = 0; k < (m.sprinklers || []).length; k++) h += sprinklerMount(m.sprinklers[k], k, i);
     const url = glowURL('#d8ff82');
     for (let k = 0; k < (m.fireflies || []).length; k++)
       h += `<g class="ff" data-k="${k}" opacity="0"><image href="${url}" x="-8" y="-8" width="16" height="16"/><circle r="0.9" fill="#f4ffcf"/></g>`;
@@ -4953,12 +4987,12 @@ function drawStat(i){
   PROP_SINK = SPLIT_PROPS ? [] : null;
   TREE_SINK = SPLIT_PROPS ? [] : null;
   const prevBits = (STATKEY[i] || '').split('|');
-  const keepMove = PLAYING && !ASM && prevBits[0] === seasonOf(i) && prevBits[2] === String(houses[i]) && document.getElementById('tr' + i) && document.getElementById('tr' + i).childElementCount;
+  const keepMove = PLAYING && !ASM && prevBits[0] === seasonOf(i) && prevBits[2] === String(houses[i]) && document.getElementById('ov' + i) && document.getElementById('ov' + i).childElementCount;
   STATKEY[i] = isGrowing(i) ? '' : statKey(i);
   const art = drawHouse(model);
   // A lighting step during Play rebakes the lot. Trees, snow and movers stay mounted so the
   // sway and the snow sheet are not torn down and frozen again mid-sweep.
-  if (!keepMove){ mountProps(i); mountTrees(i); MVKEY[i] = ''; }
+  if (!keepMove){ mountOverlay(i); MVKEY[i] = ''; }
   const veil = veilSvg(i, F);
   if (ASM){
     WRAPS[i].classList.add('asm');

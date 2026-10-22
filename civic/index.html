@@ -206,8 +206,11 @@ function occluderOf(model){
 }
 const occludeBehind = (hole, inner) => { if (!hole || !inner) return inner; const id = 'oc' + (++_clipN);
   return `<clipPath id="${id}"><path clip-rule="evenodd" d="M-90000 -90000H90000V90000H-90000Z${hole}"/></clipPath><g clip-path="url(#${id})">${inner}</g>`; };
+// One visibility path for anything drawn over the baked building: depth order, then the
+// building silhouette hides a part whose anchor is behind the mass. forceClip is for a part
+// whose anchor sits in the yard while its geometry (a rake handle, a spray arc) crosses the roof.
 const byDepthOcc = (parts, occ) => parts.filter(Boolean).sort((p, q) => depthOf(p.at) - depthOf(q.at))
-  .map(p => depthOf(p.at) < occ.dF ? occludeBehind(occ.hole, p.svg) : p.svg).join('');
+  .map(p => (p.forceClip || depthOf(p.at) < occ.dF) ? occludeBehind(occ.hole, p.svg) : p.svg).join('');
 
 /* ---------- constant on-screen line weight ----------
    Stroke widths are written in model units, and each figure is zoomed to fill the frame, so a small
@@ -914,7 +917,9 @@ function outsideBox(pts, box){
   return out.length ? out : [pts];
 }
 function valleyStrips(pts, cuts){
-  if (!cuts.length) return '';
+  // Snow covers the valley the way it covers shingle courses. The raised flashing
+  // is a light band along the cut, and under snow it reads as a white diagonal strip.
+  if (!cuts.length || SNOW_ON) return '';
   const flash = cmat('#d4cfc2'); let s = '';
   for (let i = 0; i < pts.length; i++){
     const a = pts[i], bq = pts[(i + 1) % pts.length];
@@ -929,14 +934,34 @@ function valleyStrips(pts, cuts){
 }
 
 /* ---------- roofs: flat (parapet + deck), low hip, church gable ---------- */
+// A drip edge is a real side of the face: near-horizontal and in the face's lowest band.
+// The two globally lowest vertices are not always that side — after a valley cut they can be
+// a chord across the slope, which draws a white snow diagonal and hangs icicles mid-slope.
+function dripEdges(c){
+  const out = [];
+  let zMin = Infinity;
+  for (let i = 0; i < c.length; i++) if (c[i][2] < zMin) zMin = c[i][2];
+  const band = zMin + M(0.4);
+  for (let i = 0; i < c.length; i++){
+    const a = c[i], b = c[(i + 1) % c.length];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    if (len < M(0.5)) continue;
+    if (Math.abs(a[2] - b[2]) > len * 0.22) continue;
+    if (Math.max(a[2], b[2]) > band) continue;
+    out.push([a, b, len]);
+  }
+  return out;
+}
 // autumn: a scatter of fallen leaves on a visible, not-too-steep roof slope, denser toward the eave (item 5).
 function roofLeaves(c, ref){
   if (CSEASON !== 'autumn' || SNOW_ON || !c || c.length < 3) return '';
   let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
   if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
   if (n[2] < 0.12 || !facing(n)) return '';
-  const sorted = c.slice().sort((a, b) => a[2] - b[2]), eA = sorted[0], eB = sorted[1], cen = avg(c);
-  const len = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]);
+  const edges = dripEdges(c);
+  if (!edges.length) return '';
+  edges.sort((a, b) => b[2] - a[2]);
+  const eA = edges[0][0], eB = edges[0][1], len = edges[0][2], cen = avg(c);
   if (len < M(0.6)) return '';
   const mid = [(eA[0] + eB[0]) / 2, (eA[1] + eB[1]) / 2, (eA[2] + eB[2]) / 2];
   const up = norm([cen[0] - mid[0], cen[1] - mid[1], cen[2] - mid[2]]);
@@ -1000,23 +1025,18 @@ function snowFace(c, ref){
   if (n[2] < 0.1) return '';
   const cov = clamp((n[2] - 0.1) / 0.5, 0, 1);
   let s = fill(pd(c), tone(n, SNOWMAT), `opacity="${(0.55 + 0.45 * cov).toFixed(2)}"`);
-  const sorted = c.slice().sort((a, b) => a[2] - b[2]);
-  const eA = sorted[0], eB = sorted[1];
-  const len = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]);
-  // only draw the overhanging lip + icicles on a FRONT/side eave (outward horizontal toward the viewer); a back
-  // slope's up-facing normal still passes visibility, but its eave icicles would drape over the roof (item 1).
+  // Lip and icicles only on a visible drip edge. A back slope's normal still passes the up-facing
+  // test; its eave faces away and must not drape icicles over the roof in front.
   const [_ra, _rb] = rotXY(n[0], n[1]);
-  if (_ra + _rb > 0.02 && len > M(0.5)){
-    const dir = [(eB[0] - eA[0]) / len, (eB[1] - eA[1]) / len, (eB[2] - eA[2]) / len];
-    const jig = i => { const x = Math.sin((eA[0] + eB[1] + i * 1.7) * 12.9898) * 43758.5453; return x - Math.floor(x); };
-    const mm = Math.max(3, Math.round(len / M(0.6))), top = [], bot = [];
-    for (let i = 0; i <= mm; i++){ const fr = i / mm, p = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
-      top.push([p[0], p[1], p[2] + M(0.18)]); bot.push([p[0], p[1], p[2] - M(0.1) - M(0.12) * jig(i)]); }
-    s += fill(pd([...top, ...bot.reverse()]), SNOWMAT.l);
-    // icicles (item 4): hang ONLY from a near-horizontal drip edge — a true eave — never a steep gable rake.
-    // Clustered + longer so they read at page size.
-    if (Math.abs(eA[2] - eB[2]) < len * 0.3){
-      const ig = 1.1;    // icicles hang with their eave in the roof art (item 1), at the settled length
+  if (_ra + _rb > 0.02){
+    for (const [eA, eB, len] of dripEdges(c)){
+      const dir = [(eB[0] - eA[0]) / len, (eB[1] - eA[1]) / len, (eB[2] - eA[2]) / len];
+      const jig = i => { const x = Math.sin((eA[0] + eB[1] + i * 1.7) * 12.9898) * 43758.5453; return x - Math.floor(x); };
+      const mm = Math.max(3, Math.round(len / M(0.6))), top = [], bot = [];
+      for (let i = 0; i <= mm; i++){ const fr = i / mm, p = [eA[0] + dir[0] * len * fr, eA[1] + dir[1] * len * fr, eA[2] + dir[2] * len * fr];
+        top.push([p[0], p[1], p[2] + M(0.18)]); bot.push([p[0], p[1], p[2] - M(0.1) - M(0.12) * jig(i)]); }
+      s += fill(pd([...top, ...bot.reverse()]), SNOWMAT.l);
+      const ig = 1.1;
       const nC = Math.max(2, Math.round(len / M(1.35)));
       for (let ci = 0; ci < nC; ci++){
         const base = (ci + 0.5) / nC + (jig(ci * 3) - 0.5) * 0.08;
@@ -1030,8 +1050,7 @@ function snowFace(c, ref){
           const p1 = [b0[0] - dir[0] * ww, b0[1] - dir[1] * ww, b0[2] + M(0.02)];
           const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] + M(0.02)];
           const tip = [b0[0], b0[1], b0[2] - L - M(0.06)];
-          const frag = fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
-          s += frag;
+          s += fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
         }
       }
     }
@@ -1061,7 +1080,10 @@ function drawRoof(b, model){
         sn += snowMoundSvg(mx, my, z + .05, R, hh, seed); }
       s += emitSnow(sn, [(dx0 + dx1) / 2, (dy0 + dy1) / 2, z]);
     }
-    s += rooftopUnits(b);                                              // mechanical units + vent, inside the parapet
+    // Schools do not get the rooftop vent stack. On a flat school (and its gym) that
+    // cylinder reads as a gray column rising out of the roof, on every seed and at every hour.
+    // Cabinets stay off the school roof with it. Library and post office flat roofs keep theirs.
+    if (model.typeKey !== 'school') s += rooftopUnits(b);
     if (facing([1, 0, 0])) s += fill(pd([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x1, b.y0, cz]]), tone([1, 0, 0], cWall));
     if (facing([0, 1, 0])) s += fill(pd([[b.x0, b.y1, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x0, b.y1, cz]]), tone([0, 1, 0], cWall));
     const outer = [[b.x0, b.y0, cz], [b.x1, b.y0, cz], [b.x1, b.y1, cz], [b.x0, b.y1, cz]];
@@ -2932,7 +2954,7 @@ function sprinklerPart(sp){
   }
   return { at: [sp.x, sp.y, GZ], svg };
 }
-function sprinklerMount(sp, k){
+function sprinklerMount(sp, k, card){
   const base = P(sp.x, sp.y, GZ + M(0.12)), head = P(sp.x, sp.y, GZ + M(0.22));
   let spray = '';
   const dir = Math.PI * 0.75, capR = sp.maxR || M(2.2);
@@ -2945,7 +2967,8 @@ function sprinklerMount(sp, k){
   }
   const stand = `<path d="M${f(base[0])} ${f(base[1])} L${f(head[0])} ${f(head[1])}" stroke="#2f3c2f" stroke-width="2.2" stroke-linecap="round"/>`
     + `<circle cx="${f(head[0])}" cy="${f(head[1])}" r="2.3" fill="#3a4a3a" stroke="${INK}" stroke-width="0.6"/>`;
-  return `<g class="sp" data-k="${k}" data-ph="${sp.phase.toFixed(4)}" data-hx="${f(head[0])}" data-hy="${f(head[1])}">${stand}<g class="spray">${spray}</g></g>`;
+  const clip = card == null ? '' : ` clip-path="url(#occ${card})"`;
+  return `<g class="sp" data-k="${k}" data-ph="${sp.phase.toFixed(4)}" data-hx="${f(head[0])}" data-hy="${f(head[1])}">${stand}<g${clip}><g class="spray">${spray}</g></g></g>`;
 }
 function firefliesSvg(model, occ){
   if (CSEASON !== 'summer' || NIGHTAMT < 0.4) return '';
@@ -3122,7 +3145,7 @@ function drawCivic(model){
   const inFront = t => (t.x - M(t.r)) > frontX + M(0.25);
   const before = [];
   if (!ASM && TREE_SINK){
-    for (const t of treeSpots){ const part = treePart(t); if (part && part.svg) TREE_SINK.push({ svg: part.svg, at: part.at, x: t.x, y: t.y }); }
+    for (const t of treeSpots){ const part = treePart(t); if (part && part.svg) TREE_SINK.push({ svg: part.svg, at: part.at, x: t.x, y: t.y, rad: M(t.r || 0) }); }
   } else for (const t of treeSpots.filter(t => !inFront(t))) before.push(swayTree(treePart(t), t));
   if (feat.flag && feat.flag.x < frontX + M(0.8)) before.push(flagPart(feat.flag));
 
@@ -3293,7 +3316,7 @@ function buildCard(i){
     `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true"><defs>` +
       `<symbol id="leaf${i}" overflow="visible"><ellipse rx="2.4" ry="1.08" fill="currentColor"/></symbol>` +
       `<clipPath id="occ${i}"><path clip-rule="evenodd" d="M-90000 -90000H90000V90000H-90000Z${occ.hole}"/></clipPath>` +
-      `</defs><g id="tr${i}"></g><g id="pr${i}"></g><g id="mv${i}"></g></svg>` +
+      `</defs><g id="ov${i}"></g><g id="mv${i}"></g></svg>` +
     `<canvas id="cvW${i}" class="layW"></canvas>`;
   STATKEY[i] = null; MVKEY[i] = '';
   const cv = document.getElementById('cvB' + i); if (cv) cv.dataset.ready = '';
@@ -3394,25 +3417,26 @@ function freezeGroups(root){
     img.src = url;
   }
 }
-function mountProps(i){
-  const g = document.getElementById('pr' + i); if (!g) return;
-  if (!PROP_SINK || !PROP_SINK.length){ g.innerHTML = ''; return; }
-  const occ = occluderOf(CMODELS[i]);
-  g.innerHTML = PROP_SINK.map(p => {
+// Trees and yard props share one depth sort. A tree sorts at the near corner of its crown,
+// so a snow lump or leaf pile under the canopy is painted first and the canopy covers it.
+function mountOverlay(i){
+  const g = document.getElementById('ov' + i); if (!g) return;
+  const model = CMODELS[i];
+  const occ = model ? occluderOf(model) : null;
+  const items = [];
+  (TREE_SINK || []).forEach((p, k) => {
+    const rad = p.rad || 0, piv = P(p.x, p.y, GZ);
     const clip = occ && depthOf(p.at) < occ.dF ? ` clip-path="url(#occ${i})"` : '';
-    return `<g class="pg" data-k="${p.k || 'bank'}" data-ax="${p.ax.toFixed(1)}" data-ay="${p.ay.toFixed(1)}"${clip}>${p.svg}</g>`;
-  }).join('');
-  freezeGroups(g);
-}
-function mountTrees(i){
-  const g = document.getElementById('tr' + i); if (!g) return;
-  if (!TREE_SINK || !TREE_SINK.length){ g.innerHTML = ''; return; }
-  const occ = occluderOf(CMODELS[i]);
-  g.innerHTML = TREE_SINK.map((p, k) => {
-    const piv = P(p.x, p.y, GZ);
-    const clip = occ && depthOf(p.at) < occ.dF ? ` clip-path="url(#occ${i})"` : '';
-    return `<g class="tr" data-k="${k}" data-px="${piv[0].toFixed(1)}" data-py="${piv[1].toFixed(1)}"${clip}>${p.svg}</g>`;
-  }).join('');
+    items.push({ sort: depthOf([p.x + rad, p.y + rad, GZ]),
+      html: `<g class="tr" data-k="${k}" data-px="${piv[0].toFixed(1)}" data-py="${piv[1].toFixed(1)}"${clip}>${p.svg}</g>` });
+  });
+  (PROP_SINK || []).forEach(p => {
+    const clip = (p.forceClip || (occ && depthOf(p.at) < occ.dF)) ? ` clip-path="url(#occ${i})"` : '';
+    items.push({ sort: depthOf(p.at),
+      html: `<g class="pg" data-k="${p.k || 'bank'}" data-ax="${p.ax.toFixed(1)}" data-ay="${p.ay.toFixed(1)}"${clip}>${p.svg}</g>` });
+  });
+  items.sort((a, b) => a.sort - b.sort);
+  g.innerHTML = items.map(it => it.html).join('');
   freezeGroups(g);
 }
 // Play repaints a card-sized layer on every attribute change. Six cards, one group each, stays
@@ -3427,8 +3451,11 @@ function beginCardMotion(i){
   for (let k = 0; k < span; k++) if ((start + k) % cardN === i) live = true;
   if (!live){ SLOT = { i, kind: 'none', gen: MOTION_GEN, play: true }; return; }
   const jobs = [];
-  const tr = document.getElementById('tr' + i); if (tr) for (const el of tr.children) jobs.push({ kind: 'tree', el });
-  const pr = document.getElementById('pr' + i); if (pr) for (const el of pr.children) jobs.push({ kind: 'prop', el });
+  const ov = document.getElementById('ov' + i);
+  if (ov){
+    for (const el of ov.querySelectorAll(':scope > .tr')) jobs.push({ kind: 'tree', el });
+    for (const el of ov.querySelectorAll(':scope > .pg')) jobs.push({ kind: 'prop', el });
+  }
   const mv = document.getElementById('mv' + i);
   if (mv){
     if (CSEASON === 'summer' && NIGHTAMT <= 0.4) for (const el of mv.querySelectorAll('.sp')) jobs.push({ kind: 'spray', el });
@@ -3450,12 +3477,13 @@ function slotHas(i, kind, el){
 }
 function tickTrees(i){
   beginCardMotion(i);
-  const g = document.getElementById('tr' + i); if (!g || !g.childElementCount) return;
+  const g = document.getElementById('ov' + i); if (!g) return;
+  const els = g.querySelectorAll(':scope > .tr'); if (!els.length) return;
   const trees = (CMODELS[i] && CMODELS[i].treeSpots) || [];
   const reroll = PROP_START[i] != null && !PLAYING;
   const w = reroll ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : (PLAYING ? playGrowNow() : 1);
   const bs = (PLAYING || reroll) ? (0.15 + 0.85 * w) : 1;
-  for (const el of g.children){
+  for (const el of els){
     if (!slotHas(i, 'tree', el)) continue;
     const t = trees[+el.dataset.k]; if (!t) continue;
     const tf = `rotate(${civTreeSway(t).toFixed(2)} ${el.dataset.px} ${el.dataset.py})`;
@@ -3469,11 +3497,12 @@ function tickTrees(i){
 }
 function tickProps(i){
   beginCardMotion(i);
-  const g = document.getElementById('pr' + i); if (!g || !g.childElementCount) return;
+  const g = document.getElementById('ov' + i); if (!g) return;
+  const els = g.querySelectorAll(':scope > .pg'); if (!els.length) return;
   const reroll = PROP_START[i] != null && !PLAYING;
   const w = reroll ? clamp01((CLOCK - PROP_START[i]) / PROP_MS) : (PLAYING ? playGrowNow() : 1);
   const easeW = ease(clamp01(w)), playS = 0.12 + 0.88 * w;
-  for (const el of g.children){
+  for (const el of els){
     if (!slotHas(i, 'prop', el)) continue;
     const k = el.dataset.k; let s;
     if (k === 'ease') s = easeW;
@@ -3503,7 +3532,7 @@ function mountMovers(i){
     for (let k = 0; k < 14; k++) h += `<use class="lf" data-k="${k}" href="#leaf${i}" color="${LEAFCOLS[k % LEAFCOLS.length]}"/>`;
   if (season === 'spring') for (let k = 0; k < (m.birds || []).length; k++) h += `<g class="bd" data-k="${k}"></g>`;
   if (season === 'summer'){
-    for (let k = 0; k < (m.sprinklers || []).length; k++) h += sprinklerMount(m.sprinklers[k], k);
+    for (let k = 0; k < (m.sprinklers || []).length; k++) h += sprinklerMount(m.sprinklers[k], k, i);
     const url = glowURL('#d8ff82');
     for (let k = 0; k < (m.fireflies || []).length; k++)
       h += `<g class="ff" data-k="${k}" opacity="0"><image href="${url}" x="-8" y="-8" width="16" height="16"/><circle r="0.9" fill="#f4ffcf"/></g>`;
@@ -3657,12 +3686,12 @@ function drawStat(i){
   PROP_SINK = SPLIT_PROPS ? [] : null;
   TREE_SINK = SPLIT_PROPS ? [] : null;
   const prevBits = (STATKEY[i] || '').split('|');
-  const keepMove = PLAYING && !ASM && prevBits[0] === seasonOf(i) && prevBits[2] === String(seeds[i] >>> 0) && document.getElementById('tr' + i) && document.getElementById('tr' + i).childElementCount;
+  const keepMove = PLAYING && !ASM && prevBits[0] === seasonOf(i) && prevBits[2] === String(seeds[i] >>> 0) && document.getElementById('ov' + i) && document.getElementById('ov' + i).childElementCount;
   STATKEY[i] = isGrowing(i) ? '' : statKey(i);
   const art = inkScale(drawCivic(model));
   // A lighting step during Play rebakes the lot. Trees, snow and movers stay mounted so the
   // sway and the snow sheet are not torn down and frozen again mid-sweep.
-  if (!keepMove){ mountProps(i); mountTrees(i); MVKEY[i] = ''; }
+  if (!keepMove){ mountOverlay(i); MVKEY[i] = ''; }
   const veil = veilSvg(i, F);
   if (ASM){
     CWRAPS[i].classList.add('asm');
