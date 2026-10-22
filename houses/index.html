@@ -799,36 +799,10 @@ function buildHouse(seed, lotI){
   // the main WALL rather than interpenetrating the main roof (that caused the ranch hip+hip star of lines).
   // When the main is two storeys the one-storey appendage is already well below the main roof.
   const appH = (styleKey === 'prairie' || styleKey === 'cape') ? wallH : (floors === 1 ? wallH - M(0.55) : floorH);
-  // A rolled garage is built. An L/T/offset/split used to take the only side bay and drop the garage
-  // while a pad stayed in the yard (round 16). The wing's rRange calls still run, so the stream after
-  // this choice does not move; the bay goes to the garage. Setback comes from seed bits (the garage
-  // branch's rRange is not part of this path). If the box cannot sit in the reserved side yard, the
-  // wing stays. A cabin lean-to or gabled wing is the cabin's own appendage (garage is 'none').
-  const garageWins = (garageKind === 'attached' || garageKind === 'setback' || garageKind === 'detached')
-    && !(styleKey === 'cabin' && (addon === 'lean' || addon === 'wing'));
-  const garageBox = (ay0) => {
-    const gW = Math.min(appW, M(dblGar ? 6.4 : 3.8));
-    const gD = Math.min(appD, M(6.4));
-    const ay1 = ay0 + gW;
-    let gx0, gx1, gRoof = garRoof, gRidge = 'y', gPitch = Math.min(22, Math.max(16, pitchMain));
-    if (garageKind === 'detached'){
-      if (styleKey === 'stl' || styleKey === 'queen'){
-        gx1 = x0 + Math.min(gD + M(0.5), (x1 - x0) * 0.62);
-        gx0 = Math.max(M(0.45), gx1 - gD);
-        if (styleKey === 'queen'){ gRoof = 'gable'; gRidge = 'x'; gPitch = 42; }
-      } else {
-        gx1 = x1 - M(2.2 + ((seed >>> 4) % 12) * 0.1);
-        gx0 = gx1 - gD;
-      }
-      if (gx0 < M(0.35)) gx0 = M(0.35);
-      return { x0: gx0, y0: ay0, x1: gx1, y1: ay1, z0: GZ, z1: GZ + M(2.55), roof: gRoof, ridge: gRidge, pitchDeg: gPitch, isGarage: true, detached: true, eave: 'shallow', floorH, floors: 1, dblGar, carriage: styleKey === 'queen' };
-    }
-    const setback = garageKind === 'setback' ? M(1.6 + ((seed >>> 2) % 10) * 0.1) : M(0.15);
-    gx1 = x1 - setback; gx0 = gx1 - gD;
-    if (gx0 < M(0.35)) gx0 = M(0.35);
-    return { x0: gx0, y0: ay0, x1: gx1, y1: ay1, z0: GZ, z1: GZ + Math.min(appH, M(2.7)), roof: garRoof, ridge: 'y', pitchDeg: gPitch, isGarage: true, eave: 'shallow', floorH, floors: 1, dblGar };
-  };
-  const garageFits = g => g && (g.x1 - g.x0) >= M(3.0) && (g.y1 - g.y0) >= M(2.8) && g.y0 >= y1 - M(0.02) && g.y1 <= lotW - M(0.2) && g.x1 <= lotD - M(0.15);
+  // An L/T/offset/split wing keeps its bay. A garage is built only in the attached or detached
+  // branches below, which run when that bay is the garage. Swapping the wing for a garage changed
+  // the mass and re-cropped the card. If the wing is there, nothing else is added in its place,
+  // and no driveway pad is invented — a drive is drawn only from a real garage door.
   if (hasApp && !isGar){
     const ay0 = y1 + appGap, ay1 = ay0 + appW;
     const wingRidge = (mainRoof === 'flat' || mainRoof === 'shed' || mainRoof === 'mansard') ? 'y' : (R.frontGable ? 'x' : 'x');
@@ -856,11 +830,9 @@ function buildHouse(seed, lotI){
         const zTop = zBase + wallH - M(lean ? 1.15 : 0.9);
         const lx1 = x1 - M(0.04), lx0 = Math.max(x0 + M(0.4), lx1 - appD);
         wing = { x0: lx0, y0: ay0, x1: lx1, y1: ay1, z0: zBase, z1: zTop, roof: lean ? 'shed' : 'gable', ridge: lean ? 'x' : 'y', pitchDeg: pDeg, wing: true, lean, eave: lean ? 'shallow' : eave, floorH, floors: 1 };
-      } else wing = { x0: wx0, y0: ay0, x1: wx1, y1: ay1, z0: zBase, z1: zBase + appH, roof: mainRoof === 'mansard' ? 'gable' : mainRoof, ridge: R.frontGable ? 'x' : (styleKey === 'prairie' ? 'y' : 'x'), pitchDeg: wingPitch, wing: true, eave: wingEave, floorH, floors: styleKey === 'prairie' ? floors : 1 };
+      }       else wing = { x0: wx0, y0: ay0, x1: wx1, y1: ay1, z0: zBase, z1: zBase + appH, roof: mainRoof === 'mansard' ? 'gable' : mainRoof, ridge: R.frontGable ? 'x' : (styleKey === 'prairie' ? 'y' : 'x'), pitchDeg: wingPitch, wing: true, eave: wingEave, floorH, floors: styleKey === 'prairie' ? floors : 1 };
     }
-    const gTry = garageWins ? garageBox(ay0) : null;
-    if (gTry && garageFits(gTry)) blocks.push(gTry);
-    else if (wing) blocks.push(wing);
+    if (wing) blocks.push(wing);
   } else if (isGar){
     garageKind = addon.split(':')[1];
     const ay0 = y1 + M(0.35), ay1 = ay0 + appW;
@@ -1722,19 +1694,25 @@ function layoutSite(model){
       fit();
     }
     if (blocked()) continue;
-    // Any tree mostly hidden by the house or roof in front is skipped — not only a back tree (round 16).
-    // A side tree may cover only a sliver of the facade; one outward nudge, then drop it. No new rng,
-    // so a tree that already clears stays on its candidate.
-    let vis = canopyVis(x, y, h, rad);
-    const sideTree = () => !isBack(x, y) && x < outer + M(0.3);
-    if (vis < 0.4) continue;
-    if (sideTree() && (1 - vis) > 0.18){
-      x += Math.sign(x - cx || 1) * M(0.7);
-      y += Math.sign(y - cy || 1) * M(0.55);
-      fit();
-      vis = canopyVis(x, y, h, rad);
-      if (blocked() || vis < 0.4 || (sideTree() && (1 - vis) > 0.18)) continue;
+    // A back tree hidden behind the roof is skipped (the r15 gate). A back tree whose body sits
+    // inside the house silhouette, with only a cap above the ridge, is skipped too. A side tree
+    // that covers the facade is dropped where it stands — it is not nudged — so a tree that
+    // already clears stays on its candidate.
+    const vis = canopyVis(x, y, h, rad);
+    let hid = 0, tot = 0;
+    if (isBack(x, y)){
+      const chk = (px, py, pz) => { tot++; if (inHull(scr(px, py, pz))) hid++; };
+      for (const fz of [0.4, 0.55, 0.7]){
+        chk(x, y, GZ + M(h * fz));
+        for (let k = 0; k < 8; k++){
+          const a = k / 8 * Math.PI * 2;
+          chk(x + Math.cos(a) * rad * 0.7, y + Math.sin(a) * rad * 0.6, GZ + M(h * fz));
+        }
+      }
     }
+    const mostlyHidden = tot > 0 && hid / tot > 0.62;
+    if (isBack(x, y) && (vis < 0.34 || mostlyHidden)) continue;
+    if (!isBack(x, y) && x < outer + M(0.3) && (1 - vis) > 0.18) continue;
     model.treeSpots.push({ x, y, h, rad, col: rPick(r2, sp.col), conifer: !!sp.conifer, kind: sp.kind || (sp.conifer ? 'conifer' : 'deciduous'), hitsRoof: false });
   }
   // Contact geometry the drawer is required to use. Porch x0 is the wall face.
@@ -1842,16 +1820,19 @@ function layoutSite(model){
       if (h.along === 'x') blockers.push({ x0: Math.min(h.x0, h.x1) - M(0.3), x1: Math.max(h.x0, h.x1) + M(0.3), y0: h.y - M(0.45), y1: h.y + M(0.45) });
       else blockers.push({ x0: h.x - M(0.45), x1: h.x + M(0.45), y0: h.y0 - M(0.3), y1: h.y1 + M(0.3) });
     }
+    // The whole figure has to sit off the walk and the drive, and outside a tree crown.
+    // clear*0.72 let a snowman stand on the drive and a sprinkler head sit inside a pine.
     const openSpot = (x, y, clear) => {
+      const body = Math.max(M(0.9), clear * 0.85);
       const e = Math.max(M(1.5), clear);
       return x > e && x < model.lotD - e && y > e && y < model.lotW - e
         && masses.every(m => distRect(x, y, m) > clear)
         && blockers.every(m => distRect(x, y, m) > clear * 0.45)
-        && distRect(x, y, model.walk) > clear * 0.72
-        && (!model.drive || distRect(x, y, model.drive) > clear * 0.72)
-        && (model.treeSpots || []).every(t => Math.hypot(x - t.x, y - t.y) > t.rad + clear * 0.5)
-        && (model.shrubs || []).every(s => Math.hypot(x - s.x, y - s.y) > s.r + clear * 0.4)
-        && !crownHits(x, y, 1.7, M(0.5));
+        && distRect(x, y, model.walk) > body
+        && (!model.drive || distRect(x, y, model.drive) > body)
+        && (model.treeSpots || []).every(t => Math.hypot(x - t.x, y - t.y) > t.rad + body)
+        && (model.shrubs || []).every(s => Math.hypot(x - s.x, y - s.y) > s.r + body * 0.5)
+        && !crownHits(x, y, 1.7, body);
     };
     const spots = [];
     const pick = (want, clear, spread) => { const out = [];

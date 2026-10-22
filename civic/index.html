@@ -1064,10 +1064,9 @@ function drawRoof(b, model){
         sn += snowMoundSvg(mx, my, z + .05, R, hh, seed); }
       s += emitSnow(sn, [(dx0 + dx1) / 2, (dy0 + dy1) / 2, z]);
     }
-    // Schools do not get the rooftop vent stack. On a flat school (and its gym) that
-    // cylinder reads as a gray column rising out of the roof, on every seed and at every hour.
-    // Cabinets stay off the school roof with it. Library and post office flat roofs keep theirs.
-    if (model.typeKey !== 'school') s += rooftopUnits(b);
+    // Rooftop cabinets sit inside the parapet on every flat roof, including the school.
+    // The round vent stack is omitted on a school: that cylinder reads as a grey column.
+    s += rooftopUnits(b, model.typeKey === 'school');
     if (facing([1, 0, 0])) s += fill(pd([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x1, b.y0, cz]]), tone([1, 0, 0], cWall));
     if (facing([0, 1, 0])) s += fill(pd([[b.x0, b.y1, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x0, b.y1, cz]]), tone([0, 1, 0], cWall));
     const outer = [[b.x0, b.y0, cz], [b.x1, b.y0, cz], [b.x1, b.y1, cz], [b.x0, b.y1, cz]];
@@ -1774,7 +1773,7 @@ function chimneyPart(c){
 }
 
 /* ---------- rooftop mechanical units + a vent, standing on a flat deck inside the parapet ---------- */
-function rooftopUnits(b){
+function rooftopUnits(b, skipVent){
   const z = b.z1, du0 = b.x0 + M(1.4), du1 = b.x1 - M(1.4), dv0 = b.y0 + M(1.4), dv1 = b.y1 - M(1.4);
   if (du1 <= du0 || dv1 <= dv0) return '';
   const uw = clamp((du1 - du0) * 0.16, M(1.0), M(2.2)), uh = M(1.1), unitM = cmat('#8c9194');
@@ -1784,7 +1783,7 @@ function rooftopUnits(b){
     s += box(ux - uw / 2, uy - uw * 0.4, z, ux + uw / 2, uy + uw * 0.4, z + uh, unitM, tone, 0.9);
     for (let k = 1; k < 4; k++) s += ink(pd(on(PX(ux + uw / 2 + 0.01), [[uy - uw * 0.4, z + k * uh / 4], [uy + uw * 0.4, z + k * uh / 4]]), false), 0.35);   // louvre lines
   }
-  s += cyl(du0 + (du1 - du0) * 0.82, dv0 + (dv1 - dv0) * 0.28, z, z + M(0.65), M(0.33), cmat('#7a7e80'), tone, 0.8, 12);   // round vent
+  if (!skipVent) s += cyl(du0 + (du1 - du0) * 0.82, dv0 + (dv1 - dv0) * 0.28, z, z + M(0.65), M(0.33), cmat('#7a7e80'), tone, 0.8, 12);   // round vent
   return s;
 }
 
