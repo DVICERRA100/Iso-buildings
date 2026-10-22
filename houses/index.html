@@ -1766,14 +1766,30 @@ function layoutSite(model){
   model.leafPiles = []; model.pumpkins = []; model.puddlesP = []; model.flowerBeds = []; model.birds = []; model.sprinklers = []; model.fireflies = [];
   {
     const prng = mulberry32((model.seed ^ 0x5eac07) >>> 0);
-    const openSpot = (x, y, clear) =>
-      x > M(0.8) && x < model.lotD - M(0.8) && y > M(0.8) && y < model.lotW - M(0.8)
-      && masses.every(m => distRect(x, y, m) > clear)
-      && distRect(x, y, model.walk) > clear * 0.72
-      && (!model.drive || distRect(x, y, model.drive) > clear * 0.72)
-      && (model.treeSpots || []).every(t => Math.hypot(x - t.x, y - t.y) > t.rad + clear * 0.5)
-      && (model.shrubs || []).every(s => Math.hypot(x - s.x, y - s.y) > s.r + clear * 0.4)
-      && !crownHits(x, y, 1.7, M(0.5));
+    // Freestanding props stay OUT of the stair approach lane, the courtyard, the woodpile, planter beds and the
+    // foundation/garden hedges, and keep a real margin in from the lot edge (round 14 item 7).
+    const blockers = [];
+    // the entry zone (steps + a flanking band of foundation garden either side of them, out to the street) is
+    // off-limits, so a snowman/pile never lands in the little garden by the front door (round 14 item 7).
+    if (model.stepBox){ const s2 = model.stepBox; blockers.push({ x0: s2.x0 - M(0.4), x1: model.lotD, y0: s2.y0 - M(2.2), y1: s2.y1 + M(2.2) }); }
+    if (model.courtGeo){ const c = model.courtGeo; blockers.push({ x0: c.xBack - M(0.4), x1: c.x + M(0.6), y0: c.y0 - M(0.4), y1: c.y1 + M(0.4) }); }
+    if (model.woodpile){ const w = model.woodpile; blockers.push({ x0: w.x - M(0.9), x1: w.x + M(0.9), y0: w.y0 - M(0.4), y1: w.y1 + M(0.4) }); }
+    for (const pl of (model.planters || [])) blockers.push({ x0: pl.x0 - M(0.3), x1: pl.x1 + M(0.3), y0: pl.y0 - M(0.3), y1: pl.y1 + M(0.3) });
+    for (const h of (model.hedgeSegs || [])){
+      if (h.along === 'x') blockers.push({ x0: Math.min(h.x0, h.x1) - M(0.3), x1: Math.max(h.x0, h.x1) + M(0.3), y0: h.y - M(0.45), y1: h.y + M(0.45) });
+      else blockers.push({ x0: h.x - M(0.45), x1: h.x + M(0.45), y0: h.y0 - M(0.3), y1: h.y1 + M(0.3) });
+    }
+    const openSpot = (x, y, clear) => {
+      const e = Math.max(M(1.5), clear);
+      return x > e && x < model.lotD - e && y > e && y < model.lotW - e
+        && masses.every(m => distRect(x, y, m) > clear)
+        && blockers.every(m => distRect(x, y, m) > clear * 0.45)
+        && distRect(x, y, model.walk) > clear * 0.72
+        && (!model.drive || distRect(x, y, model.drive) > clear * 0.72)
+        && (model.treeSpots || []).every(t => Math.hypot(x - t.x, y - t.y) > t.rad + clear * 0.5)
+        && (model.shrubs || []).every(s => Math.hypot(x - s.x, y - s.y) > s.r + clear * 0.4)
+        && !crownHits(x, y, 1.7, M(0.5));
+    };
     const spots = [];
     const pick = (want, clear, spread) => { const out = [];
       for (let k = 0; k < want * 12 && out.length < want; k++){
@@ -1793,8 +1809,9 @@ function layoutSite(model){
     // spring
     mid.slice(0, 2 + (prng() < 0.5 ? 1 : 0)).forEach(p => model.puddlesP.push({ x: p.x, y: p.y, rx: M(0.5 + prng() * 0.55), ry: M(0.3 + prng() * 0.3) }));
     sml.slice(0, 1 + (prng() < 0.5 ? 1 : 0)).forEach(p => model.birds.push({ x: p.x, y: p.y, phase: prng(), col: prng() < 0.5 ? '#8a5a3c' : '#5a6b7a' }));
-    // summer
-    if (feat) model.sprinklers.push({ x: feat.x, y: feat.y, phase: prng() * 6.28 });
+    // summer — the spray radius is clamped so the fan never throws water off the lot (round 14 item 7)
+    if (feat){ const maxR = Math.max(M(0.7), Math.min(feat.x, model.lotD - feat.x, feat.y, model.lotW - feat.y) - M(0.25));
+      model.sprinklers.push({ x: feat.x, y: feat.y, phase: prng() * 6.28, maxR }); }
     for (let k = 0; k < 4 + Math.floor(prng() * 3); k++) model.fireflies.push({ x: rRange(prng, M(1), model.lotD - M(1)), y: rRange(prng, M(1), model.lotW - M(1)), phase: prng() });   // fireflies float above the lawn
     // pumpkins flanking the steps (tied to the entry, not open ground)
     { const base = model.stepBox ? model.stepBox.x1 : outer;
@@ -1984,6 +2001,16 @@ function snowFace(c, ref, heavy){
     s += poly3([c[i0], c[i1], up[i1], up[i0]], SNOWMAT, 0.4, ref);
   }
   return s;
+}
+// a plain shaded snow sheet on a small roof face (dormer slope, cupola face, turret bell) — no eave lip or
+// icicles. Steep faces hold a light dusting, flatter faces a fuller cap (round 14 item 8).
+function snowSheet(c, ref){
+  if (!SNOW_ON || !c || c.length < 3) return '';
+  let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
+  if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
+  if (n[2] < 0.03 || !facing(n)) return '';
+  const cov = clamp01(n[2] / 0.5);
+  return fill(pd(c), tone(n, SNOWMAT), `opacity="${(0.34 + 0.55 * cov).toFixed(2)}"`);
 }
 function roofOf(b, model){
   const over = EAVE_OVER[b.eave] || 3.2, m = CUR.roof, z = b.z1;
@@ -2829,12 +2856,16 @@ function drawCupola(b, model){
   const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, z = roofPeak(b) - M(0.05);
   const w = M(0.85), h = M(0.7);
   let s = box(cx - w, cy - w, z, cx + w, cy + w, z + h, CUR.wall, tone, 0.7);
+  const gSave = GLOW; if (SNOW_ON) GLOW *= 0.3;   // limit the cupola window glow on a snowy roof (round 14 item 8)
   if (facing([1, 0, 0])) s += windowOn(PX(cx + w + 0.02), [1, 0, 0], cy, z + h * 0.55, M(0.22), M(0.22), 'fixed', 'none', { host: { axis:'x', face: cx + w, sign: 1 }, nosill: true });
   if (facing([0, 1, 0])) s += windowOn(PY(cy + w + 0.02), [0, 1, 0], cx, z + h * 0.55, M(0.22), M(0.22), 'fixed', 'none', { host: { axis:'y', face: cy + w, sign: 1 }, nosill: true });
-  const cap = z + h, peak = cap + M(0.45);
-  s += poly3([[cx - w - M(0.08), cy - w, cap],[cx + w + M(0.08), cy - w, cap],[cx, cy, peak]], CUR.roof, 0.7, [cx, cy, cap]);
-  s += poly3([[cx - w, cy + w + M(0.08), cap],[cx + w, cy + w + M(0.08), cap],[cx, cy, peak]], CUR.roof, 0.7, [cx, cy, cap]);
-  s += poly3([[cx + w + M(0.08), cy - w, cap],[cx + w + M(0.08), cy + w, cap],[cx, cy, peak]], CUR.roof, 0.7, [cx, cy, cap]);
+  GLOW = gSave;
+  const cap = z + h, peak = cap + M(0.45), cref = [cx, cy, cap];
+  const cf1 = [[cx - w - M(0.08), cy - w, cap],[cx + w + M(0.08), cy - w, cap],[cx, cy, peak]];
+  const cf2 = [[cx - w, cy + w + M(0.08), cap],[cx + w, cy + w + M(0.08), cap],[cx, cy, peak]];
+  const cf3 = [[cx + w + M(0.08), cy - w, cap],[cx + w + M(0.08), cy + w, cap],[cx, cy, peak]];
+  s += poly3(cf1, CUR.roof, 0.7, cref) + poly3(cf2, CUR.roof, 0.7, cref) + poly3(cf3, CUR.roof, 0.7, cref);
+  s += snowSheet(cf1, cref) + snowSheet(cf2, cref) + snowSheet(cf3, cref);   // snow caps the cupola roof (item 8)
   return s;
 }
 function drawVents(b, model){
@@ -3055,6 +3086,15 @@ function drawTurret(model){
   const Bm = on(PZ(bell), ellUV(cx, cy, bellR, bellR, ringN));
   const C = on(PZ(top), ellUV(cx, cy, M(0.06), M(0.06), ringN));
   s += loft(A, Bm, nr => tone(nr, CUR.roof)) + loft(Bm, C, nr => tone(nr, CUR.roof)) + hullInk([...A, ...Bm, ...C], 0.9);
+  if (SNOW_ON){
+    // snow clings to the shallow flared bell and a small cap at the apex; the steep mid-cone sheds (item 8)
+    const Sb = on(PZ(bell + M(0.02)), ellUV(cx, cy, bellR * 0.98, bellR * 0.98, ringN));
+    const Smid = on(PZ(bell + (top - bell) * 0.22), ellUV(cx, cy, bellR * 0.62, bellR * 0.62, ringN));
+    s += loft(Sb, Smid, nr => tone(nr, SNOWMAT));
+    const Sa0 = on(PZ(bell + (top - bell) * 0.82), ellUV(cx, cy, bellR * 0.12, bellR * 0.12, ringN));
+    const Sa1 = on(PZ(top + M(0.02)), ellUV(cx, cy, M(0.055), M(0.055), ringN));
+    s += loft(Sa0, Sa1, nr => tone(nr, SNOWMAT));
+  }
   for (let i = 1; i <= 8; i++){
     const f = i / 9, z = bell + (top - bell) * f, rad = bellR * (1 - f) + M(0.08);
     const ring = [];
@@ -3268,17 +3308,18 @@ function dormerParts(model){
     if (model.styleKey === 'foursquare'){
       const pk = Math.min(top + M(0.42), zR - M(0.12));
       const mx = (xF + xB) / 2;
-      svg += poly3([[xF, yL, top],[xF, yR, top],[mx, cy, pk]], CUR.roof, 0.75, refL);
-      svg += poly3([[xF, yL, top],[xB, yL, zB],[mx, cy, pk]], CUR.roof, 0.7, refL);
-      svg += poly3([[xF, yR, top],[xB, yR, zB],[mx, cy, pk]], CUR.roof, 0.7, refL);
-      svg += poly3([[xB, yL, zB],[xB, yR, zB],[mx, cy, pk]], CUR.roof, 0.65, refL);
+      const f1 = [[xF, yL, top],[xF, yR, top],[mx, cy, pk]], f2 = [[xF, yL, top],[xB, yL, zB],[mx, cy, pk]], f3 = [[xF, yR, top],[xB, yR, zB],[mx, cy, pk]], f4 = [[xB, yL, zB],[xB, yR, zB],[mx, cy, pk]];
+      svg += poly3(f1, CUR.roof, 0.75, refL) + poly3(f2, CUR.roof, 0.7, refL) + poly3(f3, CUR.roof, 0.7, refL) + poly3(f4, CUR.roof, 0.65, refL);
+      svg += snowSheet(f1, refL) + snowSheet(f2, refL) + snowSheet(f3, refL) + snowSheet(f4, refL);
     } else if (pitched){
       const pk = Math.min(top + M(0.48), zR - M(0.1));
-      svg += poly3([[xF, yL, top],[xF, cy, pk],[xB, cy, pk - M(0.05)],[xB, yL, zB]], CUR.roof, 0.75, refL);
-      svg += poly3([[xF, yR, top],[xF, cy, pk],[xB, cy, pk - M(0.05)],[xB, yR, zB]], CUR.roof, 0.75, refL);
+      const f1 = [[xF, yL, top],[xF, cy, pk],[xB, cy, pk - M(0.05)],[xB, yL, zB]], f2 = [[xF, yR, top],[xF, cy, pk],[xB, cy, pk - M(0.05)],[xB, yR, zB]];
+      svg += poly3(f1, CUR.roof, 0.75, refL) + poly3(f2, CUR.roof, 0.75, refL);
       svg += poly3([[xF, yL, top],[xF, yR, top],[xF, cy, pk]], CUR.wall, 0.6, refL);
+      svg += snowSheet(f1, refL) + snowSheet(f2, refL);
     } else {
-      svg += poly3([[xF, yL, top],[xF, yR, top],[xB, yR, zB + M(0.04)],[xB, yL, zB + M(0.04)]], CUR.roof, 0.8, refL);
+      const f1 = [[xF, yL, top],[xF, yR, top],[xB, yR, zB + M(0.04)],[xB, yL, zB + M(0.04)]];
+      svg += poly3(f1, CUR.roof, 0.8, refL) + snowSheet(f1, refL);
     }
     const hh = Math.min(M(0.38), (top - zF) * 0.32), hw = Math.min(M(0.32), hy * 0.62);
     svg += windowOn(PX(xF + 0.02), [1, 0, 0], cy, zF + (top - zF) * 0.52, hw, hh, w.type, w.muntins, { host: { axis:'x', face: xF, sign: 1 }, hood: false });
@@ -3967,8 +4008,9 @@ function sprinklerPart(sp){
   let svg = `<path d="M${f(base[0])} ${f(base[1])} L${f(head[0])} ${f(head[1])}" stroke="#2f3c2f" stroke-width="2.2" stroke-linecap="round"/>`
     + `<circle cx="${f(head[0])}" cy="${f(head[1])}" r="2.3" fill="#3a4a3a" stroke="${INK}" stroke-width="0.6"/>`;
   const dir = Math.PI * 0.75 + sweep;
+  const capR = sp.maxR || M(1.9);
   for (let k = 0; k < 7; k++){
-    const a = dir + (k - 3) * 0.12, dist = M(1.6 + 0.3 * Math.cos(k));
+    const a = dir + (k - 3) * 0.12, dist = Math.min(M(1.6 + 0.3 * Math.cos(k)), capR);
     const lx = sp.x + Math.cos(a) * dist, ly = sp.y + Math.sin(a) * dist;
     const p0 = head, p1 = P((sp.x + lx) / 2, (sp.y + ly) / 2, GZ + M(1.05)), p2 = P(lx, ly, GZ + 0.05);
     svg += `<path d="M${f(p0[0])} ${f(p0[1])} Q ${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])}" fill="none" stroke="#bcdcea" stroke-width="1.6" opacity="0.62" stroke-linecap="round"/>`;

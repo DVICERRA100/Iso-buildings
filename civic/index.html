@@ -2297,9 +2297,14 @@ function buildCivic(seed, typeKey){
   model.leafPiles = []; model.pumpkins = []; model.puddlesP = []; model.flowerBeds = []; model.birds = []; model.sprinklers = []; model.fireflies = [];
   {
     const prng = mulberry32((seed >>> 0) ^ 0x5eac07);
+    // the entry approach in front of the building (ramp/steps/portico landing out to the street) is off-limits to
+    // freestanding props, and the whole-lot-edge margin scales with the prop size (round 14 item 7).
+    const approach = { x0: x1 - M(1.2), x1: lotD, y0: doorU - M(3.2), y1: doorU + M(3.2) };
     const okSpot = (x, y, clear) => {
-      if (x < M(1.2) || x > lotD - M(1.2) || y < M(1.2) || y > lotW - M(1.2)) return false;
+      const e = Math.max(M(1.3), clear * 0.65);
+      if (x < e || x > lotD - e || y < e || y > lotW - e) return false;
       if (inFoot(x, y, clear) || inWalk(x, y, clear / UPM)) return false;
+      if (x > approach.x0 - clear * 0.4 && y > approach.y0 - clear * 0.4 && y < approach.y1 + clear * 0.4) return false;
       if (feat.parking && x > feat.parking.x0 - clear && x < feat.parking.x1 + clear && y > feat.parking.y0 - clear && y < feat.parking.y1 + clear) return false;
       if (feat.apron && x > feat.apron.x0 - clear && y > feat.apron.y0 - clear && y < feat.apron.y1 + clear) return false;
       if (treeSpots.some(t => Math.hypot(x - t.x, y - t.y) < M(t.r) + clear * 0.55)) return false;
@@ -2323,7 +2328,8 @@ function buildCivic(seed, typeKey){
     mid.slice(0, 2 + (prng() < 0.6 ? 1 : 0)).forEach((p, i) => model.leafPiles.push({ x: p.x, y: p.y, r: M(0.7 + prng() * 0.35), rake: i === 0 }));
     mid.slice(0, 2 + (prng() < 0.5 ? 1 : 0)).forEach(p => model.puddlesP.push({ x: p.x, y: p.y, rx: M(0.7 + prng() * 0.7), ry: M(0.4 + prng() * 0.4) }));
     sml.slice(0, 1 + (prng() < 0.5 ? 1 : 0)).forEach(p => model.birds.push({ x: p.x, y: p.y, phase: prng(), col: prng() < 0.5 ? '#8a5a3c' : '#5a6b7a' }));
-    if (ft) model.sprinklers.push({ x: ft.x, y: ft.y, phase: prng() * 6.28 });
+    if (ft){ const maxR = Math.max(M(0.8), Math.min(ft.x, lotD - ft.x, ft.y, lotW - ft.y) - M(0.3));
+      model.sprinklers.push({ x: ft.x, y: ft.y, phase: prng() * 6.28, maxR }); }
     for (let k = 0; k < 4 + Math.floor(prng() * 3); k++) model.fireflies.push({ x: rRange(prng, M(1.4), lotD - M(1.4)), y: rRange(prng, M(1.4), lotW - M(1.4)), phase: prng() });
     // pumpkins flank the entrance on lawn-type lots (not fire/church)
     if (typeKey === 'library' || typeKey === 'school' || typeKey === 'town' || typeKey === 'post'){
@@ -2828,8 +2834,9 @@ function sprinklerPart(sp){
   let svg = `<path d="M${f(base[0])} ${f(base[1])} L${f(head[0])} ${f(head[1])}" stroke="#2f3c2f" stroke-width="2.2" stroke-linecap="round"/>`
     + `<circle cx="${f(head[0])}" cy="${f(head[1])}" r="2.3" fill="#3a4a3a" stroke="${INK}" stroke-width="0.6"/>`;
   const dir = Math.PI * 0.75 + sweep;
+  const capR = sp.maxR || M(2.2);
   for (let k = 0; k < 7; k++){
-    const a = dir + (k - 3) * 0.12, dist = M(1.8 + 0.4 * Math.cos(k));
+    const a = dir + (k - 3) * 0.12, dist = Math.min(M(1.8 + 0.4 * Math.cos(k)), capR);
     const lx = sp.x + Math.cos(a) * dist, ly = sp.y + Math.sin(a) * dist;
     const p0 = head, p1 = P((sp.x + lx) / 2, (sp.y + ly) / 2, GZ + M(1.15)), p2 = P(lx, ly, GZ + 0.05);
     svg += `<path d="M${f(p0[0])} ${f(p0[1])} Q ${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])}" fill="none" stroke="#bcdcea" stroke-width="1.6" opacity="0.62" stroke-linecap="round"/>`;
