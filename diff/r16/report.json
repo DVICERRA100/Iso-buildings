@@ -1,0 +1,286 @@
+{
+  "crops": [
+    {
+      "file": "houses-winter-day-01.png",
+      "box": {
+        "x": 2,
+        "y": 190,
+        "x1": 1600,
+        "y1": 2210
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-01.png",
+      "box": {
+        "x": 638,
+        "y": 218,
+        "x1": 1062,
+        "y1": 510
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-02.png",
+      "box": {
+        "x": 10,
+        "y": 262,
+        "x1": 534,
+        "y1": 714
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-03.png",
+      "box": {
+        "x": 1454,
+        "y": 306,
+        "x1": 1522,
+        "y1": 370
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "houses-summer-day-04.png",
+      "box": {
+        "x": 10,
+        "y": 758,
+        "x1": 1600,
+        "y1": 2210
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-01.png",
+      "box": {
+        "x": 1178,
+        "y": 314,
+        "x1": 1414,
+        "y1": 398
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-02.png",
+      "box": {
+        "x": 118,
+        "y": 350,
+        "x1": 546,
+        "y1": 594
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-03.png",
+      "box": {
+        "x": 826,
+        "y": 466,
+        "x1": 870,
+        "y1": 510
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-04.png",
+      "box": {
+        "x": 1290,
+        "y": 466,
+        "x1": 1350,
+        "y1": 518
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-05.png",
+      "box": {
+        "x": 966,
+        "y": 546,
+        "x1": 1074,
+        "y1": 594
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-06.png",
+      "box": {
+        "x": 1494,
+        "y": 546,
+        "x1": 1598,
+        "y1": 594
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-07.png",
+      "box": {
+        "x": 366,
+        "y": 822,
+        "x1": 514,
+        "y1": 926
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-08.png",
+      "box": {
+        "x": 762,
+        "y": 830,
+        "x1": 842,
+        "y1": 970
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-09.png",
+      "box": {
+        "x": 1386,
+        "y": 842,
+        "x1": 1526,
+        "y1": 938
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-10.png",
+      "box": {
+        "x": 250,
+        "y": 898,
+        "x1": 302,
+        "y1": 954
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-11.png",
+      "box": {
+        "x": 442,
+        "y": 1014,
+        "x1": 546,
+        "y1": 1062
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-12.png",
+      "box": {
+        "x": 966,
+        "y": 1014,
+        "x1": 1074,
+        "y1": 1062
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-winter-day-13.png",
+      "box": {
+        "x": 1494,
+        "y": 1014,
+        "x1": 1598,
+        "y1": 1062
+      },
+      "commit": "22b134e"
+    },
+    {
+      "file": "civic-summer-day-01.png",
+      "box": {
+        "x": 0,
+        "y": 0,
+        "x1": 1600,
+        "y1": 2400
+      },
+      "commit": "22b134e"
+    }
+  ],
+  "perf": {
+    "houses": {
+      "HEAD": {
+        "steadyMs": 33.4,
+        "frameMs": 333.3,
+        "frames": 43,
+        "steadyN": 19,
+        "part": 0.3,
+        "pageSteady": 80.43,
+        "imgs": 23,
+        "vecs": 0,
+        "samples": [
+          49.9,
+          33.4
+        ]
+      },
+      "7c3cc7c": {
+        "steadyMs": 33.4,
+        "frameMs": 333.3,
+        "frames": 46,
+        "steadyN": 22,
+        "part": 0.3,
+        "pageSteady": 69.71,
+        "imgs": 24,
+        "vecs": 0,
+        "samples": [
+          50,
+          33.4
+        ]
+      }
+    },
+    "civic": {
+      "HEAD": {
+        "steadyMs": 33.3,
+        "frameMs": 33.4,
+        "frames": 98,
+        "steadyN": 73,
+        "part": 0.3,
+        "pageSteady": 41.71,
+        "imgs": 8,
+        "vecs": 0,
+        "samples": [
+          33.3,
+          33.3
+        ]
+      },
+      "7c3cc7c": {
+        "steadyMs": 33.3,
+        "frameMs": 33.4,
+        "frames": 101,
+        "steadyN": 77,
+        "part": 0.3,
+        "pageSteady": 42.2,
+        "imgs": 8,
+        "vecs": 0,
+        "samples": [
+          33.3,
+          33.3
+        ]
+      }
+    }
+  },
+  "scenes": [
+    {
+      "commit": "22b134e",
+      "key": "houses-winter-day",
+      "exact": 856490,
+      "regions": 1,
+      "labels": "queen anne #00000002 | coastal · on pilings #0000000a | craftsman #0000001d | spanish #00000001 | shotgun #00000029 | st. louis #0000000e | prairie #0000002c | foursquare #00000059 | tudor #0000000d | colonial #0000000c | cape #00000017 | ranch #0000003c"
+    },
+    {
+      "commit": "22b134e",
+      "key": "houses-summer-day",
+      "exact": 824474,
+      "regions": 4,
+      "labels": "queen anne #00000002 | coastal · on pilings #0000000a | craftsman #0000001d | spanish #00000001 | shotgun #00000029 | st. louis #0000000e | prairie #0000002c | foursquare #00000059 | tudor #0000000d | colonial #0000000c | cape #00000017 | ranch #0000003c"
+    },
+    {
+      "commit": "22b134e",
+      "key": "civic-winter-day",
+      "exact": 3504202,
+      "regions": 13,
+      "labels": "library #00000005 | church #00000001 | school #00000001 | post office #00000001 | fire station #00000002 | town hall #00000003"
+    },
+    {
+      "commit": "22b134e",
+      "key": "civic-summer-day",
+      "exact": 3504136,
+      "regions": 1,
+      "labels": "library #00000005 | church #00000001 | school #00000001 | post office #00000001 | fire station #00000002 | town hall #00000003"
+    }
+  ]
+}

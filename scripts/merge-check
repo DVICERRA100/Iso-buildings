@@ -5,7 +5,7 @@
  * Renders the fixed round-9 seeds for winter-day and summer-day on houses and
  * civic, diffs them against the same pages rendered from a baseline commit
  * (default 241ce2d), and writes a before|after crop of every changed region
- * to diff/r15/.
+ * to diff/r16/ when passed --out diff/r16 (the default directory is still diff/r15).
  *
  *   scripts/merge-check [commit] [--out dir] [--perf] [--shots]
  *
@@ -547,12 +547,13 @@ async function writeShots(cdp, port) {
       ['winter-day', 'winter', '10'],
       ['winter-night', 'winter', '21.5'],
     ]) {
-      shots.push({ page, file: `${page}/r15/${name}.png`, w: 1600, h: 2400, q: { seeds, season, time, wb: '2.4', freeze: '1' } });
+      shots.push({ page, file: `${page}/r16/${name}.png`, w: 1600, h: 2400, q: { seeds, season, time, wb: '2.4', freeze: '1' } });
     }
   }
-  shots.push({ page: 'houses', file: 'houses/r15/flat-roof.png', w: 1100, h: 900, q: { seeds: '1', style: 'spanish', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
-  shots.push({ page: 'houses', file: 'houses/r15/log-cabin.png', w: 1100, h: 900, q: { seeds: '3c', style: 'cabin', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
-  shots.push({ page: 'civic', file: 'civic/r15/flat-roof.png', w: 1100, h: 900, q: { seeds: '5', type: 'library', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
+  shots.push({ page: 'houses', file: 'houses/r16/flat-roof.png', w: 1100, h: 900, q: { seeds: '1', style: 'spanish', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
+  shots.push({ page: 'houses', file: 'houses/r16/log-cabin.png', w: 1100, h: 900, q: { seeds: '3c', style: 'cabin', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
+  shots.push({ page: 'houses', file: 'houses/r16/coastal.png', w: 1100, h: 900, q: { seeds: 'a', style: 'coastal', season: 'summer', time: '10', wb: '2.4', freeze: '1' } });
+  shots.push({ page: 'civic', file: 'civic/r16/flat-roof.png', w: 1100, h: 900, q: { seeds: '5', type: 'library', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
   for (const s of shots) {
     const q = new URLSearchParams(s.q);
     const url = `http://127.0.0.1:${port}/${s.page}/index.html?${q}`;
