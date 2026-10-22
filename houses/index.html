@@ -1398,7 +1398,7 @@ function applyAtmo(season){
 // sky under weather: flatten toward grey, lift or drop its value; weaker at night
 function wxSky(top, bot){
   const p = wxOf(); if (!p.skyGrey && !p.skyLift) return [top, bot];
-  const dayK = 1 - NT * 0.55;
+  const dayK = clamp01(1 - NT / 0.85);
   const adj = hex => { let c = mix(hex, p.grey, p.skyGrey * dayK);
     if (p.skyLift > 0) c = mix(c, '#eef1f4', p.skyLift * dayK);
     else if (p.skyLift < 0) c = mix(c, '#1b1f27', -p.skyLift * dayK);
@@ -1406,7 +1406,7 @@ function wxSky(top, bot){
   return [adj(top), adj(bot)];
 }
 // ground under weather: snow whitens, rain darkens/cools, overcast/fog dull it, leaves warm the lawn
-function wxGround(hex){ if (SNOW_ON) return mix(hex, '#e9eef2', 0.80); const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
+function wxGround(hex){ if (SNOW_ON) return mix(hex, '#e9eef2', 0.80 * (1 - NT * 0.62)); const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
 // season sets the base lawn before weather: winter grass is dormant (never bright green), autumn goldens,
 // spring is fresh, summer is full green.
 function seasonLawn(hex){
@@ -1551,7 +1551,17 @@ function layoutSite(model){
   const gar = model.blocks.find(x => x.isGarage);
   // Every garage door faces +x, so its drive runs from that face to the street edge. St. Louis used to
   // skip this (an alley that was never drawn); the door faces the street, so it gets the same drive.
-  model.drive = gar ? { x0: gar.x1, x1: model.lotD - M(0.05), y0: gar.y0 + M(0.15), y1: gar.y1 - M(0.15) } : null;
+  // On a narrow St. Louis lot the paving is the door width, centered on the garage, not the whole box.
+  if (gar){
+    let dy0 = gar.y0 + M(0.15), dy1 = gar.y1 - M(0.15);
+    if (model.styleKey === 'stl'){
+      const doorW = (gar.y1 - gar.y0) * 0.8;
+      const cy = (gar.y0 + gar.y1) / 2;
+      const w = Math.min(dy1 - dy0, Math.max(doorW, M(2.6)));
+      dy0 = cy - w / 2; dy1 = cy + w / 2;
+    }
+    model.drive = { x0: gar.x1, x1: model.lotD - M(0.05), y0: dy0, y1: dy1 };
+  } else model.drive = null;
   // A tuck-under garage has its door in the main front wall, so its drive runs from the front face out (item 4).
   if (!model.drive && model.tuckBay){
     const t = model.tuckBay;
@@ -1844,8 +1854,13 @@ function layoutSite(model){
     const mid = pick(4, M(0.95), M(1.6));      // snow mounds / leaf piles / puddles — re-used across the seasons
     const sml = pick(3, M(0.7), M(1.1));       // snow angels / birds
     const feat = big[0] || mid[0] || null;
+    // A snowman whose plan point or whose head sits inside the building silhouette is on the roof.
+    const headOnRoof = (x, y) => masses.some(m => x > m.x0 - M(0.35) && x < m.x1 + M(0.95) && y > m.y0 - M(0.35) && y < m.y1 + M(0.35))
+      || inHull(scr(x, y, GZ + M(2.05)));
     // winter
-    if (feat && prng() < 0.85) model.snowman = { x: feat.x, y: feat.y, h: M(rRange(prng, 1.6, 2.0)) };
+    const wantMan = prng() < 0.85;
+    if (feat && wantMan && !headOnRoof(feat.x, feat.y)) model.snowman = { x: feat.x, y: feat.y, h: M(rRange(prng, 1.6, 2.0)) };
+    else if (feat && wantMan) rRange(prng, 1.6, 2.0);
     mid.slice(0, 2 + (prng() < 0.6 ? 1 : 0)).forEach(p => model.snowPiles.push({ x: p.x, y: p.y, r: M(rRange(prng, 0.55, 0.92)) }));
     sml.slice(0, 1 + (prng() < 0.5 ? 1 : 0)).forEach(p => model.snowAngels.push({ x: p.x, y: p.y, ang: rRange(prng, 0, 360) }));
     // autumn
@@ -1876,7 +1891,13 @@ function layoutSite(model){
       };
       let reach = 0;
       for (let d = M(0.15); d <= lotLim + 1e-6; d += M(0.15)){
-        if (rays.some(a => sprayHits(feat.x + Math.cos(a) * d, feat.y + Math.sin(a) * d))) break;
+        const hits = rays.some(a => {
+          if (sprayHits(feat.x + Math.cos(a) * d, feat.y + Math.sin(a) * d)) return true;
+          // The arc bows up in screen space. If that bow enters the roof silhouette, stop short.
+          const mx = feat.x + Math.cos(a) * d * 0.5, my = feat.y + Math.sin(a) * d * 0.5;
+          return inHull(scr(mx, my, GZ + M(0.5)));
+        });
+        if (hits) break;
         reach = d;
       }
       if (reach >= M(0.7)) model.sprinklers.push({ x: feat.x, y: feat.y, phase, maxR: reach });
@@ -1993,17 +2014,30 @@ function drawCornice(b, model){
 // A drip edge is a real side of the face: near-horizontal and in the face's lowest band.
 // The two globally lowest vertices are not always that side — after a valley cut they can be
 // a chord across the slope, which draws a white snow diagonal and hangs icicles mid-slope.
-function dripEdges(c){
+function edgeOnCut(a, b, cuts){
+  if (!cuts) return false;
+  for (const c of cuts){
+    const ca = c.axis === 0 ? a[0] : a[1], cb = c.axis === 0 ? b[0] : b[1];
+    if (Math.abs(ca - c.lim) < 0.55 && Math.abs(cb - c.lim) < 0.55) return true;
+  }
+  return false;
+}
+function dripEdges(c, eaveZ, cuts){
   const out = [];
   let zMin = Infinity;
   for (let i = 0; i < c.length; i++) if (c[i][2] < zMin) zMin = c[i][2];
   const band = zMin + M(0.4);
+  // A true eave sits on the wall-top elevation. A valley cut can be low and nearly
+  // flat and still read as a white diagonal once it is projected.
+  const eaveHi = eaveZ == null ? Infinity : eaveZ + M(0.45);
   for (let i = 0; i < c.length; i++){
     const a = c[i], b = c[(i + 1) % c.length];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     if (len < M(0.5)) continue;
     if (Math.abs(a[2] - b[2]) > len * 0.22) continue;   // a gable rake sheds; it does not drip
     if (Math.max(a[2], b[2]) > band) continue;          // valley, dormer eave, mid-slope cut
+    if (Math.max(a[2], b[2]) > eaveHi) continue;        // icicles only from a real eave
+    if (edgeOnCut(a, b, cuts)) continue;
     out.push([a, b, len]);
   }
   return out;
@@ -2037,7 +2071,7 @@ function roofLeaves(c, ref){
 // clipped away where it overlapped the building silhouette, leaving front slopes bare. It bakes into the
 // static bitmap per lighting quant like the rest of the roof.
 function emitSnow(svg, at){ return svg || ''; }
-function snowFace(c, ref, heavy){
+function snowFace(c, ref, heavy, eaveZ, cuts){
   if (!SNOW_ON || !c || c.length < 3) return '';
   let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
   if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
@@ -2048,7 +2082,7 @@ function snowFace(c, ref, heavy){
   // slope still passes visibility; its eave faces away and must not drape icicles over the roof in front.
   const [_ra, _rb] = rotXY(n[0], n[1]);
   if (_ra + _rb > 0.02){
-    for (const [eA, eB, len] of dripEdges(c)){
+    for (const [eA, eB, len] of dripEdges(c, eaveZ, cuts)){
       const dir = [(eB[0] - eA[0]) / len, (eB[1] - eA[1]) / len, (eB[2] - eA[2]) / len];
       const jig = i => { const x = Math.sin((eA[0] + eB[1] + i * 1.7) * 12.9898) * 43758.5453; return x - Math.floor(x); };
       const m = Math.max(3, Math.round(len / M(0.6))), top = [], bot = [];
@@ -2080,7 +2114,7 @@ function snowFace(c, ref, heavy){
     const lift = M(0.52) * (0.4 + 0.6 * clamp01(WGROW));
     const up = c.map(p => [p[0] + n[0] * lift, p[1] + n[1] * lift, p[2] + n[2] * lift]);
     s += fill(pd(up), tone(n, SNOWMAT));
-    for (const [eA, eB] of dripEdges(c)){
+    for (const [eA, eB] of dripEdges(c, eaveZ, cuts)){
       const i0 = c.indexOf(eA), i1 = c.indexOf(eB);
       if (i0 >= 0 && i1 >= 0) s += poly3([c[i0], c[i1], up[i1], up[i0]], SNOWMAT, 0.4, ref);
     }
@@ -2235,7 +2269,7 @@ function roofOf(b, model){
     const c = applyCuts(p, cuts);
     if (c.length < 3) return '';
     const base = poly3(c, mat, w, ref);
-    return base ? base + valleyStrips(c, cuts) + snowFace(c, ref, model.styleKey === 'cabin' && !!b.main) + roofLeaves(c, ref) : '';   // fallen snow / autumn leaves follow each visible slope
+    return base ? base + valleyStrips(c, cuts) + snowFace(c, ref, model.styleKey === 'cabin' && !!b.main, b.z1, cuts) + roofLeaves(c, ref) : '';   // fallen snow / autumn leaves follow each visible slope
   };
   const endInside = (axis, val) => (model.blocks || []).some(o => {
     if (o === b) return false;
@@ -2272,14 +2306,16 @@ function roofOf(b, model){
     const deckCol = nightHex(mix('#6e706c', m.d, .22), NT * 0.75);
     s += fill(pd([[X0, Y0, z],[X1, Y0, z],[X1, Y1, z],[X0, Y1, z]]), deckCol);
     if (SNOW_ON){
-      // lumpy snow load on the flat deck (round 13 item 4): a base sheet + a few seeded rounded mounds
-      const dx0 = X0 + t, dy0 = Y0 + t, dx1 = X1 - t, dy1 = Y1 - t;
+      // One sheet out to the parapet, mounds with no stroked rim. A rim on each mound
+      // and a dark gap inside the coping read as seams on a flat roof.
+      const dx0 = X0 + M(0.02), dy0 = Y0 + M(0.02), dx1 = X1 - M(0.02), dy1 = Y1 - M(0.02);
+      const ix0 = X0 + t, iy0 = Y0 + t, ix1 = X1 - t, iy1 = Y1 - t;
       const mr = mulberry32((Math.round(X0 * 7 + Y0 * 13) ^ 0x5e0f) >>> 0), g = SPLIT_PROPS ? 1 : clamp01(WGROW);
-      const nM = Math.max(2, Math.min(6, Math.round((dx1 - dx0) * (dy1 - dy0) / (M(3.2) * M(3.2)))));
-      let sn = fill(pd([[dx0, dy0, z + .04],[dx1, dy0, z + .04],[dx1, dy1, z + .04],[dx0, dy1, z + .04]]), tone([0, 0, 1], SNOWMAT), 'opacity="0.9"');
-      for (let k = 0; k < nM; k++){ const R = M(0.5 + mr() * 0.65), mx = dx0 + R + mr() * Math.max(0.01, dx1 - dx0 - 2 * R), my = dy0 + R + mr() * Math.max(0.01, dy1 - dy0 - 2 * R);
+      const nM = Math.max(2, Math.min(6, Math.round((ix1 - ix0) * (iy1 - iy0) / (M(3.2) * M(3.2)))));
+      let sn = fill(pd([[dx0, dy0, z + .04],[dx1, dy0, z + .04],[dx1, dy1, z + .04],[dx0, dy1, z + .04]]), tone([0, 0, 1], SNOWMAT), 'opacity="0.96"');
+      for (let k = 0; k < nM; k++){ const R = M(0.5 + mr() * 0.65), mx = ix0 + R + mr() * Math.max(0.01, ix1 - ix0 - 2 * R), my = iy0 + R + mr() * Math.max(0.01, iy1 - iy0 - 2 * R);
         const hh = Math.min(M(0.3), R * 0.42) * (0.4 + 0.6 * g), seed = Math.round(mx * 3 + my * 5);
-        sn += snowMoundSvg(mx, my, z + .045, R, hh, seed); }      // filled drift, not a hollow ring (item 1)
+        sn += snowMoundSvg(mx, my, z + .045, R, hh, seed, false); }
       s += emitSnow(sn, [(dx0 + dx1) / 2, (dy0 + dy1) / 2, z]);
     }
     // membrane flecks and the straight seam lines are the bare deck. Snow covers them (Spanish, St. Louis).
@@ -3940,7 +3976,7 @@ function snowPile(ax, line, u0, u1, dir, h){
 // a rounded snow mound as a FILLED drift silhouette (round 14 item 1 — no loft bands / grid, no hollow ring).
 // The outline is the hull of a base blob + a raised top blob; filled mid-snow, a sunlit cap toward the light, a
 // soft shade crescent on the lee side, one soft rim. Used for ground piles and flat-roof drifts alike.
-function snowMoundSvg(cx, cy, zb, R, h, seed){
+function snowMoundSvg(cx, cy, zb, R, h, seed, rim){
   const base = on(PZ(zb), blobUV(cx, cy, R, R * 0.82, seed, 18));
   const topB = on(PZ(zb + h), blobUV(cx, cy, R * 0.44, R * 0.36, seed + 2, 14));
   const sil = hull([...base, ...topB].map(p => P(...p)));
@@ -3949,7 +3985,7 @@ function snowMoundSvg(cx, cy, zb, R, h, seed){
   s += fill(pd(cap), SNOWMAT.l, 'opacity="0.95"');
   const shade = on(PZ(zb + 0.02), blobUV(cx - L[0] * R * 0.34, cy - L[1] * R * 0.34, R * 0.6, R * 0.44, seed + 5, 12));
   s += fill(pd(shade), SNOWMAT.d, 'opacity="0.4"');
-  s += `<path d="${sp(sil)}" fill="none" stroke="${mix(SNOWMAT.d, INK, 0.22)}" stroke-width="0.7" opacity="0.45"/>`;
+  if (rim !== false) s += `<path d="${sp(sil)}" fill="none" stroke="${mix(SNOWMAT.d, INK, 0.22)}" stroke-width="0.7" opacity="0.45"/>`;
   return s;
 }
 function groundSnowPilePart(sp){
@@ -4208,7 +4244,7 @@ function sprinklerPart(sp){
   for (let k = 0; k < 7; k++){
     const a = dir + (k - 3) * 0.12, dist = Math.min(M(1.6 + 0.3 * Math.cos(k)), capR);
     const lx = sp.x + Math.cos(a) * dist, ly = sp.y + Math.sin(a) * dist;
-    const p0 = head, p1 = P((sp.x + lx) / 2, (sp.y + ly) / 2, GZ + M(1.05)), p2 = P(lx, ly, GZ + 0.05);
+    const p0 = head, p1 = P((sp.x + lx) / 2, (sp.y + ly) / 2, GZ + M(0.42)), p2 = P(lx, ly, GZ + 0.05);
     svg += `<path d="M${f(p0[0])} ${f(p0[1])} Q ${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])}" fill="none" stroke="#bcdcea" stroke-width="1.6" opacity="0.62" stroke-linecap="round"/>`;
     svg += `<circle cx="${f(p2[0])}" cy="${f(p2[1])}" r="1.1" fill="#cfe7f2" opacity="0.6"/>`;   // a droplet where the arc lands
   }
@@ -4222,7 +4258,7 @@ function sprinklerMount(sp, k, card){
   for (let n = 0; n < 7; n++){
     const a = dir + (n - 3) * 0.12, dist = Math.min(M(1.6 + 0.3 * Math.cos(n)), capR);
     const lx = sp.x + Math.cos(a) * dist, ly = sp.y + Math.sin(a) * dist;
-    const p1 = P((sp.x + lx) / 2, (sp.y + ly) / 2, GZ + M(1.05)), p2 = P(lx, ly, GZ + 0.05);
+    const p1 = P((sp.x + lx) / 2, (sp.y + ly) / 2, GZ + M(0.42)), p2 = P(lx, ly, GZ + 0.05);
     spray += `<path d="M${f(head[0])} ${f(head[1])} Q ${f(p1[0])} ${f(p1[1])} ${f(p2[0])} ${f(p2[1])}" fill="none" stroke="#bcdcea" stroke-width="1.6" opacity="0.62" stroke-linecap="round"/>`;
     spray += `<circle cx="${f(p2[0])}" cy="${f(p2[1])}" r="1.1" fill="#cfe7f2" opacity="0.6"/>`;
   }
@@ -4316,11 +4352,12 @@ function blossoms(x, y, rad, z0, z1){
 // Screen-space over the card (like the fog veil), seeded per card, animated off CLOCK. No ink.
 function weatherOverlay(vbW, vbH, seed){
   const flur = WINTER ? flurryAmt(seed) : 0;
-  if (!SNOWING && !RAINING && !LEAVESW && flur <= 0) return '';
+  const nightSnow = WINTER && NT > 0.5;
+  if (!SNOWING && !nightSnow && !RAINING && !LEAVESW && flur <= 0) return '';
   const hs = (i, k) => { const x = Math.sin(i * 12.9898 + k * 78.233 + ((seed >>> 0) % 9973) * 0.00131) * 43758.5453; return x - Math.floor(x); };
   const sc = vbW / 400;
   let s = '';
-  if (SNOWING){
+  if (SNOWING || nightSnow){
     const n = Math.round(vbW * vbH / 2600), drift = CLOCK * vbH * 0.03;
     for (let i = 0; i < n; i++){
       const sp = 0.5 + 0.9 * hs(i, 2);
@@ -5002,7 +5039,8 @@ function paintPrecip(i){
   const F = FRAMES[i], c = document.getElementById('cvW' + i); if (!c || !F) return;
   const seed = houses[i];
   const flur = WINTER ? flurryAmt(seed) : 0;
-  const active = SNOWING || RAINING || LEAVESW || flur > 0;
+  const nightSnow = WINTER && NT > 0.5;
+  const active = SNOWING || nightSnow || RAINING || LEAVESW || flur > 0;
   if (!active){
     if (!c.classList.contains('off')){
       c.classList.add('off');
@@ -5018,7 +5056,7 @@ function paintPrecip(i){
   const sc = w / 400, scaleN = n => Math.max(0, Math.round(n * PART_SCALE));
   ctx.save();
   if (RAINING){ try { ctx.clip(new Path2D(sceneClipPath(MODELS[i]))); } catch (e) {} }
-  if (SNOWING){
+  if (SNOWING || nightSnow){
     const n = scaleN(w * h / 2600), drift = CLOCK * h * 0.03;
     ctx.fillStyle = '#f4f8fc';
     for (let k = 0; k < n; k++){

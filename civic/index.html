@@ -677,14 +677,14 @@ function applyAtmo(season){
 }
 function wxSky(top, bot){
   const p = wxOf(); if (!p.skyGrey && !p.skyLift) return [top, bot];
-  const dayK = 1 - NIGHTAMT * 0.55;
+  const dayK = clamp(1 - NIGHTAMT / 0.85, 0, 1);
   const adj = hex => { let c = mix(hex, p.grey, p.skyGrey * dayK);
     if (p.skyLift > 0) c = mix(c, '#eef1f4', p.skyLift * dayK);
     else if (p.skyLift < 0) c = mix(c, '#1b1f27', -p.skyLift * dayK);
     return c; };
   return [adj(top), adj(bot)];
 }
-function wxGround(hex){ if (SNOW_ON) return mix(hex, '#e9eef2', 0.80); const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
+function wxGround(hex){ if (SNOW_ON) return mix(hex, '#e9eef2', 0.80 * (1 - NIGHTAMT * 0.62)); const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
 // season sets the base lawn before weather: winter grass is dormant (never bright green), autumn goldens.
 function seasonLawn(hex){
   if (PAGE_SEASON === 'winter') return mix(hex, '#8f9070', 0.5);
@@ -921,17 +921,30 @@ function valleyStrips(pts, cuts){
 // A drip edge is a real side of the face: near-horizontal and in the face's lowest band.
 // The two globally lowest vertices are not always that side — after a valley cut they can be
 // a chord across the slope, which draws a white snow diagonal and hangs icicles mid-slope.
-function dripEdges(c){
+function edgeOnCut(a, b, cuts){
+  if (!cuts) return false;
+  for (const c of cuts){
+    const ca = c.axis === 0 ? a[0] : a[1], cb = c.axis === 0 ? b[0] : b[1];
+    if (Math.abs(ca - c.lim) < 0.55 && Math.abs(cb - c.lim) < 0.55) return true;
+  }
+  return false;
+}
+function dripEdges(c, eaveZ, cuts){
   const out = [];
   let zMin = Infinity;
   for (let i = 0; i < c.length; i++) if (c[i][2] < zMin) zMin = c[i][2];
   const band = zMin + M(0.4);
+  // A true eave sits on the wall-top elevation. A valley cut can be low and nearly
+  // flat and still read as a white diagonal once it is projected.
+  const eaveHi = eaveZ == null ? Infinity : eaveZ + M(0.45);
   for (let i = 0; i < c.length; i++){
     const a = c[i], b = c[(i + 1) % c.length];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     if (len < M(0.5)) continue;
     if (Math.abs(a[2] - b[2]) > len * 0.22) continue;
     if (Math.max(a[2], b[2]) > band) continue;
+    if (Math.max(a[2], b[2]) > eaveHi) continue;
+    if (edgeOnCut(a, b, cuts)) continue;
     out.push([a, b, len]);
   }
   return out;
@@ -1002,7 +1015,7 @@ function civWindowSeason(w, b){
 // clipped away where it overlapped the building silhouette, leaving front slopes bare). Bakes into the static
 // bitmap per lighting quant like the rest of the roof.
 function emitSnow(svg, at){ return svg || ''; }
-function snowFace(c, ref){
+function snowFace(c, ref, eaveZ, cuts){
   if (!SNOW_ON || !c || c.length < 3) return '';
   let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
   if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
@@ -1013,7 +1026,7 @@ function snowFace(c, ref){
   // test; its eave faces away and must not drape icicles over the roof in front.
   const [_ra, _rb] = rotXY(n[0], n[1]);
   if (_ra + _rb > 0.02){
-    for (const [eA, eB, len] of dripEdges(c)){
+    for (const [eA, eB, len] of dripEdges(c, eaveZ, cuts)){
       const dir = [(eB[0] - eA[0]) / len, (eB[1] - eA[1]) / len, (eB[2] - eA[2]) / len];
       const jig = i => { const x = Math.sin((eA[0] + eB[1] + i * 1.7) * 12.9898) * 43758.5453; return x - Math.floor(x); };
       const mm = Math.max(3, Math.round(len / M(0.6))), top = [], bot = [];
@@ -1054,14 +1067,16 @@ function drawRoof(b, model){
     const deckCol = nightHex(mix('#6b6c68', m.d, 0.3));
     s += fill(pd([[b.x0, b.y0, z], [b.x1, b.y0, z], [b.x1, b.y1, z], [b.x0, b.y1, z]]), deckCol);   // clean membrane deck (no smudge blobs)
     if (SNOW_ON){
-      // lumpy snow load on the flat deck (round 13 item 4): a base sheet + a few seeded rounded mounds
-      const dx0 = b.x0 + t, dy0 = b.y0 + t, dx1 = b.x1 - t, dy1 = b.y1 - t;
+      // One sheet out to the parapet, mounds with no stroked rim, so a flat deck
+      // does not show a seam between the snow and the coping.
+      const dx0 = b.x0 + M(0.02), dy0 = b.y0 + M(0.02), dx1 = b.x1 - M(0.02), dy1 = b.y1 - M(0.02);
+      const ix0 = b.x0 + t, iy0 = b.y0 + t, ix1 = b.x1 - t, iy1 = b.y1 - t;
       const mr = mulberry32((Math.round(b.x0 * 7 + b.y0 * 13) ^ 0x5e0f) >>> 0), g = SPLIT_PROPS ? 1 : clamp01(WGROW);
-      const nM = Math.max(2, Math.min(7, Math.round((dx1 - dx0) * (dy1 - dy0) / (M(3.5) * M(3.5)))));
-      let sn = fill(pd([[dx0, dy0, z + .04], [dx1, dy0, z + .04], [dx1, dy1, z + .04], [dx0, dy1, z + .04]]), tone([0, 0, 1], SNOWMAT), 'opacity="0.9"');
-      for (let k = 0; k < nM; k++){ const R = M(0.55 + mr() * 0.75), mx = dx0 + R + mr() * Math.max(0.01, dx1 - dx0 - 2 * R), my = dy0 + R + mr() * Math.max(0.01, dy1 - dy0 - 2 * R);
+      const nM = Math.max(2, Math.min(7, Math.round((ix1 - ix0) * (iy1 - iy0) / (M(3.5) * M(3.5)))));
+      let sn = fill(pd([[dx0, dy0, z + .04], [dx1, dy0, z + .04], [dx1, dy1, z + .04], [dx0, dy1, z + .04]]), tone([0, 0, 1], SNOWMAT), 'opacity="0.96"');
+      for (let k = 0; k < nM; k++){ const R = M(0.55 + mr() * 0.75), mx = ix0 + R + mr() * Math.max(0.01, ix1 - ix0 - 2 * R), my = iy0 + R + mr() * Math.max(0.01, iy1 - iy0 - 2 * R);
         const hh = Math.min(M(0.34), R * 0.42) * (0.4 + 0.6 * g), seed = Math.round(mx * 3 + my * 5);
-        sn += snowMoundSvg(mx, my, z + .05, R, hh, seed); }
+        sn += snowMoundSvg(mx, my, z + .05, R, hh, seed, false); }
       s += emitSnow(sn, [(dx0 + dx1) / 2, (dy0 + dy1) / 2, z]);
     }
     // Rooftop cabinets sit inside the parapet on every flat roof, including the school.
@@ -1091,7 +1106,7 @@ function drawRoof(b, model){
     let o = '';
     for (const p0 of pieces){
       const c = applyCuts(p0, cuts);
-      if (c.length >= 3){ const base = poly3(c, mat, w, ref); if (base) o += base + valleyStrips(c, cuts) + snowFace(c, ref) + roofLeaves(c, ref); }   // fallen snow / autumn leaves follow each visible slope
+      if (c.length >= 3){ const base = poly3(c, mat, w, ref); if (base) o += base + valleyStrips(c, cuts) + snowFace(c, ref, b.z1, cuts) + roofLeaves(c, ref); }   // fallen snow / autumn leaves follow each visible slope
     }
     return o;
   };
@@ -2221,8 +2236,9 @@ function buildCivic(seed, typeKey){
     const banner = M(3.0);
     const hits = (x, y) => feet.some(fp => x > fp.x0 && x < fp.x1 && y < fp.y1 && y + banner > fp.y0);
     const cands = [[lotD - M(1.7), lotW - M(1.7)], [lotD - M(1.7), M(1.7)], [M(2.2), lotW - M(1.7)], [M(2.2), M(1.7)]];
-    let spot = cands.find(([x, y]) => !hits(x, y)) || [lotD - M(1.2), M(1.2)];
-    feat.flag = { x: spot[0], y: spot[1], top: GZ + M(feat.flagH), onRoof: hits(spot[0], spot[1]) };
+    const spot = cands.find(([x, y]) => !hits(x, y));
+    // A fallback on a footprint draws the pole up through the roof, which reads as a column.
+    if (spot) feat.flag = { x: spot[0], y: spot[1], top: GZ + M(feat.flagH), onRoof: false };
   }
 
   // ---- validator: roof intersections must be 0 ----
@@ -2544,11 +2560,12 @@ function groundWeather(model, clip){
 // falling weather: small slow flakes (snow), thin slanted streaks (rain), a few drifting leaves. Screen-space.
 function weatherOverlay(vbW, vbH, seed){
   const flur = WINTER ? flurryAmt(seed) : 0;
-  if (!SNOWING && !RAINING && !LEAVESW && flur <= 0) return '';
+  const nightSnow = WINTER && NIGHTAMT > 0.5;
+  if (!SNOWING && !nightSnow && !RAINING && !LEAVESW && flur <= 0) return '';
   const hs = (i, k) => { const x = Math.sin(i * 12.9898 + k * 78.233 + ((seed >>> 0) % 9973) * 0.00131) * 43758.5453; return x - Math.floor(x); };
   const sc = vbW / 400;
   let s = '';
-  if (SNOWING){
+  if (SNOWING || nightSnow){
     const n = Math.round(vbW * vbH / 2600), drift = CLOCK * vbH * 0.03;
     for (let i = 0; i < n; i++){
       const sp = 0.5 + 0.9 * hs(i, 2);
@@ -2676,7 +2693,7 @@ function snowPile(ax, line, u0, u1, dir, h){
 }
 // a freestanding ground snow pile (round 13 items 2 + 3): a rounded plowed mound from seeded irregular blob rings.
 // filled snow mound: solid silhouette + sunlit cap + shade crescent + soft rim (no grid/ring look — r14 item 1)
-function snowMoundSvg(cx, cy, zb, R, h, seed){
+function snowMoundSvg(cx, cy, zb, R, h, seed, rim){
   const base = on(PZ(zb), blobUV(cx, cy, R, R * 0.82, seed, 18));
   const topB = on(PZ(zb + h), blobUV(cx, cy, R * 0.44, R * 0.36, seed + 2, 14));
   const sil = hull([...base, ...topB].map(p => P(...p)));
@@ -2685,7 +2702,7 @@ function snowMoundSvg(cx, cy, zb, R, h, seed){
   s += fill(pd(cap), SNOWMAT.l, 'opacity="0.95"');
   const shade = on(PZ(zb + 0.02), blobUV(cx - L[0] * R * 0.34, cy - L[1] * R * 0.34, R * 0.6, R * 0.44, seed + 5, 12));
   s += fill(pd(shade), SNOWMAT.d, 'opacity="0.4"');
-  s += `<path d="${sp(sil)}" fill="none" stroke="${mix(SNOWMAT.d, INK, 0.22)}" stroke-width="0.7" opacity="0.45"/>`;
+  if (rim !== false) s += `<path d="${sp(sil)}" fill="none" stroke="${mix(SNOWMAT.d, INK, 0.22)}" stroke-width="0.7" opacity="0.45"/>`;
   return s;
 }
 function groundSnowPilePart(sp){
@@ -3053,19 +3070,24 @@ function drawCivic(model){
       s += lane([[pk.x0, st.y1], [pk.x1, st.y1]]);
     }
     s += lane([[pk.x0, pk.y0], [pk.x1, pk.y0]]);
-    // Entry lane from the stall face to the street edge, the way the fire apron reaches the lot.
-    // Paving only — not added to the footprint — so trees and props reserved against the stalls stay put.
-    // The lane yields to the front walk where their y ranges meet.
+    // Entry lane from the stall face to the street. One stall wide, on the side farther
+    // from the front walk, so post office and town hall reach the lot edge. Paving only —
+    // not added to the footprint — so trees and props reserved against the stalls stay put.
     const laneX1 = model.lotD - 0.5, wY0 = pcy - M(2), wY1 = pcy + M(2);
-    if (laneX1 > pk.x1 + M(0.35)){
-      const bands = [];
-      if (pk.y1 <= wY0 || pk.y0 >= wY1) bands.push([pk.y0, pk.y1]);
-      else {
-        if (pk.y0 < wY0 - M(0.3)) bands.push([pk.y0, wY0]);
-        if (pk.y1 > wY1 + M(0.3)) bands.push([wY1, pk.y1]);
+    if (laneX1 > pk.x1 + M(0.3)){
+      const stallW = M(2.6);
+      const roomBelow = wY0 - M(0.15) - M(0.4);
+      const roomAbove = model.lotW - M(0.4) - (wY1 + M(0.15));
+      let yA, yB;
+      if (pk.y1 <= wY0 - M(0.1) || pk.y0 >= wY1 + M(0.1)){ yA = pk.y0; yB = pk.y1; }
+      else if (roomBelow >= roomAbove){
+        yB = Math.min(pk.y1, wY0 - M(0.1));
+        yA = Math.max(M(0.4), yB - Math.max(stallW, Math.min(pk.y1 - pk.y0, stallW * 2)));
+      } else {
+        yA = Math.max(pk.y0, wY1 + M(0.1));
+        yB = Math.min(model.lotW - M(0.4), yA + Math.max(stallW, Math.min(pk.y1 - pk.y0, stallW * 2)));
       }
-      for (const [yA, yB] of bands){
-        if (yB - yA < M(0.8)) continue;
+      if (yB - yA >= M(1.6)){
         s += fill(pd(on(PZ(pz), rectUV(pk.x1, yA, laneX1, yB))), pm);
         s += ink(pd(on(PZ(pz), rectUV(pk.x1, yA, laneX1, yB)), false), 0.5);
         const cyL = (yA + yB) / 2;
@@ -3620,7 +3642,8 @@ function paintPrecip(i){
   const F = CFRAMES[i], c = document.getElementById('cvW' + i); if (!c || !F) return;
   const seed = seeds[i];
   const flur = WINTER ? flurryAmt(seed) : 0;
-  const active = SNOWING || RAINING || LEAVESW || flur > 0;
+  const nightSnow = WINTER && NIGHTAMT > 0.5;
+  const active = SNOWING || nightSnow || RAINING || LEAVESW || flur > 0;
   if (!active){
     if (!c.classList.contains('off')){
       c.classList.add('off');
@@ -3636,7 +3659,7 @@ function paintPrecip(i){
   const sc = w / 400, scaleN = n => Math.max(0, Math.round(n * PART_SCALE));
   ctx.save();
   if (RAINING){ try { ctx.clip(new Path2D(sceneClipPath(CMODELS[i]))); } catch (e) {} }
-  if (SNOWING){
+  if (SNOWING || nightSnow){
     const n = scaleN(w * h / 2600), drift = CLOCK * h * 0.03;
     ctx.fillStyle = '#f4f8fc';
     for (let k = 0; k < n; k++){
@@ -3745,10 +3768,11 @@ function applySky(){
     document.body.style.background = bg;
     document.documentElement.style.setProperty('--paper', bot);
   }
-  // The seed sits on this sky. Pick whichever ink clears both ends of the gradient.
+  // The seed sits on the lower sky, under the cards. Contrast it with that end only,
+  // so a light daytime horizon keeps dark ink.
   const dark = '#231e16', light = '#f6f3ec';
-  const worst = ink => Math.min(Math.abs(luma(ink) - luma(top)), Math.abs(luma(ink) - luma(bot)));
-  document.documentElement.style.setProperty('--seed', worst(dark) >= worst(light) ? dark : light);
+  const score = ink => Math.abs(luma(ink) - luma(bot));
+  document.documentElement.style.setProperty('--seed', score(dark) >= score(light) ? dark : light);
   document.body.classList.toggle('dark', NIGHTAMT > 0.55);
 }
 const fmtTime = t => { const h = Math.floor(t), m = Math.round((t - h) * 60); return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m; };
