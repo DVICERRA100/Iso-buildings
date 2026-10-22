@@ -566,27 +566,7 @@ let NIGHTAMT = 0;         // 0 full day .. 1 full night
 let GLOW = 0;             // window-glow amount (ramps with darkness)
 let PORCHGLOW = 0;        // eased 0..1 entry-lamp intensity (fades on at dusk, off at dawn)
 let SUN = { az: 110, elev: 55 }, SHK = 0.85;   // SHK = horizontal/vertical light ratio (shadow rake)
-// keyframed sky [top,bottom] over the day
-const SKY = [
-  [4.5, '#141a2e', '#24203a'],   // pre-dawn
-  [6.3, '#2b3350', '#6b5a62'],   // first light
-  [7.4, '#8a9bb6', '#d8c3a6'],   // sunrise
-  [9.5, '#bcd0e0', '#e9e4d6'],   // morning
-  [13,  '#c7dbe8', '#ede9dd'],   // midday
-  [16.5,'#cdd8e0', '#efe6d2'],   // afternoon
-  [18.3,'#d8b488', '#f0cfa0'],   // golden
-  [19.4,'#c77f54', '#e6a567'],   // sunset
-  [20.3,'#5d4f6e', '#9a6a5e'],   // dusk
-  [21.4,'#2a2f4c', '#443a52'],   // nightfall
-  [23.5,'#141a2e', '#20233a'],   // night
-];
-function lerpHex(a, b, t){ return mix(a, b, clamp(t, 0, 1)); }
-function skyAt(t){
-  let i = 0; while (i < SKY.length - 1 && t > SKY[i + 1][0]) i++;
-  const A = SKY[i], B = SKY[Math.min(i + 1, SKY.length - 1)];
-  const f = B[0] === A[0] ? 0 : (t - A[0]) / (B[0] - A[0]);
-  return [lerpHex(A[1], B[1], f), lerpHex(A[2], B[2], f)];
-}
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 // derives the atmosphere (sun, shadows, darkness, glow) from the render time t. t is RTIME: it equals the slider
 // TIMEH except while Play quantizes it. It never writes TIMEH, so the slider value stays authoritative.
 function setTime(t){
@@ -596,11 +576,15 @@ function setTime(t){
   let elev = 64 * (1 - x * x);                        // parabola: 0 at rise/set, 64 at noon
   const frac = clamp((t - rise) / (set - rise), 0, 1);
   const az = 62 + 86 * frac;                          // sun swings 62 (morning) -> 148 (evening)
-  // civil-twilight fade: full day when elev>9, full night when elev<-6
-  NIGHTAMT = 1 - clamp((elev + 6) / 15, 0, 1);
+  // Same dusk window as the houses page. 7:30pm stays sunset (NIGHTAMT ~0.4); 9:30pm is night.
+  const dusk = smooth(18.2, 21.2, t), dawn = 1 - smooth(5.6, 7.2, t);
+  NIGHTAMT = clamp(Math.max(dusk, dawn), 0, 1);
   GLOW = NIGHTAMT;
   { const t = clamp((NIGHTAMT - 0.12) / 0.34, 0, 1); PORCHGLOW = t * t * (3 - 2 * t); }   // entry lamps ease on through dusk
-  SUNWARM0 = clamp((0.8 - elev / 64) / 0.8, 0, 1) * (1 - NIGHTAMT);   // weather-free warm-rake base
+  // Same warm-horizon curve as the houses page (elev there is sin of the day fraction, 0..1).
+  // Civic's own sun elevation stays in degrees for the shadow rake.
+  const dayFrac = clamp((t - 6) / (19 - 6), 0, 1), elev01 = Math.sin(Math.PI * dayFrac);
+  SUNWARM0 = clamp((0.82 - elev01) / 0.82, 0, 1) * clamp(1 - NIGHTAMT * 1.7, 0, 1);
   applyAtmo(SEASON_SET);                              // page sky atmosphere (per-lot atmo is reset in setProj); sets SUNWARM = SUNWARM0 × WARM_WX
   const eUse = Math.max(elev, 6);                     // keep a low grazing light after dusk for form
   SUN = { az, elev: eUse };
@@ -3032,7 +3016,7 @@ function drawCivic(model){
   const feat = model.feat, b0 = model.mainBox;
   let s = '';
   // lawn + front plaza paving, then shadows multiply over both
-  const lawn = matOf(wxGround(mix(seasonLawn('#8bbf63'), '#24361c', NIGHTAMT * 0.55)));   // season sets base lawn
+  const lawn = matOf(wxGround(mix(seasonLawn('#8bbf63'), '#24361c', clamp(NIGHTAMT * 0.58, 0, 1))));   // same night ground as the houses
   s += board(0, 0, model.lotD, model.lotW, GZ, 6, lawn);
   // cut-earth lot edge: soil strata on the two exposed slab faces (item 15)
   const soil = ['#8a6f4e', '#796044', '#6a5339', '#5a4631'], nb = soil.length;
@@ -3274,7 +3258,7 @@ const CSS = `
   .card .wrap .layW.off{visibility:hidden}
   .meta{display:flex;align-items:center;gap:10px;margin-top:6px;min-height:36px;width:100%}
   .meta .type{font-weight:700;text-transform:uppercase;font-size:12px;letter-spacing:.07em}
-  .meta .seed{color:var(--muted);font-size:12px;letter-spacing:.03em;font-variant-numeric:tabular-nums;margin-left:auto}
+  .meta .seed{color:var(--seed, var(--ink));font-size:12px;letter-spacing:.03em;font-variant-numeric:tabular-nums;margin-left:auto}
   .meta button{padding:4px 12px;font-size:12px}
   .meta .seasonbtn{padding:3px 8px;font-size:15px;line-height:1}
   .made{max-width:1560px;margin:22px auto 0;text-align:right;font-size:11px;letter-spacing:.1em;text-transform:uppercase}
@@ -3750,14 +3734,22 @@ function syncTime(){
 function renderAll(){ syncTime(); for (let i = 0; i < cardN; i++){ buildCard(i); drawCard(i, true); } }
 function frameAll(){ syncTime(); for (let i = 0; i < cardN; i++) drawCard(i, true); }
 function applySky(){
-  let [top, bot] = skyAt(RTIME);
+  // Same sky ramp as the houses page, driven by the shared dusk amount: sunset while NIGHTAMT < 0.55,
+  // then down to a dark night. 9:30pm is the dark end, so winter flakes read against the sky.
+  let top = NIGHTAMT < 0.55 ? mix('#cfe0ea', '#3a3f5e', clamp(NIGHTAMT / 0.55, 0, 1)) : mix('#3a3f5e', '#141a2a', clamp((NIGHTAMT - 0.55) / 0.45, 0, 1));
+  let bot = NIGHTAMT < 0.55 ? mix('#f2efe7', '#9a6a5e', clamp(NIGHTAMT / 0.55, 0, 1)) : mix('#9a6a5e', '#20233a', clamp((NIGHTAMT - 0.55) / 0.45, 0, 1));
   [top, bot] = wxSky(top, bot);                       // weather flattens/greys the whole sky
+  bot = mix(bot, '#e6a567', 0.5 * SUNWARM);           // warm the horizon at golden hour
   const bg = `linear-gradient(${top}, ${bot})`;
   if (bg !== SKY_CSS){
     SKY_CSS = bg;
     document.body.style.background = bg;
     document.documentElement.style.setProperty('--paper', bot);
   }
+  // The seed sits on this sky. Pick whichever ink clears both ends of the gradient.
+  const dark = '#231e16', light = '#f6f3ec';
+  const worst = ink => Math.min(Math.abs(luma(ink) - luma(top)), Math.abs(luma(ink) - luma(bot)));
+  document.documentElement.style.setProperty('--seed', worst(dark) >= worst(light) ? dark : light);
   document.body.classList.toggle('dark', NIGHTAMT > 0.55);
 }
 const fmtTime = t => { const h = Math.floor(t), m = Math.round((t - h) * 60); return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m; };

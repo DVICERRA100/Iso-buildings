@@ -1121,6 +1121,12 @@ function planWindows(model, r){
     dormerArr.push({ u, slope:'front', belowRidge:true, aboveEave:true, hip:true });
     list.push({ bi:-1, dormer:0, face:'front', u, floor: floors, type:'double-hung', muntins:'1/1', room:'bedroom', wM:0.9, hM:1.05, sillM:0.85, headM:1.9 });
     rooms.push({ name:'bedroom', floor: floors, face:'front' });
+  } else if (model.styleKey === 'coastal' && model.dormers > 0){
+    // one dormer, centered on the front slope. An end bay lands on the hip rake of a wide coastal roof.
+    const u = (fy0 + fy1) / 2;
+    dormerArr.push({ u, slope:'front', belowRidge:true, aboveEave:true });
+    list.push({ bi:-1, dormer:0, face:'front', u, floor: floors, type:'double-hung', muntins: prim.muntins, room:'bedroom', wM:0.9, hM:1.2, sillM:0.9, headM:2.1 });
+    rooms.push({ name:'bedroom', floor: floors, face:'front' });
   } else if (model.dormers > 0){
     const fw = fy1 - fy0, n = Math.max(1, Math.min(model.dormers, Math.floor(U(fw) / 1.8)));
     const cand = []; for (let i = 0; i < nBays; i++) if (i !== doorBay) cand.push(i);
@@ -1291,7 +1297,9 @@ function setTime(t){
   az = AZ_OVERRIDE != null ? AZ_OVERRIDE : (145 - 92 * dayFrac);   // sun rakes E->W across the day
   setLight(az);
   SHLEN = (RTIME <= SR || RTIME >= SS) ? 0.8 : (0.34 + 0.46 * (1 - elev));   // low sun -> long shadows
-  const dusk = smooth(17.5, 20.3, RTIME), dawn = 1 - smooth(5.6, 7.2, RTIME);
+  // Shared with civic. 7:30pm (19.5) stays dusk — sunset sky, dimmed lawns, NT ~0.4 —
+  // and 9:30pm (21.5) is full night. The old 17.5–20.3 window had already jumped to night by 7:30.
+  const dusk = smooth(18.2, 21.2, RTIME), dawn = 1 - smooth(5.6, 7.2, RTIME);
   NT = clamp01(Math.max(dusk, dawn));
   NIGHT = NT > 0.5;
   GLOW = NT;
@@ -1581,7 +1589,8 @@ function layoutSite(model){
   // stays in the stream) but it no longer invents a pad on a lot that rolled no garage.
   const hipFront = b.roof === 'hip' && hipGeom(b).axis === 'y';
   const gableFront = b.roof === 'gable' && b.ridge === 'y';
-  if (!hipFront && !gableFront){
+  // Coastal keeps its front dormer even when a hip's long axis would have cleared the list.
+  if (!hipFront && !gableFront && model.styleKey !== 'coastal'){
     model.dormerArr = [];
     model.winList = model.winList.filter(w => w.bi !== -1);
     model.dormers = 0;
@@ -1772,7 +1781,7 @@ function layoutSite(model){
       if (y < M(0.4) || y > model.lotW - M(0.4)) continue;
       if (y > model.walk.y0 - M(0.4) && y < model.walk.y1 + M(0.4)) continue;
       if (model.shrubs.length >= 4) break;
-      model.shrubs.push({ x: sx + M(0.3), y, r: M(0.42), kind: model.shrubs.length % 2 ? 'dune' : 'scrub' });
+      model.shrubs.push({ x: sx + M(0.3), y, r: M(0.42), kind: model.shrubs.length % 2 ? 'palmetto' : 'waxmyrtle' });
     }
   } else if (model.styleKey !== 'spanish'){
     for (const y of [b.y0 + M(0.7), door - M(2.0), door + M(2.0), b.y1 - M(0.7)]){
@@ -1867,6 +1876,8 @@ function layoutSite(model){
     // house. phase is drawn whenever a head was placed, so dropping a fan does not move the fireflies.
     if (feat){
       const phase = prng() * 6.28;
+      // beach sand has no lawn sprinkler; the phase draw still happens so the fireflies stay put
+      if (model.styleKey !== 'coastal'){
       const lotLim = Math.min(feat.x, model.lotD - feat.x, feat.y, model.lotW - feat.y) - M(0.25);
       const rays = [-0.96, 0, 0.96].map(s => Math.PI * 0.75 + s);   // mount spread ±0.36 plus the ±0.6 sweep
       const sprayHits = (x, y) => {
@@ -1888,6 +1899,7 @@ function layoutSite(model){
         reach = d;
       }
       if (reach >= M(0.7)) model.sprinklers.push({ x: feat.x, y: feat.y, phase, maxR: reach });
+      }
     }
     for (let k = 0; k < 4 + Math.floor(prng() * 3); k++) model.fireflies.push({ x: rRange(prng, M(1), model.lotD - M(1)), y: rRange(prng, M(1), model.lotW - M(1)), phase: prng() });   // fireflies float above the lawn
     // pumpkins flanking the steps (tied to the entry, not open ground)
@@ -2289,8 +2301,11 @@ function roofOf(b, model){
         sn += snowMoundSvg(mx, my, z + .045, R, hh, seed); }      // filled drift, not a hollow ring (item 1)
       s += emitSnow(sn, [(dx0 + dx1) / 2, (dy0 + dy1) / 2, z]);
     }
-    { let g = ''; for (let gx = X0 + 3; gx < X1 - 2; gx += 5) for (let gy = Y0 + 3; gy < Y1 - 2; gy += 5) g += pd(on(PZ(z + .02), ellUV(gx + (gy % 7) * .3, gy, .5, .5, 6))); s += `<path d="${g}" fill="${mix(deckCol, '#000000', .25)}" opacity=".35"/>`; }
-    { let sm = ''; for (let sy = Y0 + M(0.9); sy < Y1 - M(0.5); sy += M(0.9)) sm += pd([[X0 + t, sy, z + .03],[X1 - t, sy, z + .03]], false); s += `<path d="${sm}" fill="none" stroke="${mix(deckCol, '#ffffff', .12)}" stroke-width=".45" opacity=".5"/>`; }   // membrane seams
+    // membrane flecks and the straight seam lines are the bare deck. Snow covers them (Spanish, St. Louis).
+    if (!SNOW_ON){
+      let g = ''; for (let gx = X0 + 3; gx < X1 - 2; gx += 5) for (let gy = Y0 + 3; gy < Y1 - 2; gy += 5) g += pd(on(PZ(z + .02), ellUV(gx + (gy % 7) * .3, gy, .5, .5, 6))); s += `<path d="${g}" fill="${mix(deckCol, '#000000', .25)}" opacity=".35"/>`;
+      let sm = ''; for (let sy = Y0 + M(0.9); sy < Y1 - M(0.5); sy += M(0.9)) sm += pd([[X0 + t, sy, z + .03],[X1 - t, sy, z + .03]], false); s += `<path d="${sm}" fill="none" stroke="${mix(deckCol, '#ffffff', .12)}" stroke-width=".45" opacity=".5"/>`;
+    }
     // far inner faces (recess walls that face the viewer): -x inner at x=X0+t (+x normal), -y inner at y=Y0+t (+y normal)
     s += fill(pd([[X0 + t, Y0 + t, z],[X0 + t, Y1 - t, z],[X0 + t, Y1 - t, cz],[X0 + t, Y0 + t, cz]]), cIn);
     s += fill(pd([[X0 + t, Y0 + t, z],[X1 - t, Y0 + t, z],[X1 - t, Y0 + t, cz],[X0 + t, Y0 + t, cz]]), cIn);
@@ -3405,8 +3420,9 @@ function dormerParts(model){
   const parts = [];
   const dl = model.winList.filter(w => w.bi === -1);
   const main = model.blocks[0];
-  const hip = main.roof === 'hip' && hipGeom(main).axis === 'y';
-  if (!dl.length || !((main.roof === 'gable' && main.ridge === 'y') || hip)) return parts;
+  const coastal = model.styleKey === 'coastal';
+  const hip = main.roof === 'hip' && (hipGeom(main).axis === 'y' || coastal);
+  if (!dl.length || !((main.roof === 'gable' && (main.ridge === 'y' || coastal)) || hip)) return parts;
   const over = EAVE_OVER[main.eave] || M(0.4);
   const porchFront = model.porchGeo && model.porchKind !== 'none' && model.porchKind !== 'stoop';
   const overF = porchFront ? M(0.08) : over;
@@ -3417,8 +3433,8 @@ function dormerParts(model){
   for (const w of dl){
     const cy = w.u, hy = M(0.58);
     // Sit the dormer mid-slope (base well up from the eave, head clearly below the ridge) rather than jammed
-    // near the ridge, so it reads as a real dormer centred on the slope (round 14 item 5: cape, coastal).
-    const xF = xE + span * 0.4, xB = xE + span * 0.62;
+    // near the ridge (round 14: cape). Coastal sits a touch higher, clear of the full-width porch roof.
+    const xF = xE + span * (coastal ? 0.48 : 0.4), xB = xE + span * (coastal ? 0.70 : 0.62);
     const zF = zAt(xF), zB = zAt(xB);
     const top = Math.min(zF + M(0.95), zR - M(0.55));
     if (top < zF + M(0.5)) continue;
@@ -3472,37 +3488,65 @@ function treePart(t){
     }
     return { at: [x - rad, y - rad, GZ], svg };
   }
-  if (kind === 'waxmyrtle' || kind === 'scrub'){
-    // wax myrtle: a dense rounded evergreen shrub; in winter it carries clusters of pale blue-grey berries (item 5)
+  if (kind === 'scrub'){
+    // a generic rounded shrub (not used on the beach — coastal shrubs are myrtle or palmetto)
     const hZ = GZ + M(h);
     const A = on(PZ(GZ), ellUV(x, y, rad * 0.75, rad * 0.6, 12));
     const B = on(PZ(GZ + M(h) * 0.62), ellUV(x, y, rad, rad * 0.82, 12));
     const C = on(PZ(hZ), ellUV(x, y, rad * 0.3, rad * 0.24, 12));
-    let svg = loft(A, B, nr => tone(nr, canopyM)) + loft(B, C, nr => tone(nr, canopyM)) + fill(pd(C), tone([0, 0, 1], canopyM)) + hullInk([...A, ...B, ...C], 0.9);
-    if (kind === 'waxmyrtle' && (SEASON === 'winter' || SEASON === 'bare')){
+    const svg = loft(A, B, nr => tone(nr, canopyM)) + loft(B, C, nr => tone(nr, canopyM)) + fill(pd(C), tone([0, 0, 1], canopyM)) + hullInk([...A, ...B, ...C], 0.9);
+    return { at: [x - rad, y - rad, GZ], svg };
+  }
+  if (kind === 'waxmyrtle'){
+    // wax myrtle: several woody stems and small leaf fans, not one lofted cap. Winter adds pale berries.
+    const stem = matN('#5c4632', .5);
+    let svg = fill(pd(bed), matN('#5a4532', .5).l) + ink(pd(bed, false), 0.3);
+    const nS = 5;
+    for (let k = 0; k < nS; k++){
+      const a = k / nS * Math.PI * 2 + 0.5, jg = winHash(x + k * 1.7, y - k);
+      const bx = x + Math.cos(a) * rad * (0.22 + 0.16 * jg), by = y + Math.sin(a) * rad * (0.18 + 0.12 * jg);
+      const top = GZ + M(h * (0.62 + 0.34 * jg));
+      svg += rod([x + Math.cos(a) * rad * 0.06, y + Math.sin(a) * rad * 0.06, GZ], [bx, by, top], M(0.03), stem, tone, 0.45);
+      for (let j = 0; j < 3; j++){
+        const aa = a + (j - 1) * 0.55;
+        svg += rod([bx, by, top * 0.92 + GZ * 0.08], [bx + Math.cos(aa) * rad * 0.42, by + Math.sin(aa) * rad * 0.34, top + M(h * 0.08)], M(0.016), canopyM, tone, 0.3);
+      }
+    }
+    if (SEASON === 'winter' || SEASON === 'bare'){
       const rng = mulberry32((Math.round(x * 7 + y * 5) ^ 0x33b3) >>> 0);
-      for (let k = 0; k < 9; k++){
-        const a = rng() * Math.PI * 2, rr = rad * (0.4 + 0.55 * rng());
-        const bz = GZ + M(h) * (0.4 + 0.5 * rng());
-        const c = P(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.82, bz);
-        svg += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(M(0.05))}" fill="#b9c6cf" stroke="${INK}" stroke-width="0.3"/>`;
+      for (let k = 0; k < 8; k++){
+        const a = rng() * Math.PI * 2, rr = rad * (0.35 + 0.5 * rng());
+        const c = P(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.82, GZ + M(h) * (0.45 + 0.45 * rng()));
+        svg += `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="${f(M(0.045))}" fill="#b9c6cf" stroke="${INK}" stroke-width="0.3"/>`;
       }
     }
     return { at: [x - rad, y - rad, GZ], svg };
   }
   if (kind === 'scrubpine'){
-    // a wind-shaped coastal scrub pine (round 14 item 2): a short, leaning, bent trunk under an asymmetric FLAT,
-    // irregular crown swept downwind — never a pointed cone. Deterministic lean, slight per-tree variation.
-    const wa = 0.55 + (winHash(x, y) - 0.5) * 0.5, lx = Math.cos(wa), ly = Math.sin(wa), seed = Math.round(x * 5 + y * 9);
-    const trunkTop = GZ + M(h * 0.64), lean = M(h * 0.2), tx = x + lx * lean, ty = y + ly * lean;
-    const mz = GZ + M(h * 0.33), mx = x + lx * lean * 0.4, my = y + ly * lean * 0.4;
+    // a wind-shaped coastal scrub pine: a short leaning trunk and flat boughs swept one way.
+    // No closed loft (that read as a mushroom) and no cone.
+    const wa = 0.55 + (winHash(x, y) - 0.5) * 0.5, lx = Math.cos(wa), ly = Math.sin(wa);
+    const trunkTop = GZ + M(h * 0.58), lean = M(h * 0.26), tx = x + lx * lean, ty = y + ly * lean;
+    const mz = GZ + M(h * 0.30), mx = x + lx * lean * 0.42, my = y + ly * lean * 0.42;
+    const bark = matN('#6e5236', .5);
     let svg = fill(pd(bed), matN('#5a4532', .5).l) + ink(pd(bed, false), 0.3);
-    svg += rod([x, y, GZ], [mx, my, mz], M(0.08) * Math.sqrt(h / 6), matN('#6e5236', .5), tone, 1.0)
-      + rod([mx, my, mz], [tx, ty, trunkTop], M(0.062) * Math.sqrt(h / 6), matN('#6e5236', .5), tone, 0.9);
-    const ccx = tx + lx * rad * 0.35, ccy = ty + ly * rad * 0.35;    // crown mass shifted downwind
-    const A = on(PZ(trunkTop - M(h * 0.08)), blobUV(ccx, ccy, rad * 1.1, rad * 0.64, seed, 16));
-    const B = on(PZ(trunkTop + M(h * 0.2)), blobUV(ccx + lx * rad * 0.12, ccy + ly * rad * 0.12, rad * 0.8, rad * 0.48, seed + 3, 14));   // flat, slightly-smaller top
-    svg += loft(A, B, nr => tone(nr, canopyM)) + fill(pd(B), tone([0, 0, 1], canopyM)) + hullInk([...A, ...B], 1.0);
+    svg += rod([x, y, GZ], [mx, my, mz], M(0.07) * Math.sqrt(h / 6), bark, tone, 1.0)
+      + rod([mx, my, mz], [tx, ty, trunkTop], M(0.05) * Math.sqrt(h / 6), bark, tone, 0.85);
+    const px = -ly, py = lx;
+    for (let k = 0; k < 6; k++){
+      const jg = winHash(x + k * 2.2, y - k * 1.4);
+      const z0 = mz + (trunkTop - mz) * (0.2 + 0.75 * k / 5);
+      const spread = (k - 2.5) * 0.42;
+      const reach = rad * (0.75 + 0.35 * jg);
+      const bx = tx + lx * reach + px * rad * spread, by = ty + ly * reach + py * rad * spread;
+      const bz = z0 + M(h * (0.02 - 0.06 * (k % 2)));
+      svg += rod([tx, ty, z0], [bx, by, bz], M(0.022), canopyM, tone, 0.4);
+      svg += poly3([
+        [bx, by, bz],
+        [bx + lx * rad * 0.26 + px * rad * 0.14, by + ly * rad * 0.26 + py * rad * 0.14, bz + M(0.04)],
+        [bx + lx * rad * 0.2 - px * rad * 0.14, by + ly * rad * 0.2 - py * rad * 0.14, bz - M(0.03)],
+      ], canopyM, 0.32, [x, y, GZ]);
+    }
     return { at: [Math.min(x, tx) - rad, Math.min(y, ty) - rad, GZ], svg };
   }
   if (kind === 'palmetto'){
@@ -3681,6 +3725,12 @@ function shrubParts(model){
         svg += rod([x, y, GZ], [x + Math.cos(a) * (r || M(0.4)), y + Math.sin(a) * (r || M(0.35)), GZ + M(0.7)], M(0.016), m, tone, 0.35);
       }
       parts.push({ at: [x - M(0.4), y - M(0.4), GZ], svg });
+      continue;
+    }
+    if (sh.kind === 'waxmyrtle' || sh.kind === 'palmetto'){
+      // foundation shrubs on the beach: a myrtle clump or a palmetto fan, never a lofted blob
+      const part = treePart({ x, y, h: sh.kind === 'palmetto' ? 1.5 : 1.15, rad: (r || M(0.42)) * (sh.kind === 'palmetto' ? 1.15 : 1), col: sh.kind === 'palmetto' ? '#3f7544' : '#4a6b40', kind: sh.kind });
+      if (part && part.svg) parts.push(part);
       continue;
     }
     if (sh.kind === 'agave'){
@@ -4025,7 +4075,9 @@ function winterParts(model){
     push(d.x0, d.y1, d.x1, d.y1 + M(0.9), snowPile('y', d.y1, d.x0 + M(0.2), d.x1 - M(0.1), 1, M(0.34)));
   }
   for (const sp of (model.snowPiles || [])){ const p = groundSnowPilePart(sp); if (p) out.push({ ...p, phase: 'lot', k: 'pile' }); }   // freestanding plowed mounds
-  if (model.snowman){ const p = snowmanPart(model.snowman); if (p) out.push({ ...p, phase: 'lot', k: 'man' }); }
+  // forceClip: the figure is screen-space discs, so a yard snowman can paint up onto the roof. The
+  // building hole removes that overlap. The anchor stays on the ground.
+  if (model.snowman){ const p = snowmanPart(model.snowman); if (p) out.push({ ...p, phase: 'lot', k: 'man', forceClip: true }); }
   return out;
 }
 // winter events (snow sliding off the front eave; a clump dropping from a tree branch) — in the dynamic layer.
@@ -4461,7 +4513,7 @@ function drawHouse(model){
       const piv = P(part.at[0], part.at[1], part.at[2] || GZ);
       PROP_SINK.push({ svg: part.svg, ax: piv[0], ay: piv[1], at: part.at, k, forceClip: !!forceClip });
     };
-    for (const wp of winterParts(model)) take(wp, wp.k || 'bank');
+    for (const wp of winterParts(model)) take(wp, wp.k || 'bank', !!wp.forceClip);
     // snow angels dropped (round 14 item 1)
     if (SEASON === 'autumn'){
       for (const p of model.leafPiles){ const lp = leafPilePart(p); take(lp, 'leaf'); if (lp && lp.rake) take({ svg: lp.rake, at: lp.at }, 'leaf', true); }
