@@ -2306,7 +2306,12 @@ function buildCivic(seed, typeKey){
       let hit = inHouse(scrT(x, y, GZ + M(h)));
       if (!hit) for (let k = 0; k < 8 && !hit; k++){ const a = k / 8 * Math.PI * 2; hit = inHouse(scrT(x + Math.cos(a) * rad, y + Math.sin(a) * rad, GZ + M(h * 0.7))); }
       if (hit) continue;
-    } else if (canopyVis(x, y, h, rad) < 0.34) continue;               // back tree hidden behind the roof -> skip
+    }
+    // Any tree mostly hidden by the building in front is skipped. A side tree may cover only a sliver
+    // of the facade; dropping it does not re-roll, so every tree that already clears stays put.
+    const vis = canopyVis(x, y, h, rad);
+    if (vis < 0.4) continue;
+    if (!bk && x < x1 + M(1.2) && (1 - vis) > 0.18) continue;
     treeSpots.push({ x, y, h, r: cr, col: rPick(r, sp.col), conifer: !!sp.conifer, hitsRoof: inFoot(x, y, rad * 0.9) });
   }
 
@@ -3065,6 +3070,25 @@ function drawCivic(model){
       s += lane([[pk.x0, st.y1], [pk.x1, st.y1]]);
     }
     s += lane([[pk.x0, pk.y0], [pk.x1, pk.y0]]);
+    // Entry lane from the stall face to the street edge, the way the fire apron reaches the lot.
+    // Paving only — not added to the footprint — so trees and props reserved against the stalls stay put.
+    // The lane yields to the front walk where their y ranges meet.
+    const laneX1 = model.lotD - 0.5, wY0 = pcy - M(2), wY1 = pcy + M(2);
+    if (laneX1 > pk.x1 + M(0.35)){
+      const bands = [];
+      if (pk.y1 <= wY0 || pk.y0 >= wY1) bands.push([pk.y0, pk.y1]);
+      else {
+        if (pk.y0 < wY0 - M(0.3)) bands.push([pk.y0, wY0]);
+        if (pk.y1 > wY1 + M(0.3)) bands.push([wY1, pk.y1]);
+      }
+      for (const [yA, yB] of bands){
+        if (yB - yA < M(0.8)) continue;
+        s += fill(pd(on(PZ(pz), rectUV(pk.x1, yA, laneX1, yB))), pm);
+        s += ink(pd(on(PZ(pz), rectUV(pk.x1, yA, laneX1, yB)), false), 0.5);
+        const cyL = (yA + yB) / 2;
+        s += ink(pd(on(PZ(pz + 0.02), [[pk.x1, cyL], [laneX1, cyL]]), false), 0.35);
+      }
+    }
   }
 
   const treeSpots = model.treeSpots;
