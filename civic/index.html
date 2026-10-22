@@ -1288,8 +1288,10 @@ function sconce(cu, cv, x1){
 
 /* ---------- entrance steps across the front, with cheek walls + handrails (item 8) ---------- */
 function steps(cu, half, x1, nSt, topZ){
-  let s = '';
   const run = nSt * M(0.34), xF = x1 + run;
+  // ground landing the stair rests on (round 14 item 4): a thin paved pad under + just past the lowest step, so
+  // the flight reads as meeting the ground instead of floating. Drawn first, so the treads sit on top of it.
+  let s = box(x1 - M(0.1), cu - half - M(0.3), GZ, xF + M(0.5), cu + half + M(0.3), GZ + M(0.1), cmat('#bdb6a6'), tone, 0.7);
   for (let k = 0; k < nSt; k++){ const xx = x1 + k * M(0.34), zz = GZ + (nSt - k) / nSt * (topZ - GZ);
     s += box(xx, cu - half, GZ, xx + M(0.4), cu + half, Math.max(GZ + 0.3, zz), cmat('#c3bcab'), tone, 0.9); }
   // low cheek walls down each side (top rakes with the stair) + a metal handrail on posts

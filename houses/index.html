@@ -1516,7 +1516,32 @@ function layoutSite(model){
   model.walk = { x0: Math.min(approach, model.lotD - M(0.35)), x1: model.lotD - M(0.05), y0: door - walkHalf, y1: door + walkHalf };
   model.walkReachesDoor = model.walk.y0 <= door && door <= model.walk.y1 && model.walk.x0 <= b.x1 + M(0.15);
   const gar = model.blocks.find(x => x.isGarage);
+  // Every garage door faces +x, so its drive runs from the garage front to the street edge. St. Louis is the
+  // exception (rear garage reached from a back alley, no street drive — see its grammar).
   model.drive = (gar && model.styleKey !== 'stl') ? { x0: gar.x1, x1: model.lotD - M(0.05), y0: gar.y0 + M(0.15), y1: gar.y1 - M(0.15) } : null;
+  // A tuck-under garage has its door in the main front wall, so its drive runs from the front face out (item 4).
+  if (!model.drive && model.tuckBay){
+    const t = model.tuckBay;
+    model.drive = { x0: b.x1, x1: model.lotD - M(0.05), y0: t.y0 + M(0.1), y1: t.y1 - M(0.1) };
+  }
+  // A lot that still lacks a drive gets a parking strip running from the street up the roomier side yard to a
+  // pad beside the house (round 14 item 4 — driveways on lots lacking them). The side reuses the already-drawn
+  // drivewaySide (no new rng, so nothing else on the lot shifts); skip if neither side yard has room ("sensible").
+  const DRIVE_STYLES = new Set(['queen', 'coastal', 'shotgun', 'foursquare', 'tudor', 'colonial', 'cape', 'ranch', 'prairie']);
+  if (!model.drive && DRIVE_STYLES.has(model.styleKey)){
+    const edge = M(0.35), minW = M(2.2), maxW = M(2.7), cand = [];
+    // clearance is measured against the whole building envelope (every block), so the strip never lands on a wing.
+    const envY0 = Math.min(...model.blocks.map(k => k.y0)), envY1 = Math.max(...model.blocks.map(k => k.y1));
+    const availHi = model.lotW - edge - envY1, availLo = envY0 - edge;
+    if (availHi >= minW){ const w = Math.min(maxW, availHi); cand.push({ y0: model.lotW - edge - w, y1: model.lotW - edge, hi: true }); }
+    if (availLo >= minW){ const w = Math.min(maxW, availLo); cand.push({ y0: edge, y1: edge + w, hi: false }); }
+    if (cand.length){
+      const pick = cand.find(c => c.hi === (model.drivewaySide === 'left')) || cand[0];
+      // the pad lives in the front yard (runs at most ~2 m alongside the house front), so it never slips under a
+      // deep setback or a coastal pilings deck, and stays a readable parking strip reaching the street.
+      model.drive = { x0: Math.max(b.x1 - M(2.0), model.lotD - M(7.0)), x1: model.lotD - M(0.05), y0: pick.y0, y1: pick.y1 };
+    }
+  }
   const hipFront = b.roof === 'hip' && hipGeom(b).axis === 'y';
   const gableFront = b.roof === 'gable' && b.ridge === 'y';
   if (!hipFront && !gableFront){
