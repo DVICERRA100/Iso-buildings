@@ -1,0 +1,1 @@
+houses-summer-day and civic-summer-day settled frames are pixel-identical to 7c3cc7c (exactDiffPx=0, freeze=1, seeds 2,a,1d,1,29,e,2c,59,d,c,17,3c and 5,1,1,1,2,3, time=10, wb=2.4, 1600x2400).

@@ -1,0 +1,568 @@
+#!/usr/bin/env node
+/**
+ * Headless merge check for iso-buildings.
+ *
+ * Renders the fixed round-9 seeds for winter-day and summer-day on houses and
+ * civic, diffs them against the same pages rendered from a baseline commit
+ * (default 241ce2d), and writes a before|after crop of every changed region
+ * to diff/r15/.
+ *
+ *   scripts/merge-check [commit] [--out dir] [--perf] [--shots]
+ *
+ * Still frames freeze the animation clock at the settled load frame so the
+ * diff is the drawing, not a snowflake. Left half of a crop is the baseline,
+ * right half is the working tree. --perf measures Play on this tree and on
+ * 7c3cc7c in the same run. --shots writes houses/r15 and civic/r15.
+ */
+'use strict';
+
+const { spawn, execFileSync } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const zlib = require('zlib');
+const { pathToFileURL } = require('url');
+
+const ROOT = path.resolve(__dirname, '..');
+const HOUSE_SEEDS = '2,a,1d,1,29,e,2c,59,d,c,17,3c';
+const CIVIC_SEEDS = '5,1,1,1,2,3';
+const PERF_BASE = '7c3cc7c';
+const SCENES = [
+  { page: 'houses', season: 'winter', time: '10', name: 'winter-day' },
+  { page: 'houses', season: 'summer', time: '10', name: 'summer-day' },
+  { page: 'civic', season: 'winter', time: '10', name: 'winter-day' },
+  { page: 'civic', season: 'summer', time: '10', name: 'summer-day' },
+];
+
+function parseArgs(argv) {
+  const opt = { commits: [], out: path.join(ROOT, 'diff', 'r15'), perf: false, shots: false, shotsOnly: false, perfOnly: false, only: null };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--out') opt.out = path.resolve(argv[++i]);
+    else if (a === '--perf') opt.perf = true;
+    else if (a === '--shots') opt.shots = true;
+    else if (a === '--shots-only') { opt.shots = true; opt.shotsOnly = true; }
+    else if (a === '--perf-only') { opt.perf = true; opt.perfOnly = true; }
+    else if (a === '--only') opt.only = argv[++i];
+    else if (a === '--help') opt.help = true;
+    else if (a.startsWith('--')) throw new Error('unknown flag ' + a);
+    else opt.commits.push(a);
+  }
+  if (!opt.commits.length) opt.commits.push('241ce2d');
+  return opt;
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+function staticServer(root) {
+  return new Promise(resolve => {
+    const srv = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      let rel = decodeURIComponent(url.pathname);
+      if (rel.endsWith('/')) rel += 'index.html';
+      const file = path.normalize(path.join(root, rel));
+      if (!file.startsWith(root)) { res.writeHead(403); res.end(); return; }
+      fs.readFile(file, (err, buf) => {
+        if (err) { res.writeHead(404); res.end('not found'); return; }
+        const ext = path.extname(file);
+        const type = ext === '.html' ? 'text/html; charset=utf-8' : ext === '.png' ? 'image/png' : 'application/octet-stream';
+        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+        res.end(buf);
+      });
+    });
+    srv.listen(0, '127.0.0.1', () => resolve({ srv, port: srv.address().port }));
+  });
+}
+
+function worktree(commit) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-base-'));
+  execFileSync('git', ['worktree', 'add', '--detach', dir, commit], { cwd: ROOT, stdio: 'inherit' });
+  return dir;
+}
+
+function dropWorktree(dir) {
+  try { execFileSync('git', ['worktree', 'remove', '--force', dir], { cwd: ROOT, stdio: 'ignore' }); } catch (e) { /* ignore */ }
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+}
+
+/* ---------- png ---------- */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function pngChunk(type, data) {
+  const t = Buffer.from(type);
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+  return Buffer.concat([len, t, data, crc]);
+}
+function decodePNG(buf) {
+  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not a png');
+  let o = 8, width = 0, height = 0, colorType = 2;
+  const idat = [];
+  while (o + 8 <= buf.length) {
+    const len = buf.readUInt32BE(o); o += 4;
+    const type = buf.toString('ascii', o, o + 4); o += 4;
+    const data = buf.subarray(o, o + len); o += len + 4;
+    if (type === 'IHDR') { width = data.readUInt32BE(0); height = data.readUInt32BE(4); colorType = data[9]; }
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+  }
+  const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 0 ? 1 : colorType === 4 ? 2 : 0;
+  if (!bpp) throw new Error('unsupported png color type ' + colorType);
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = width * bpp;
+  const out = Buffer.alloc(width * height * 4);
+  let p = 0;
+  const prev = Buffer.alloc(stride);
+  const row = Buffer.alloc(stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[p++];
+    raw.copy(row, 0, p, p + stride); p += stride;
+    for (let i = 0; i < stride; i++) {
+      const left = i >= bpp ? row[i - bpp] : 0;
+      const up = prev[i];
+      const ul = i >= bpp ? prev[i - bpp] : 0;
+      let v = row[i];
+      if (filter === 1) v += left;
+      else if (filter === 2) v += up;
+      else if (filter === 3) v += (left + up) >> 1;
+      else if (filter === 4) {
+        const pa = Math.abs(up - ul), pb = Math.abs(left - ul), pc = Math.abs(left + up - 2 * ul);
+        v += (pa <= pb && pa <= pc) ? left : pb <= pc ? up : ul;
+      }
+      row[i] = v & 255;
+    }
+    for (let x = 0; x < width; x++) {
+      const s = x * bpp, d = (y * width + x) * 4;
+      if (bpp === 4) { out[d] = row[s]; out[d + 1] = row[s + 1]; out[d + 2] = row[s + 2]; out[d + 3] = row[s + 3]; }
+      else if (bpp === 3) { out[d] = row[s]; out[d + 1] = row[s + 1]; out[d + 2] = row[s + 2]; out[d + 3] = 255; }
+      else if (bpp === 2) { out[d] = out[d + 1] = out[d + 2] = row[s]; out[d + 3] = row[s + 1]; }
+      else { out[d] = out[d + 1] = out[d + 2] = row[s]; out[d + 3] = 255; }
+    }
+    row.copy(prev);
+  }
+  return { width, height, data: out };
+}
+function encodePNG(width, height, rgba) {
+  const stride = width * 4;
+  const raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0;
+    rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  }
+  const z = zlib.deflateSync(raw, { level: 6 });
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', z),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function changedRegions(a, b) {
+  if (a.width !== b.width || a.height !== b.height) {
+    throw new Error(`size mismatch ${a.width}x${a.height} vs ${b.width}x${b.height}`);
+  }
+  const w = a.width, h = a.height, A = a.data, B = b.data;
+  let exact = 0;
+  const cell = 4;
+  const cw = Math.ceil(w / cell), ch = Math.ceil(h / cell);
+  const hot = new Uint8Array(cw * ch);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const d = Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]);
+      if (d > 0) exact++;
+      if (d > 24) hot[(y / cell | 0) * cw + (x / cell | 0)] = 1;
+    }
+  }
+  const seen = new Uint8Array(hot.length);
+  const boxes = [];
+  const qx = [], qy = [];
+  for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
+    const s = cy * cw + cx;
+    if (!hot[s] || seen[s]) continue;
+    qx.length = 0; qy.length = 0; qx.push(cx); qy.push(cy);
+    let qi = 0; seen[s] = 1;
+    let minx = cx, maxx = cx, miny = cy, maxy = cy, n = 0;
+    while (qi < qx.length) {
+      const x = qx[qi], y = qy[qi]; qi++; n++;
+      if (x < minx) minx = x; if (x > maxx) maxx = x;
+      if (y < miny) miny = y; if (y > maxy) maxy = y;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+        const ni = ny * cw + nx;
+        if (!hot[ni] || seen[ni]) continue;
+        seen[ni] = 1; qx.push(nx); qy.push(ny);
+      }
+    }
+    if (n < 3) continue; // speck
+    const pad = 18;
+    boxes.push({
+      x: Math.max(0, minx * cell - pad),
+      y: Math.max(0, miny * cell - pad),
+      x1: Math.min(w, (maxx + 1) * cell + pad),
+      y1: Math.min(h, (maxy + 1) * cell + pad),
+    });
+  }
+  // merge boxes that touch or sit within 36px of each other
+  let merged = true;
+  while (merged) {
+    merged = false;
+    outer: for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const p = boxes[i], q = boxes[j], g = 36;
+      if (p.x1 + g < q.x || q.x1 + g < p.x || p.y1 + g < q.y || q.y1 + g < p.y) continue;
+      boxes[i] = { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), x1: Math.max(p.x1, q.x1), y1: Math.max(p.y1, q.y1) };
+      boxes.splice(j, 1);
+      merged = true;
+      break outer;
+    }
+  }
+  boxes.sort((p, q) => p.y - q.y || p.x - q.x);
+  return { exact, boxes };
+}
+
+function cropPair(before, after, box) {
+  const bw = box.x1 - box.x, bh = box.y1 - box.y, gap = 8;
+  const W = bw * 2 + gap, H = bh;
+  const out = Buffer.alloc(W * H * 4);
+  const paper = [242, 239, 231, 255];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const d = (y * W + x) * 4;
+    let src, sx, sy;
+    if (x < bw) { src = before; sx = box.x + x; sy = box.y + y; }
+    else if (x >= bw + gap) { src = after; sx = box.x + (x - bw - gap); sy = box.y + y; }
+    else { out[d] = paper[0]; out[d + 1] = paper[1]; out[d + 2] = paper[2]; out[d + 3] = 255; continue; }
+    const s = (sy * src.width + sx) * 4;
+    out[d] = src.data[s]; out[d + 1] = src.data[s + 1]; out[d + 2] = src.data[s + 2]; out[d + 3] = 255;
+  }
+  return encodePNG(W, H, out);
+}
+
+/* ---------- chrome ---------- */
+function launchChrome() {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'iso-chrome-'));
+  const args = [
+    '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu-sandbox',
+    '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+    '--force-device-scale-factor=1', '--hide-scrollbars', '--no-first-run',
+    '--disable-extensions', '--disable-background-networking', '--disable-sync',
+    '--window-size=1600,2400', '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`, 'about:blank',
+  ];
+  const proc = spawn('google-chrome', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '';
+  proc.stderr.on('data', d => { log += d.toString(); });
+  proc.stdout.on('data', d => { log += d.toString(); });
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('chrome did not open a port\n' + log.slice(-2000))), 20000);
+    const look = () => {
+      const m = log.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (m) { clearTimeout(t); resolve({ proc, profile, browserWs: m[1], log: () => log }); }
+    };
+    proc.stderr.on('data', look);
+    proc.on('exit', code => { clearTimeout(t); reject(new Error('chrome exited ' + code + '\n' + log.slice(-2000))); });
+  });
+}
+
+class CDP {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.next = 1;
+    this.wait = new Map();
+    this.ready = new Promise((res, rej) => {
+      this.ws.addEventListener('open', res);
+      this.ws.addEventListener('error', rej);
+    });
+    this.ws.addEventListener('message', ev => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.wait.has(msg.id)) {
+        const { res, rej } = this.wait.get(msg.id);
+        this.wait.delete(msg.id);
+        if (msg.error) rej(new Error(msg.error.message));
+        else res(msg.result);
+      }
+    });
+  }
+  async send(method, params = {}) {
+    await this.ready;
+    const id = this.next++;
+    const p = new Promise((res, rej) => this.wait.set(id, { res, rej }));
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return p;
+  }
+  close() { try { this.ws.close(); } catch (e) { /* ignore */ } }
+}
+
+async function connectPage(browserWs) {
+  const httpUrl = browserWs.replace('ws://', 'http://').replace(/\/devtools\/browser\/.*/, '');
+  for (let i = 0; i < 40; i++) {
+    try {
+      const list = await (await fetch(httpUrl + '/json/list')).json();
+      const page = list.find(t => t.type === 'page');
+      if (page) return new CDP(page.webSocketDebuggerUrl);
+    } catch (e) { /* retry */ }
+    await sleep(100);
+  }
+  throw new Error('no chrome page target');
+}
+
+const FREEZE = `
+if (location.search.indexOf('freeze=1') !== -1) {
+  window.requestAnimationFrame = function () { return 0; };
+  var st = window.setTimeout;
+  window.setTimeout = function (fn, t) {
+    var ms = +t || 0;
+    // short timers still run (image decode). The 150ms animation fallback does not.
+    if (ms >= 100) return 0;
+    return st.apply(window, arguments);
+  };
+}
+`;
+
+async function shot(cdp, url, width, height) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width, height, deviceScaleFactor: 1, mobile: false,
+  });
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { return await shotOnce(cdp, url, width, height); }
+    catch (e) { lastErr = e; console.log('  retry', e.message.slice(0, 180)); await sleep(400); }
+  }
+  throw lastErr;
+}
+async function shotOnce(cdp, url, width, height) {
+  await cdp.send('Page.navigate', { url });
+  const deadline = Date.now() + 50000;
+  let last = {};
+  while (Date.now() < deadline) {
+    await sleep(120);
+    const r = await cdp.send('Runtime.evaluate', {
+      expression: `({
+        baked: window.__baked | 0,
+        err: (document.documentElement.dataset && document.documentElement.dataset.errors) || '',
+        cards: document.querySelectorAll('canvas.layB').length,
+        ready: Array.from(document.querySelectorAll('canvas.layB')).filter(c => c.dataset.ready === '1').length,
+        blobs: Array.from(document.querySelectorAll('image')).filter(i => (i.getAttribute('href') || '').indexOf('blob:') === 0).length,
+        labels: Array.from(document.querySelectorAll('.house, .card')).map(h => {
+          const st = h.querySelector('.style, .type'); const sd = h.querySelector('.seed');
+          return (st ? st.textContent : '') + ' ' + (sd ? sd.textContent : '');
+        }).join(' | ')
+      })`,
+      returnByValue: true,
+    });
+    last = (r.result && r.result.value) || {};
+    if (last.err) throw new Error(url + ' ' + last.err);
+    if (last.baked === 1 && last.cards > 0 && last.ready === last.cards && last.blobs === 0) {
+      await sleep(200);
+      const png = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      return { png: Buffer.from(png.data, 'base64'), labels: last.labels || '' };
+    }
+  }
+  throw new Error('bake timeout ' + url + ' ' + JSON.stringify(last));
+}
+
+async function probe(cdp, url) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 1600, height: 2400, deviceScaleFactor: 1, mobile: false,
+  });
+  await cdp.send('Page.navigate', { url });
+  const stateExpr = `({
+    go: window.__probeGo | 0,
+    playing: !!window.document.querySelector('#play[aria-pressed="true"]'),
+    baked: window.__baked | 0,
+    blobs: document.querySelectorAll('image[href^="blob:"], image[href^="blob:"]').length
+      + Array.from(document.querySelectorAll('image')).filter(i => (i.getAttribute('href') || '').indexOf('blob:') === 0).length,
+    frames: window.__frames | 0,
+    steadyN: window.__steadyN | 0,
+    steady: window.__steadyMs || 0,
+    frame: window.__frameMs || 0,
+    part: (typeof PART_SCALE === 'number' ? PART_SCALE : null),
+    err: (document.documentElement.dataset && document.documentElement.dataset.errors) || ''
+  })`;
+  const deadline = Date.now() + 50000;
+  let last = {};
+  while (Date.now() < deadline) {
+    await sleep(200);
+    const r = await cdp.send('Runtime.evaluate', { expression: stateExpr, returnByValue: true });
+    last = (r.result && r.result.value) || {};
+    if (last.err) throw new Error(url + ' ' + last.err);
+    if (last.baked === 1 && last.playing && last.blobs === 0) break;
+  }
+  if (!(last.baked === 1 && last.playing)) throw new Error('probe never started ' + url + ' ' + JSON.stringify(last));
+  // Settle past the first lighting bake, then take the median rAF interval. A mean is
+  // pulled up by the occasional bitmap land; the median is the steady frame.
+  await sleep(2000);
+  await cdp.send('Runtime.evaluate', {
+    expression: `window.__rafLog=[]; const loop=t=>{ window.__rafLog.push(t); requestAnimationFrame(loop); }; requestAnimationFrame(loop);
+      window.__ms=0; window.__frames=0; window.__steadyN=0; window.__steadySum=0; window.__steadyMs=0; window.__probeGo=1; window.__probeOn=1;`,
+    returnByValue: true,
+  });
+  await sleep(6000);
+  const r = await cdp.send('Runtime.evaluate', {
+    expression: `(() => {
+      const t = window.__rafLog || [];
+      const d = [];
+      for (let i = 1; i < t.length; i++) d.push(t[i] - t[i - 1]);
+      d.sort((a,b)=>a-b);
+      const mid = d.length ? d[d.length >> 1] : 0;
+      const p90 = d.length ? d[Math.min(d.length - 1, Math.floor(d.length * 0.9))] : 0;
+      const imgs = Array.from(document.querySelectorAll('.pg, .tr')).filter(el => el.querySelector('image')).length;
+      const vecs = Array.from(document.querySelectorAll('.pg, .tr')).filter(el => !el.querySelector('image')).length;
+      return { median: mid, p90, n: d.length, steady: window.__steadyMs || 0, steadyN: window.__steadyN | 0, frames: window.__frames | 0, part: (typeof PART_SCALE==='number'?PART_SCALE:null), imgs, vecs };
+    })()`,
+    returnByValue: true,
+  });
+  last = (r.result && r.result.value) || {};
+  if (!last.n) throw new Error('probe collected no frames ' + JSON.stringify(last));
+  return { steadyMs: +(+last.median).toFixed(2), frameMs: +(+last.p90).toFixed(2), frames: last.n, steadyN: last.steadyN, part: last.part, pageSteady: +(+last.steady).toFixed(2), imgs: last.imgs, vecs: last.vecs };
+}
+
+function sceneURL(port, sc, extra) {
+  const seeds = sc.page === 'houses' ? HOUSE_SEEDS : CIVIC_SEEDS;
+  const q = new URLSearchParams({ seeds, season: sc.season, time: sc.time, wb: '2.4' });
+  if (extra) for (const [k, v] of Object.entries(extra)) q.set(k, v);
+  return `http://127.0.0.1:${port}/${sc.page}/index.html?${q}`;
+}
+
+async function main() {
+  const opt = parseArgs(process.argv.slice(2));
+  if (opt.help) {
+    console.log('usage: scripts/merge-check [commit] [--out dir] [--perf] [--shots]');
+    return;
+  }
+  fs.mkdirSync(opt.out, { recursive: true });
+  const trees = new Map();
+  trees.set('HEAD', ROOT);
+  // A perf-only run compares HEAD to 7c3cc7c. The default baseline is for the diff.
+  const commits = new Set(opt.perfOnly ? [] : opt.commits);
+  if (opt.perf) commits.add(PERF_BASE);
+  for (const c of commits) {
+    if (c === 'HEAD') continue;
+    console.log('worktree', c);
+    trees.set(c, worktree(c));
+  }
+  const servers = new Map();
+  for (const [name, dir] of trees) servers.set(name, await staticServer(dir));
+  const chrome = await launchChrome();
+  let cdp;
+  const report = { crops: [], perf: {}, scenes: [] };
+  try {
+    cdp = await connectPage(chrome.browserWs);
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: FREEZE });
+
+    if (!opt.shotsOnly && !opt.perfOnly) {
+      for (const commit of opt.commits) {
+        for (const sc of SCENES) {
+          if (opt.only && sc.name !== opt.only && sc.page + '-' + sc.name !== opt.only && sc.page !== opt.only) continue;
+          const key = `${sc.page}-${sc.name}`;
+          console.log('render', key, 'HEAD vs', commit);
+          const cur = await shot(cdp, sceneURL(servers.get('HEAD').port, sc, { freeze: '1' }), 1600, 2400);
+          const base = await shot(cdp, sceneURL(servers.get(commit).port, sc, { freeze: '1' }), 1600, 2400);
+          const A = decodePNG(base.png), B = decodePNG(cur.png);
+          const { exact, boxes } = changedRegions(A, B);
+          console.log(`  ${key} exactDiffPx=${exact} regions=${boxes.length} labels=${cur.labels}`);
+          report.scenes.push({ commit, key, exact, regions: boxes.length, labels: cur.labels });
+          const fullDir = path.join(opt.out, 'full');
+          fs.mkdirSync(fullDir, { recursive: true });
+          fs.writeFileSync(path.join(fullDir, `${key}-before.png`), base.png);
+          fs.writeFileSync(path.join(fullDir, `${key}-after.png`), cur.png);
+          boxes.forEach((box, i) => {
+            const name = `${key}-${String(i + 1).padStart(2, '0')}.png`;
+            fs.writeFileSync(path.join(opt.out, name), cropPair(A, B, box));
+            report.crops.push({ file: name, box, commit });
+          });
+          if (!boxes.length) {
+            fs.writeFileSync(path.join(opt.out, `${key}-identical.txt`), `pixel-identical to ${commit} (${A.width}x${A.height})\n`);
+          }
+        }
+      }
+    }
+
+    if (opt.perf) {
+      for (const page of ['houses', 'civic']) {
+        report.perf[page] = {};
+        for (const label of ['HEAD', PERF_BASE]) {
+          const port = servers.get(label).port;
+          const seeds = page === 'houses' ? HOUSE_SEEDS : CIVIC_SEEDS;
+          const url = `http://127.0.0.1:${port}/${page}/index.html?seeds=${seeds}&season=summer&time=14&wb=2.4&probe=1`;
+          console.log('probe', page, label);
+          const samples = [];
+          const m = await probe(cdp, url);
+          samples.push(m);
+          // a second window on the same page, so a single noisy sample does not decide the round
+          await cdp.send('Runtime.evaluate', { expression: 'window.__rafLog = []', returnByValue: true });
+          await sleep(6000);
+          const r2 = await cdp.send('Runtime.evaluate', {
+            expression: `(() => { const t = window.__rafLog || []; const d = []; for (let i = 1; i < t.length; i++) d.push(t[i] - t[i - 1]); d.sort((a,b)=>a-b); const mid = d.length ? d[d.length>>1] : 0; return { steadyMs: +mid.toFixed(2), frames: d.length, part: (typeof PART_SCALE==='number'?PART_SCALE:null) }; })()`,
+            returnByValue: true,
+          });
+          const m2 = (r2.result && r2.result.value) || {};
+          samples.push(m2);
+          const best = samples.slice().sort((a, b) => a.steadyMs - b.steadyMs)[0];
+          report.perf[page][label] = Object.assign({}, m, { samples: samples.map(s => s.steadyMs), steadyMs: best.steadyMs });
+          console.log(`  ${page} ${label} medians ${samples.map(s => s.steadyMs).join(', ')} ms  (best ${best.steadyMs})  n=${m.frames}/${m2.frames} part=${m.part}`);
+        }
+      }
+    }
+
+    if (opt.shots) await writeShots(cdp, servers.get('HEAD').port);
+    fs.writeFileSync(path.join(opt.out, 'report.json'), JSON.stringify(report, null, 2));
+    console.log('wrote', path.join(opt.out, 'report.json'));
+  } finally {
+    if (cdp) cdp.close();
+    chrome.proc.kill('SIGKILL');
+    for (const s of servers.values()) s.srv.close();
+    for (const [name, dir] of trees) if (name !== 'HEAD') dropWorktree(dir);
+    try { fs.rmSync(chrome.profile, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  }
+}
+
+async function writeShots(cdp, port) {
+  const shots = [];
+  for (const page of ['houses', 'civic']) {
+    const seeds = page === 'houses' ? HOUSE_SEEDS : CIVIC_SEEDS;
+    for (const [name, season, time] of [
+      ['spring-day', 'spring', '10'],
+      ['summer-day', 'summer', '10'],
+      ['autumn-day', 'autumn', '10'],
+      ['winter-day', 'winter', '10'],
+      ['winter-night', 'winter', '21.5'],
+    ]) {
+      shots.push({ page, file: `${page}/r15/${name}.png`, w: 1600, h: 2400, q: { seeds, season, time, wb: '2.4', freeze: '1' } });
+    }
+  }
+  shots.push({ page: 'houses', file: 'houses/r15/flat-roof.png', w: 1100, h: 900, q: { seeds: '1', style: 'spanish', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
+  shots.push({ page: 'houses', file: 'houses/r15/log-cabin.png', w: 1100, h: 900, q: { seeds: '3c', style: 'cabin', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
+  shots.push({ page: 'civic', file: 'civic/r15/flat-roof.png', w: 1100, h: 900, q: { seeds: '5', type: 'library', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
+  for (const s of shots) {
+    const q = new URLSearchParams(s.q);
+    const url = `http://127.0.0.1:${port}/${s.page}/index.html?${q}`;
+    console.log('shot', s.file);
+    const r = await shot(cdp, url, s.w, s.h);
+    const dest = path.join(ROOT, s.file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, r.png);
+    console.log('  ', r.labels);
+  }
+}
+
+main().catch(err => { console.error(err); process.exit(1); });

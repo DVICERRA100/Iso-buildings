@@ -1,0 +1,181 @@
+{
+  "baseline": "241ce2d",
+  "summerIdentity": "houses-summer-day and civic-summer-day settled frames are pixel-identical to 7c3cc7c (exactDiffPx=0, freeze=1, time=10, wb=2.4, 1600x2400)",
+  "perfNote": "median rAF interval, ms, best of two 6s windows after settle. Same Chrome, summer probe, seeds as the shots. Historical 16.4/16.7 was not reproduced; 7c3cc7c measured in the same run.",
+  "perf": {
+    "houses": {
+      "HEAD": {
+        "steadyMs": 50,
+        "frameMs": 416.6,
+        "frames": 21,
+        "steadyN": 2,
+        "part": 0.3,
+        "pageSteady": 43.75,
+        "imgs": 24,
+        "vecs": 0,
+        "samples": [
+          66.6,
+          50
+        ]
+      },
+      "7c3cc7c": {
+        "steadyMs": 50,
+        "frameMs": 400,
+        "frames": 30,
+        "steadyN": 7,
+        "part": 0.3,
+        "pageSteady": 77.87,
+        "imgs": 24,
+        "vecs": 0,
+        "samples": [
+          66.6,
+          50
+        ]
+      }
+    },
+    "civic": {
+      "HEAD": {
+        "steadyMs": 33.3,
+        "frameMs": 50,
+        "frames": 97,
+        "steadyN": 74,
+        "part": 0.3,
+        "pageSteady": 48.01,
+        "imgs": 8,
+        "vecs": 0,
+        "samples": [
+          33.3,
+          33.3
+        ]
+      },
+      "7c3cc7c": {
+        "steadyMs": 33.3,
+        "frameMs": 483.2,
+        "frames": 38,
+        "steadyN": 19,
+        "part": 0.3,
+        "pageSteady": 148.46,
+        "imgs": 8,
+        "vecs": 0,
+        "samples": [
+          33.3,
+          33.3
+        ]
+      }
+    }
+  },
+  "crops": [
+    {
+      "file": "civic-summer-day-01.png",
+      "note": "whole-page sky vs 241ce2d from the round-14 summer weather pool"
+    },
+    {
+      "file": "civic-winter-day-01.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "civic-winter-day-02.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "civic-winter-day-03.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "civic-winter-day-04.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "civic-winter-day-05.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "civic-winter-day-06.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-01.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-02.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-03.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-04.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-05.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-06.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-07.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-08.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-09.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-10.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-summer-day-11.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-winter-day-01.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-winter-day-02.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-winter-day-03.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-winter-day-04.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-winter-day-05.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-winter-day-06.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-winter-day-07.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-winter-day-08.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-winter-day-09.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    },
+    {
+      "file": "houses-winter-day-10.png",
+      "note": "before=241ce2d left, after=HEAD right"
+    }
+  ]
+}

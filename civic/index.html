@@ -2643,20 +2643,25 @@ function snowBank(ax, line, u0, u1, dir, h, gaps){
   }
   return s;
 }
-// a low plowed/shoveled berm running along an edge (two flank a walk/apron)
+// a low plowed/shoveled berm along a walk or apron: one filled lumpy ridge, not a strip of inked quads
 function snowPile(ax, line, u0, u1, dir, h){
   if (!SNOW_ON || u1 - u0 < M(0.5)) return '';
   const grow = seasonGrow(0.5 + 0.5 * WGROW, 1), hz = h * grow, w = M(0.42) * grow;
-  const n = Math.max(2, Math.round((u1 - u0) / M(0.55)));
+  const ns = Math.max(6, Math.round((u1 - u0) / M(0.28)));
   const mk = (uu, out, z) => ax === 'x' ? [line + out, uu, z] : [uu, line + out, z];
-  const ref = mk((u0 + u1) / 2, dir * M(2), GZ);
-  const crest = i => { const uu = u0 + (u1 - u0) * i / n, j = winHash(line * 0.5, uu * 1.3);
-    return { uu, z: GZ + hz * (0.6 + 0.4 * j) }; };
-  let s = '', a = crest(0);
-  for (let i = 1; i <= n; i++){ const b = crest(i);
-    s += poly3([mk(a.uu, 0, GZ + 0.02), mk(b.uu, 0, GZ + 0.02), mk(b.uu, dir * w, b.z), mk(a.uu, dir * w, a.z)], SNOWMAT, 0.4, ref)
-       + poly3([mk(a.uu, dir * w, a.z), mk(b.uu, dir * w, b.z), mk(b.uu, dir * w * 2, GZ + 0.02), mk(a.uu, dir * w * 2, GZ + 0.02)], SNOWMAT, 0.4, ref);
-    a = b; }
+  const inner = [], crest = [], outer = [], shoulder = [];
+  for (let i = 0; i <= ns; i++){
+    const uu = u0 + (u1 - u0) * i / ns, j = winHash(line * 0.5, uu * 1.3), cz = GZ + hz * (0.6 + 0.4 * j);
+    inner.push(mk(uu, 0, GZ + 0.02));
+    crest.push(mk(uu, dir * w, cz));
+    outer.push(mk(uu, dir * w * 2, GZ + 0.02));
+    shoulder.push(mk(uu, dir * w * 0.55, GZ + (cz - GZ) * 0.62));
+  }
+  const sil = [...inner, ...outer.slice().reverse()];
+  let s = `<path d="${pd(sil)}" fill="${SNOWMAT.m}"/>`;
+  s += `<path d="${pd([...shoulder, ...crest.slice().reverse()])}" fill="${SNOWMAT.l}"/>`;
+  s += `<path d="${pd([...outer, ...crest.slice().reverse()])}" fill="${SNOWMAT.d}" opacity="0.28"/>`;
+  s += `<path d="${pd(sil)}" fill="none" stroke="${mix(SNOWMAT.d, INK, 0.22)}" stroke-width="0.7" opacity="0.4"/>`;
   return s;
 }
 // a freestanding ground snow pile (round 13 items 2 + 3): a rounded plowed mound from seeded irregular blob rings.
