@@ -1466,12 +1466,12 @@ const STYLE_TREES = {
     { kind:'liveoak', h:[4.5, 7], r:[2.2, 3.2], col:['#2f5e30', '#3d7040'] },
     { kind:'olive', h:[3.5, 5.5], r:[1.6, 2.4], col:['#6d8a48', '#7e9454'] },
   ],
-  coastal: [     // round 12 item 5: only beach plants — scrub pine, live oak, palmetto, wax myrtle, dune grass.
-    { kind:'scrubpine', h:[2.4, 4.2], r:[0.8, 1.3], col:['#3a6840', '#4a7850'], conifer: true },
-    { kind:'liveoak', h:[3.0, 4.2], r:[1.0, 1.3], col:['#39602f', '#45703a'] },   // windswept coastal oak (sized to the lot)
+  coastal: [     // round 14 item 2: beach plants only — wind-shaped scrub pine (never a cone), wax myrtle, palmetto, dune grass.
+    { kind:'scrubpine', h:[2.6, 4.0], r:[1.0, 1.5], col:['#4a6e44', '#5a7e52'] },   // short, leaning, flat/irregular top
+    { kind:'scrubpine', h:[2.2, 3.2], r:[0.9, 1.3], col:['#54785a', '#62865c'] },
     { kind:'palmetto', h:[2.2, 3.4], r:[0.95, 1.3], col:['#3f7544', '#4e8450'] },
     { kind:'waxmyrtle', h:[1.6, 2.6], r:[0.7, 1.1], col:['#4a6b40', '#5a7a4a'] },
-    { kind:'dune', h:[0.6, 1.15], r:[0.32, 0.55], col:['#a7ab62', '#b8ac60'] },   // dune grass (tans in autumn/winter — see treePart)
+    { kind:'dune', h:[0.6, 1.15], r:[0.32, 0.55], col:['#a7ab62', '#b8ac60'] },   // dune grass (tans in autumn/winter)
   ],
   prairie: [
     { kind:'liveoak', h:[5, 8], r:[2.4, 3.4], col:['#4e7c38', '#5d8a42'] },
@@ -1597,17 +1597,34 @@ function layoutSite(model){
   if (porch) masses.push({ x0: b.x1, x1: outer + M(0.15), y0: b.y0 - M(0.2), y1: b.y1 + M(0.2) });
   model.treeSpots = [];
   const r2 = model.r2;
+  const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, ctrD = cx + cy;
+  // candidates all around the lot — front (flanking the walk), both long sides mid-depth, and the two back
+  // corners behind the house — interleaved so a lot's few trees spread around it (round 14 item 3).
+  const frontX = Math.min(model.lotD - M(1.4), outer + M(2.6));
   const cand = [
-    [Math.min(model.lotD - M(1.4), outer + M(2.6)), model.walk.y0 - M(2.2)],
-    [Math.min(model.lotD - M(1.4), outer + M(2.6)), model.walk.y1 + M(2.2)],
-    [model.lotD - M(1.6), M(1.8)], [model.lotD - M(1.6), model.lotW - M(1.8)],
-    [M(1.8), M(1.7)], [M(1.8), model.lotW - M(1.7)],
+    [frontX, model.walk.y0 - M(2.2)],               // front, left of the walk
+    [cx, model.lotW - M(1.7)],                      // +y side, mid-depth
+    [M(1.9), M(1.9)],                               // back corner (-x,-y)
+    [frontX, model.walk.y1 + M(2.2)],               // front, right of the walk
+    [cx, M(1.7)],                                   // -y side, mid-depth
+    [M(1.9), model.lotW - M(1.9)],                  // back corner (-x,+y)
+    [model.lotD - M(1.6), M(1.9)], [model.lotD - M(1.6), model.lotW - M(1.9)],   // front corners
   ];
+  // fraction of a tree's canopy that is NOT behind the house silhouette (projected). A back tree is kept only if
+  // enough pokes past the roof; a front/side tree is nudged clear of the facade (crownHits) instead.
+  const canopyVis = (x, y, h, rad) => {
+    let vis = 0, tot = 0; const chk = (px, py, pz) => { tot++; if (!inHull(scr(px, py, pz))) vis++; };
+    chk(x, y, GZ + M(h)); chk(x, y, GZ + M(h * 0.72));
+    for (let k = 0; k < 10; k++){ const a = k / 10 * Math.PI * 2; chk(x + Math.cos(a) * rad, y + Math.sin(a) * rad * 0.9, GZ + M(h * 0.72)); }
+    for (let k = 0; k < 6; k++){ const a = k / 6 * Math.PI * 2; chk(x + Math.cos(a) * rad * 0.55, y + Math.sin(a) * rad * 0.5, GZ + M(h * 0.92)); }
+    return vis / tot;
+  };
+  const isBack = (x, y) => (x + y) < ctrD - M(1.2);           // clearly behind the house centre -> the house occludes it
   const treePool = STYLE_TREES[model.styleKey] || TREE_SPECIES;
   for (let i = 0; i < model.trees; i++){
     const sp = treePool[Math.floor(r2() * treePool.length)];
-    // Cabin conifers skip the 1.2× eave cap (and the screen-space crown reject) so a one-storey cabin
-    // can carry a real spruce. Every other style keeps the cap and the crown test, same r2 draws.
+    // Cabin conifers skip the 1.2× eave cap so a one-storey cabin can carry a real spruce. Every other style
+    // keeps the cap; the crown test now applies only to FRONT/side trees (back trees may sit behind the house).
     const cabinTree = model.styleKey === 'cabin' && !!sp.conifer;
     let h = Math.min(rRange(r2, sp.h[0], sp.h[1]), cabinTree ? 14 : eaveHm * 1.2);
     let rad = M(rRange(r2, sp.r[0], sp.r[1]));
@@ -1620,8 +1637,9 @@ function layoutSite(model){
     const planBlocked = () => masses.some(m => distRect(x, y, m) < rad)
       || distRect(x, y, model.walk) < rad * 0.9
       || (model.drive && distRect(x, y, model.drive) < rad * 0.9);
-    const blocked = () => planBlocked() || (!cabinTree && crownHits(x, y, h, rad));
-    const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+    // a front/side tree must keep its canopy off the facade (crownHits); a back tree may overlap — the house
+    // draws over it — so it is NOT crown-blocked here, only visibility-gated after placement.
+    const blocked = () => planBlocked() || (!cabinTree && !isBack(x, y) && crownHits(x, y, h, rad));
     let guard = 0;
     fit();
     if (cabinTree){ x += Math.sign(x - cx || 1) * M(1.1); y += Math.sign(y - cy || 1) * M(0.8); fit(); }
@@ -1633,6 +1651,7 @@ function layoutSite(model){
       fit();
     }
     if (blocked()) continue;
+    if (isBack(x, y) && canopyVis(x, y, h, rad) < 0.34) continue;   // a back tree hidden behind the roof -> skip (item 3)
     model.treeSpots.push({ x, y, h, rad, col: rPick(r2, sp.col), conifer: !!sp.conifer, kind: sp.kind || (sp.conifer ? 'conifer' : 'deciduous'), hitsRoof: false });
   }
   // Contact geometry the drawer is required to use. Porch x0 is the wall face.
@@ -2114,8 +2133,7 @@ function roofOf(b, model){
       const nM = Math.max(2, Math.min(6, Math.round((dx1 - dx0) * (dy1 - dy0) / (M(3.2) * M(3.2)))));
       for (let k = 0; k < nM; k++){ const R = M(0.5 + mr() * 0.65), mx = dx0 + R + mr() * Math.max(0.01, dx1 - dx0 - 2 * R), my = dy0 + R + mr() * Math.max(0.01, dy1 - dy0 - 2 * R);
         const hh = Math.min(M(0.3), R * 0.42) * (0.4 + 0.6 * g), seed = Math.round(mx * 3 + my * 5);
-        const A = on(PZ(z + .05), blobUV(mx, my, R, R * 0.8, seed, 14)), B = on(PZ(z + .05 + hh), blobUV(mx, my, R * 0.4, R * 0.32, seed + 1, 10));
-        s += loft(A, B, nr => tone(nr, SNOWMAT)) + fill(pd(B), tone([0, 0, 1], SNOWMAT)) + hullInk([...A, ...B], 0.55); }
+        s += snowMoundSvg(mx, my, z + .045, R, hh, seed); }      // filled drift, not a hollow ring (item 1)
     }
     { let g = ''; for (let gx = X0 + 3; gx < X1 - 2; gx += 5) for (let gy = Y0 + 3; gy < Y1 - 2; gy += 5) g += pd(on(PZ(z + .02), ellUV(gx + (gy % 7) * .3, gy, .5, .5, 6))); s += `<path d="${g}" fill="${mix(deckCol, '#000000', .25)}" opacity=".35"/>`; }
     { let sm = ''; for (let sy = Y0 + M(0.9); sy < Y1 - M(0.5); sy += M(0.9)) sm += pd([[X0 + t, sy, z + .03],[X1 - t, sy, z + .03]], false); s += `<path d="${sm}" fill="none" stroke="${mix(deckCol, '#ffffff', .12)}" stroke-width=".45" opacity=".5"/>`; }   // membrane seams
@@ -3254,6 +3272,21 @@ function treePart(t){
     }
     return { at: [x - rad, y - rad, GZ], svg };
   }
+  if (kind === 'scrubpine'){
+    // a wind-shaped coastal scrub pine (round 14 item 2): a short, leaning, bent trunk under an asymmetric FLAT,
+    // irregular crown swept downwind — never a pointed cone. Deterministic lean, slight per-tree variation.
+    const wa = 0.55 + (winHash(x, y) - 0.5) * 0.5, lx = Math.cos(wa), ly = Math.sin(wa), seed = Math.round(x * 5 + y * 9);
+    const trunkTop = GZ + M(h * 0.64), lean = M(h * 0.2), tx = x + lx * lean, ty = y + ly * lean;
+    const mz = GZ + M(h * 0.33), mx = x + lx * lean * 0.4, my = y + ly * lean * 0.4;
+    let svg = fill(pd(bed), matN('#5a4532', .5).l) + ink(pd(bed, false), 0.3);
+    svg += rod([x, y, GZ], [mx, my, mz], M(0.08) * Math.sqrt(h / 6), matN('#6e5236', .5), tone, 1.0)
+      + rod([mx, my, mz], [tx, ty, trunkTop], M(0.062) * Math.sqrt(h / 6), matN('#6e5236', .5), tone, 0.9);
+    const ccx = tx + lx * rad * 0.35, ccy = ty + ly * rad * 0.35;    // crown mass shifted downwind
+    const A = on(PZ(trunkTop - M(h * 0.08)), blobUV(ccx, ccy, rad * 1.1, rad * 0.64, seed, 16));
+    const B = on(PZ(trunkTop + M(h * 0.2)), blobUV(ccx + lx * rad * 0.12, ccy + ly * rad * 0.12, rad * 0.8, rad * 0.48, seed + 3, 14));   // flat, slightly-smaller top
+    svg += loft(A, B, nr => tone(nr, canopyM)) + fill(pd(B), tone([0, 0, 1], canopyM)) + hullInk([...A, ...B], 1.0);
+    return { at: [Math.min(x, tx) - rad, Math.min(y, ty) - rad, GZ], svg };
+  }
   if (kind === 'palmetto'){
     // palmetto: a short cabbage-palm — a stubby trunk topped by a rosette of fan fronds (item 5)
     const trunkTop = GZ + M(h * 0.34);
@@ -3508,6 +3541,7 @@ function cloudShadows(model, clip){
 // a scatter of fallen autumn leaves. Flat on the lot, clipped to it, drawn under the uprights.
 function groundWeather(model, clip){
   if (!RAINING && !LEAVESW) return '';
+  if (RAINING && model.styleKey === 'coastal') return '';   // sand drains — no rain puddles on the beach lot (round 14 item 2)
   const rng = mulberry32((model.seed ^ 0x6a21c3) >>> 0);
   let s = '';
   if (RAINING){
@@ -3617,18 +3651,29 @@ function snowPile(ax, line, u0, u1, dir, h){
 }
 // a freestanding ground snow pile (round 13 items 2 + 3): a rounded plowed mound built from seeded irregular
 // blob rings lofted up to a soft top — no visible grid, shaded by the sun like any snow face.
+// a rounded snow mound as a FILLED drift silhouette (round 14 item 1 — no loft bands / grid, no hollow ring).
+// The outline is the hull of a base blob + a raised top blob; filled mid-snow, a sunlit cap toward the light, a
+// soft shade crescent on the lee side, one soft rim. Used for ground piles and flat-roof drifts alike.
+function snowMoundSvg(cx, cy, zb, R, h, seed){
+  const base = on(PZ(zb), blobUV(cx, cy, R, R * 0.82, seed, 18));
+  const topB = on(PZ(zb + h), blobUV(cx, cy, R * 0.44, R * 0.36, seed + 2, 14));
+  const sil = hull([...base, ...topB].map(p => P(...p)));
+  let s = `<path d="${sp(sil)}" fill="${SNOWMAT.m}"/>`;
+  const cap = on(PZ(zb + h * 0.8), blobUV(cx + L[0] * R * 0.3, cy + L[1] * R * 0.3, R * 0.5, R * 0.4, seed + 3, 12));
+  s += fill(pd(cap), SNOWMAT.l, 'opacity="0.95"');
+  const shade = on(PZ(zb + 0.02), blobUV(cx - L[0] * R * 0.34, cy - L[1] * R * 0.34, R * 0.6, R * 0.44, seed + 5, 12));
+  s += fill(pd(shade), SNOWMAT.d, 'opacity="0.4"');
+  s += `<path d="${sp(sil)}" fill="none" stroke="${mix(SNOWMAT.d, INK, 0.22)}" stroke-width="0.7" opacity="0.45"/>`;
+  return s;
+}
 function groundSnowPilePart(sp){
   if (!SNOW_ON) return null;
-  const g = seasonGrow(0.4 + 0.6 * ease(clamp01(WGROW)), 1), R = sp.r * g, h = R * 0.72;
+  const g = seasonGrow(0.4 + 0.6 * ease(clamp01(WGROW)), 1), R = sp.r * g, h = R * 0.7;
   if (R < M(0.2)) return null;
   const seed = Math.round(sp.x * 13.1 + sp.y * 7.7);
-  const A = on(PZ(GZ + 0.02), blobUV(sp.x, sp.y, R, R * 0.82, seed, 18));
-  const B = on(PZ(GZ + h * 0.5), blobUV(sp.x, sp.y, R * 0.72, R * 0.58, seed + 1, 16));
-  const C = on(PZ(GZ + h), blobUV(sp.x, sp.y, R * 0.3, R * 0.24, seed + 2, 12));
   const shad = on(PZ(GZ + 0.012), blobUV(sp.x + SHLEN * R * 0.4, sp.y + SHLEN * R * 0.3, R * 1.08, R * 0.74, seed + 4, 16));
-  const svg = fill(pd(shad), mix('#9aa6b0', '#2a3540', clamp01(NT)), 'opacity="0.3"')      // soft contact shadow so it reads on snow
-    + loft(A, B, nr => tone(nr, SNOWMAT)) + loft(B, C, nr => tone(nr, SNOWMAT))
-    + fill(pd(C), tone([0, 0, 1], SNOWMAT)) + hullInk([...A, ...B, ...C], 0.85);
+  const svg = fill(pd(shad), mix('#9aa6b0', '#2a3540', clamp01(NT)), 'opacity="0.28"')      // soft contact shadow on the snow
+    + snowMoundSvg(sp.x, sp.y, GZ + 0.02, R, h, seed);
   return { at: [sp.x - R, sp.y - R, GZ], svg };
 }
 // a snowman: three stacked balls (screen-space discs shaded light/shadow), carrot + coal face, stick arms.
@@ -3698,7 +3743,7 @@ function fallClump(x, y, z0, t, scale){
 // winter upright props (drifts, piles, snowman, events) as depth-sorted lot parts.
 function winterParts(model){
   const out = [];
-  if (!SNOW_ON) return out;
+  if (!SNOW_ON || model.styleKey === 'coastal') return out;   // sand gets no ground snow props (round 14 item 2)
   const b = model.blocks[0], ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, GZ];
   const push = (x0, y0, x1, y1, svg, k) => { if (svg) out.push({ at: [Math.min(x0, x1), Math.min(y0, y1), GZ], svg, phase: 'lot', k: k || 'bank' }); };
   // drifts banked against the two viewer-facing main walls (front x=max, side y=max), but ONLY where that face is
@@ -3803,7 +3848,7 @@ function blowingLeaves(model, clip, occ){
 }
 // spring: a few shallow puddles on the lawn with a faint sky glint, clipped to the lot.
 function springPuddles(model, clip){
-  if (SEASON !== 'spring') return '';
+  if (SEASON !== 'spring' || model.styleKey === 'coastal') return '';   // sand drains — no puddles (round 14 item 2)
   let s = '';
   for (const pu of model.puddlesP || []){
     const seed = Math.round(pu.x * 11 + pu.y * 5);
@@ -4077,7 +4122,7 @@ function drawHouse(model){
   s += clipTo(clip, rawShadow);
   s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
   s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
-  if (SNOW_ON && !SPLIT_PROPS) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
+  // snow angels dropped (round 14 item 1 — they never read as real angels at page size)
   if (!PLAYING) s += blowingLeaves(model, clip);     // autumn leaves: under the house when settled; the dynamic layer carries them during play
   s += springPuddles(model, clip);                   // spring: a few shallow puddles
   s += snowGlow(model, clip);                        // night window-light on snow (door, front wall, mounds)
@@ -4136,11 +4181,7 @@ function drawHouse(model){
       PROP_SINK.push({ svg: part.svg, ax: piv[0], ay: piv[1], at: part.at, k });
     };
     for (const wp of winterParts(model)) take(wp, wp.k || 'bank');
-    if (SNOW_ON) for (const a of (model.snowAngels || [])){
-      const svg = snowAngelSvg(a); if (!svg) continue;
-      const piv = P(a.x, a.y, GZ);
-      PROP_SINK.push({ svg, ax: piv[0], ay: piv[1], at: [a.x, a.y, GZ], k: 'ease' });
-    }
+    // snow angels dropped (round 14 item 1)
     if (SEASON === 'autumn'){ for (const p of model.leafPiles) take(leafPilePart(p), 'leaf'); for (const p of model.pumpkins) take(pumpkinPart(p), 'pump'); }
     else if (SEASON === 'spring'){ for (const fb of model.flowerBeds) take(flowerPart(fb), 'ease'); }
     WGROW = sw; PLAYING = sply;

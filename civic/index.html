@@ -1053,8 +1053,7 @@ function drawRoof(b, model){
       const nM = Math.max(2, Math.min(7, Math.round((dx1 - dx0) * (dy1 - dy0) / (M(3.5) * M(3.5)))));
       for (let k = 0; k < nM; k++){ const R = M(0.55 + mr() * 0.75), mx = dx0 + R + mr() * Math.max(0.01, dx1 - dx0 - 2 * R), my = dy0 + R + mr() * Math.max(0.01, dy1 - dy0 - 2 * R);
         const hh = Math.min(M(0.34), R * 0.42) * (0.4 + 0.6 * g), seed = Math.round(mx * 3 + my * 5);
-        const A = on(PZ(z + .05), blobUV(mx, my, R, R * 0.8, seed, 14)), B = on(PZ(z + .05 + hh), blobUV(mx, my, R * 0.4, R * 0.32, seed + 1, 10));
-        s += loft(A, B, nr => tone(nr, SNOWMAT)) + fill(pd(B), tone([0, 0, 1], SNOWMAT)) + hullInk([...A, ...B], 0.55); }
+        s += snowMoundSvg(mx, my, z + .05, R, hh, seed); }
     }
     s += rooftopUnits(b);                                              // mechanical units + vent, inside the parapet
     if (facing([1, 0, 0])) s += fill(pd([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x1, b.y0, cz]]), tone([1, 0, 0], cWall));
@@ -2196,22 +2195,46 @@ function buildCivic(seed, typeKey){
   };
   const nT = rInt(r, 2, 4);
   const doorU = (y0 + y1) / 2;
-  // candidates sit in the four lot corners (front corners at the y-extremes) — never the central walk or front-centre
-  const cand = [[lotD - M(5.5), lotW - M(4)], [lotD - M(5.5), M(4)], [M(9), lotW - M(4)], [M(9), M(4)]];
+  const cxB = (x0 + x1) / 2, cyB = (y0 + y1) / 2, ctrD = cxB + cyB;
+  // candidates all around the lot — front corners (street edge), both long sides mid-depth, the back corners
+  // behind the building, and the mid-back sides — interleaved so a lot's few trees spread around it (r14 item 3).
+  const cand = [
+    [lotD - M(2.6), lotW - M(2.6)],                 // front-right corner (street edge)
+    [cxB, lotW - M(2.2)],                           // +y side, mid-depth
+    [M(3), M(3)],                                   // back corner (-x,-y)
+    [lotD - M(2.6), M(2.6)],                        // front-left corner
+    [cxB, M(2.2)],                                  // -y side, mid-depth
+    [M(3), lotW - M(3)],                            // back corner (-x,+y)
+    [x0 * 0.5, lotW - M(2.2)], [x0 * 0.5, M(2.2)],  // mid-back, both sides
+  ];
   const inFoot = (x, y, rad) => [...blocks, ...featFeet].some(b => x > b.x0 - rad - M(0.55) && x < b.x1 + rad + M(0.55) && y > b.y0 - rad - M(0.55) && y < b.y1 + rad + M(0.55));
   const inWalk = (x, y, cr) => x > x1 - M(1) && Math.abs(y - doorU) < M(2) + M(cr) + M(0.9);
+  const isBack = (x, y) => (x + y) < ctrD - M(1.2);                    // clearly behind the building -> it occludes the tree
+  // fraction of a tree's canopy NOT behind the building silhouette (projected): a back tree is kept only if enough pokes past the roof.
+  const canopyVis = (x, y, h, rad) => {
+    let vis = 0, tot = 0; const chk = (px, py, pz) => { tot++; if (!inHouse(scrT(px, py, pz))) vis++; };
+    chk(x, y, GZ + M(h)); chk(x, y, GZ + M(h * 0.72));
+    for (let k = 0; k < 10; k++){ const a = k / 10 * Math.PI * 2; chk(x + Math.cos(a) * rad, y + Math.sin(a) * rad * 0.9, GZ + M(h * 0.72)); }
+    for (let k = 0; k < 6; k++){ const a = k / 6 * Math.PI * 2; chk(x + Math.cos(a) * rad * 0.55, y + Math.sin(a) * rad * 0.5, GZ + M(h * 0.92)); }
+    return vis / tot;
+  };
   for (let i = 0; i < nT; i++){
     const c = cand[i % cand.length];
-    const front = c[0] > lotD * 0.5;                                   // big shade trees only in the BACK corners
-    const pool = front ? [0, 3] : [0, 1, 2, 3];                        // front corners: small ornamental or conifer
+    const back = c[0] < lotD * 0.45;                                   // big shade trees in the BACK; front/side small ornamental
+    const pool = back ? [0, 1, 2, 3] : [0, 3];
     const sp = TREE_SPECIES[pool[Math.floor(r() * pool.length)]];
     const h = Math.min(r2(rRange(r, sp.h[0], sp.h[1])), eaveHm * 1.2), cr = rRange(r, sp.r[0], sp.r[1]);
     const rad = M(cr);
     const x = clamp(c[0] + rRange(r, -3, 3), rad + 2, lotD - rad - 2), y = clamp(c[1] + rRange(r, -3, 3), rad + 2, lotW - rad - 2);
     if (inFoot(x, y, rad) || inWalk(x, y, cr)) continue;
-    let hit = inHouse(scrT(x, y, GZ + M(h)));
-    if (!hit) for (let k = 0; k < 8 && !hit; k++){ const a = k / 8 * Math.PI * 2; hit = inHouse(scrT(x + Math.cos(a) * rad, y + Math.sin(a) * rad, GZ + M(h * 0.7))); }
-    if (hit) continue;
+    const bk = isBack(x, y);
+    // a front/side tree must keep its canopy off the facade (never over the door/facade); a back tree may overlap —
+    // the building draws over it — so it is NOT silhouette-rejected, only visibility-gated afterwards.
+    if (!bk){
+      let hit = inHouse(scrT(x, y, GZ + M(h)));
+      if (!hit) for (let k = 0; k < 8 && !hit; k++){ const a = k / 8 * Math.PI * 2; hit = inHouse(scrT(x + Math.cos(a) * rad, y + Math.sin(a) * rad, GZ + M(h * 0.7))); }
+      if (hit) continue;
+    } else if (canopyVis(x, y, h, rad) < 0.34) continue;               // back tree hidden behind the roof -> skip
     treeSpots.push({ x, y, h, r: cr, col: rPick(r, sp.col), conifer: !!sp.conifer, hitsRoof: inFoot(x, y, rad * 0.9) });
   }
 
@@ -2561,18 +2584,27 @@ function snowPile(ax, line, u0, u1, dir, h){
   return s;
 }
 // a freestanding ground snow pile (round 13 items 2 + 3): a rounded plowed mound from seeded irregular blob rings.
+// filled snow mound: solid silhouette + sunlit cap + shade crescent + soft rim (no grid/ring look — r14 item 1)
+function snowMoundSvg(cx, cy, zb, R, h, seed){
+  const base = on(PZ(zb), blobUV(cx, cy, R, R * 0.82, seed, 18));
+  const topB = on(PZ(zb + h), blobUV(cx, cy, R * 0.44, R * 0.36, seed + 2, 14));
+  const sil = hull([...base, ...topB].map(p => P(...p)));
+  let s = `<path d="${sp(sil)}" fill="${SNOWMAT.m}"/>`;
+  const cap = on(PZ(zb + h * 0.8), blobUV(cx + L[0] * R * 0.3, cy + L[1] * R * 0.3, R * 0.5, R * 0.4, seed + 3, 12));
+  s += fill(pd(cap), SNOWMAT.l, 'opacity="0.95"');
+  const shade = on(PZ(zb + 0.02), blobUV(cx - L[0] * R * 0.34, cy - L[1] * R * 0.34, R * 0.6, R * 0.44, seed + 5, 12));
+  s += fill(pd(shade), SNOWMAT.d, 'opacity="0.4"');
+  s += `<path d="${sp(sil)}" fill="none" stroke="${mix(SNOWMAT.d, INK, 0.22)}" stroke-width="0.7" opacity="0.45"/>`;
+  return s;
+}
 function groundSnowPilePart(sp){
   if (!SNOW_ON) return null;
   const g = seasonGrow(0.4 + 0.6 * ease(clamp01(WGROW)), 1), R = sp.r * g, h = R * 0.72;
   if (R < M(0.2)) return null;
   const seed = Math.round(sp.x * 13.1 + sp.y * 7.7);
-  const A = on(PZ(GZ + 0.02), blobUV(sp.x, sp.y, R, R * 0.82, seed, 18));
-  const B = on(PZ(GZ + h * 0.5), blobUV(sp.x, sp.y, R * 0.72, R * 0.58, seed + 1, 16));
-  const C = on(PZ(GZ + h), blobUV(sp.x, sp.y, R * 0.3, R * 0.24, seed + 2, 12));
   const shad = on(PZ(GZ + 0.012), blobUV(sp.x + SHK * R * 0.4, sp.y + SHK * R * 0.3, R * 1.08, R * 0.74, seed + 4, 16));
   const svg = fill(pd(shad), mix('#9aa6b0', '#2a3540', clamp01(NIGHTAMT)), 'opacity="0.3"')
-    + loft(A, B, nr => tone(nr, SNOWMAT)) + loft(B, C, nr => tone(nr, SNOWMAT))
-    + fill(pd(C), tone([0, 0, 1], SNOWMAT)) + hullInk([...A, ...B, ...C], 0.85);
+    + snowMoundSvg(sp.x, sp.y, GZ + 0.02, R, h, seed);
   return { at: [sp.x - R, sp.y - R, GZ], svg };
 }
 function snowmanPart(sm){
@@ -2903,7 +2935,7 @@ function drawCivic(model){
   for (const t of treeSpots){ const top = GZ + M(t.h) * 0.9, cr = M(t.r); s += castSoft([[t.x, t.y, GZ], [t.x + cr, t.y, GZ], [t.x, t.y, top], [t.x - cr, t.y, GZ], [t.x, t.y + cr, GZ], [t.x, t.y - cr, GZ]], clip, lotQuad); }
   s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
   s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
-  if (SNOW_ON && !SPLIT_PROPS) for (const a of (model.snowAngels || [])) s += clipTo(clip, snowAngelSvg(a));   // flat snow-angel imprints
+  // snow angels dropped (r14 item 1)
   if (!PLAYING) s += blowingLeaves(model, clip);     // settled leaves sit under the building; play draws them in the dynamic layer
   s += springPuddles(model, clip);                   // spring: a few shallow puddles
   s += snowGlow(model, clip);
@@ -2987,11 +3019,7 @@ function drawCivic(model){
       PROP_SINK.push({ svg: part.svg, ax: piv[0], ay: piv[1], at: part.at, k });
     };
     for (const wp of winterParts(model)) take(wp, wp.k || 'bank');
-    if (SNOW_ON) for (const a of (model.snowAngels || [])){
-      const svg = snowAngelSvg(a); if (!svg) continue;
-      const piv = P(a.x, a.y, GZ);
-      PROP_SINK.push({ svg, ax: piv[0], ay: piv[1], at: [a.x, a.y, GZ], k: 'ease' });
-    }
+    // snow angels dropped (r14 item 1) — did not read as angels
     if (CSEASON === 'autumn'){ for (const p of model.leafPiles) take(leafPilePart(p), 'leaf'); for (const p of model.pumpkins) take(pumpkinPart(p), 'pump'); }
     else if (CSEASON === 'spring'){ for (const fb of model.flowerBeds) take(flowerPart(fb), 'ease'); }
     WGROW = sw; PLAYING = sply;
