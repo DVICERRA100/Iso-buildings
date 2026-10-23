@@ -1,0 +1,5 @@
+Winter houses Play, headless SwiftShader, 1600x2400, round-9 seeds, probe window 8s.
+Median rAF interval. Taken on dafec99 before the round-18 motion change.
+
+winter-day   steadyMs 49.9   frameMs p90 316.6   frames 67   pageSteady 58.54   part 0.3
+winter-night steadyMs 50.0   frameMs p90 316.7   frames 52   pageSteady 51.70   part 0.3

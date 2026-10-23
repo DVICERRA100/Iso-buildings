@@ -676,15 +676,18 @@ function applyAtmo(season){
   SUNWARM = SUNWARM0 * WARM_WX;                        // overcast/fog/rain/snow kill the golden rake (per lot)
 }
 function wxSky(top, bot){
-  const p = wxOf(); if (!p.skyGrey && !p.skyLift) return [top, bot];
-  const dayK = clamp(1 - NIGHTAMT / 0.85, 0, 1);
+  let p = wxOf(); if (!p.skyGrey && !p.skyLift && !(WINTER && NIGHTAMT > 0.98)) return [top, bot];
+  const dayK = 1 - NIGHTAMT * 0.55;
+  // Full winter night uses the snow mix, so fog and overcast land on the same night
+  // sky as a snow night (houses r15 is rgb(67,73,86)). Daytime weather is unchanged.
+  if (WINTER && NIGHTAMT > 0.98) p = WX.snow;
   const adj = hex => { let c = mix(hex, p.grey, p.skyGrey * dayK);
     if (p.skyLift > 0) c = mix(c, '#eef1f4', p.skyLift * dayK);
     else if (p.skyLift < 0) c = mix(c, '#1b1f27', -p.skyLift * dayK);
     return c; };
   return [adj(top), adj(bot)];
 }
-function wxGround(hex){ if (SNOW_ON) return mix(hex, '#e9eef2', 0.80 * (1 - NIGHTAMT * 0.62)); const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
+function wxGround(hex){ if (SNOW_ON) return mix(hex, '#e9eef2', 0.80); const p = wxOf(); return p.ground ? mix(hex, p.ground, p.groundMix) : hex; }
 // season sets the base lawn before weather: winter grass is dormant (never bright green), autumn goldens.
 function seasonLawn(hex){
   if (PAGE_SEASON === 'winter') return mix(hex, '#8f9070', 0.5);
@@ -889,6 +892,40 @@ function applyCuts(pts, cuts){
   for (const c of cuts){ if (p.length < 3) return []; p = clipPolyHalf(p, c.axis, c.lim, c.keepGE); }
   return p.length >= 3 ? p : [];
 }
+// Split an axis-aligned eave so a light gutter does not run through a neighbour block.
+// A run that crosses a wall reads as a white diagonal on that wall.
+function eavePieces(a, b, blocks, self){
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  const varyX = Math.abs(dx) >= Math.abs(dy);
+  let segs = [[0, 1]];
+  for (const o of blocks || []){
+    if (o === self) continue;
+    const next = [];
+    for (const [t0, t1] of segs){
+      const p0 = [a[0] + dx * t0, a[1] + dy * t0], p1 = [a[0] + dx * t1, a[1] + dy * t1];
+      const fixed = varyX ? a[1] : a[0];
+      // A taller neighbour standing just behind the eave still gets crossed on screen, so the
+      // slack on that side is the overhang, not a tight footprint test.
+      const slack = (o.z1 || 0) > Math.max(a[2], b[2]) + M(0.25) ? M(1.7) : M(0.9);
+      const hit = varyX
+        ? fixed > o.y0 - M(0.25) && fixed < o.y1 + slack
+        : fixed > o.x0 - M(0.25) && fixed < o.x1 + slack;
+      const c0 = varyX ? o.x0 : o.y0, c1 = varyX ? o.x1 : o.y1;
+      const u0 = varyX ? p0[0] : p0[1], u1 = varyX ? p1[0] : p1[1];
+      const lo = Math.min(u0, u1), hi = Math.max(u0, u1);
+      if (!hit || hi < c0 || lo > c1){ next.push([t0, t1]); continue; }
+      const span = (u1 - u0) || 1e-9;
+      const cut = (u) => t0 + (t1 - t0) * ((u - u0) / span);
+      if (lo < c0){ const t = cut(c0); next.push(u0 < u1 ? [t0, t] : [t, t1]); }
+      if (hi > c1){ const t = cut(c1); next.push(u0 < u1 ? [t, t1] : [t0, t]); }
+    }
+    segs = next.filter(([t0, t1]) => Math.abs(t1 - t0) > 0.04);
+  }
+  return segs.map(([t0, t1]) => {
+    const s0 = Math.min(t0, t1), s1 = Math.max(t0, t1);
+    return [[a[0] + dx * s0, a[1] + dy * s0, a[2] + dz * s0], [a[0] + dx * s1, a[1] + dy * s1, a[2] + dz * s1]];
+  });
+}
 // Punch a tower footprint out of a roof polygon: the piece behind the shaft, plus the
 // two strips that run past it to the eave. The shaft itself is not covered by roof.
 function outsideBox(pts, box){
@@ -1015,7 +1052,7 @@ function civWindowSeason(w, b){
 // clipped away where it overlapped the building silhouette, leaving front slopes bare). Bakes into the static
 // bitmap per lighting quant like the rest of the roof.
 function emitSnow(svg, at){ return svg || ''; }
-function snowFace(c, ref, eaveZ, cuts){
+function snowFace(c, ref, eaveZ, cuts, self, blocks){
   if (!SNOW_ON || !c || c.length < 3) return '';
   let n = norm(cross(sub(c[1], c[0]), sub(c[2], c[0])));
   if (dot(n, sub(avg(c), ref)) < 0) n = n.map(v => -v);
@@ -1026,7 +1063,11 @@ function snowFace(c, ref, eaveZ, cuts){
   // test; its eave faces away and must not drape icicles over the roof in front.
   const [_ra, _rb] = rotXY(n[0], n[1]);
   if (_ra + _rb > 0.02){
-    for (const [eA, eB, len] of dripEdges(c, eaveZ, cuts)){
+    for (const [eA0, eB0] of dripEdges(c, eaveZ, cuts)){
+      const runs = (blocks && blocks.length) ? eavePieces(eA0, eB0, blocks, self) : [[eA0, eB0]];
+      for (const [eA, eB] of runs){
+      const len = Math.hypot(eB[0] - eA[0], eB[1] - eA[1], eB[2] - eA[2]);
+      if (len < M(0.45)) continue;
       const dir = [(eB[0] - eA[0]) / len, (eB[1] - eA[1]) / len, (eB[2] - eA[2]) / len];
       const jig = i => { const x = Math.sin((eA[0] + eB[1] + i * 1.7) * 12.9898) * 43758.5453; return x - Math.floor(x); };
       const mm = Math.max(3, Math.round(len / M(0.6))), top = [], bot = [];
@@ -1047,15 +1088,25 @@ function snowFace(c, ref, eaveZ, cuts){
           const p1 = [b0[0] - dir[0] * ww, b0[1] - dir[1] * ww, b0[2] + M(0.02)];
           const p2 = [b0[0] + dir[0] * ww, b0[1] + dir[1] * ww, b0[2] + M(0.02)];
           const tip = [b0[0], b0[1], b0[2] - L - M(0.06)];
-          s += fill(pd([p1, p2, tip]), '#e3eef6') + fill(pd([p2, tip, b0]), '#c6d8e6', 'opacity="0.5"') + ink(pd([p1, tip, p2], false), 0.4);
+          s += fill(pd([p1, p2, tip]), '#e3eef6') + ink(pd([p1, tip, p2], false), 0.4);
         }
       }
+    }
     }
   }
   return s;
 }
-// roof slope with snow cap (for every wing/feature roof, so snow covers more than the main roof)
-function roofP(pts, w, ref){ return poly3(pts, CUR.roof, w, ref) + snowFace(pts, ref) + roofLeaves(pts, ref); }
+// A feature roof (dock canopy, buttress, aisle) carries snow on the slope only. A lip here has no
+// eave elevation, so it draws a white chord from the canopy out across the wall toward the yard.
+function snowCap(pts, ref){
+  if (!SNOW_ON || !pts || pts.length < 3) return '';
+  let n = norm(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0])));
+  if (dot(n, sub(avg(pts), ref)) < 0) n = n.map(v => -v);
+  if (n[2] < 0.1 || !facing(n)) return '';
+  const cov = clamp((n[2] - 0.1) / 0.5, 0, 1);
+  return emitSnow(fill(pd(pts), tone(n, SNOWMAT), `opacity="${(0.55 + 0.45 * cov).toFixed(2)}"`), pts[0]);
+}
+function roofP(pts, w, ref){ return poly3(pts, CUR.roof, w, ref) + snowCap(pts, ref) + roofLeaves(pts, ref); }
 // snow blanket on a flat roof-cap top (cupola/tower/arcade/pediment caps)
 function snowTop(x0, y0, x1, y1, z){ return SNOW_ON ? emitSnow(fill(pd([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]), tone([0, 0, 1], SNOWMAT)), [(x0 + x1) / 2, (y0 + y1) / 2, z]) : ''; }
 function drawRoof(b, model){
@@ -1106,7 +1157,7 @@ function drawRoof(b, model){
     let o = '';
     for (const p0 of pieces){
       const c = applyCuts(p0, cuts);
-      if (c.length >= 3){ const base = poly3(c, mat, w, ref); if (base) o += base + valleyStrips(c, cuts) + snowFace(c, ref, b.z1, cuts) + roofLeaves(c, ref); }   // fallen snow / autumn leaves follow each visible slope
+      if (c.length >= 3){ const base = poly3(c, mat, w, ref); if (base) o += base + valleyStrips(c, cuts) + snowFace(c, ref, b.z1, cuts, b, model.blocks) + roofLeaves(c, ref); }   // fallen snow / autumn leaves follow each visible slope
     }
     return o;
   };
@@ -1807,18 +1858,18 @@ function downspouts(b, model){
   const m = cmat('#aeb2b2');
   let s = '';
   if (b.roof === 'flat'){
-    const top = b.z1 + M(0.55);
-    for (const yy of [b.y0 + M(0.3), b.y1 - M(0.3)]){
-      s += rod([b.x1, yy, b.z0 + M(0.08)], [b.x1, yy, top], M(0.07), m, tone, 0.7);
-      s += box(b.x1 - M(0.04), yy - M(0.18), GZ, b.x1 + M(0.42), yy + M(0.18), GZ + M(0.07), cmat('#b7b2a6'), tone, 0.4);
-    }
+    // Stop under the deck. A pipe that climbs the far corner into the parapet reads as a grey column through the roof.
+    const top = b.z1 - M(0.04), yy = b.y1 - M(0.3);
+    s += rod([b.x1, yy, b.z0 + M(0.08)], [b.x1, yy, top], M(0.07), m, tone, 0.7);
+    s += box(b.x1 - M(0.04), yy - M(0.18), GZ, b.x1 + M(0.42), yy + M(0.18), GZ + M(0.07), cmat('#b7b2a6'), tone, 0.4);
     return s;
   }
   // pitched roof: a gutter trough along the front eave, an elbow, a downspout and a splash block
   const over = M(model && model.typeKey === 'church' && b.main ? 0.75 : 0.45);
   const drop = M(b.roof === 'hip' ? 0.42 : (model && model.typeKey === 'church' && b.main ? 0.5 : 0.35));
   const ez = b.z1 - drop, ex = b.x1 + over;
-  s += rod([ex, b.y0 - over, ez - M(0.08)], [ex, b.y1 + over, ez - M(0.08)], M(0.06), cmat('#c8ccc8'), tone, 0.4, M(0.06), 6);
+  for (const [p, q] of eavePieces([ex, b.y0 - over, ez - M(0.08)], [ex, b.y1 + over, ez - M(0.08)], model.blocks, b))
+    s += rod(p, q, M(0.06), cmat('#c8ccc8'), tone, 0.4, M(0.06), 6);
   for (const yy of [b.y0 + M(0.3), b.y1 - M(0.3)]){
     s += rod([ex, yy, ez - M(0.06)], [b.x1 + M(0.04), yy, ez - M(0.16)], M(0.055), m, tone, 0.6);
     s += rod([b.x1 + M(0.04), yy, b.z0 + M(0.1)], [b.x1 + M(0.04), yy, ez - M(0.16)], M(0.065), m, tone, 0.7);
@@ -3469,13 +3520,20 @@ function mountOverlay(i){
   freezeGroups(g);
 }
 // Play repaints a card-sized layer on every attribute change. Six cards, one group each, stays
-// inside a vsync; the angle and the scale are still the live clock, so nothing steps with the hour.
+// inside a vsync in clear weather. Winter snow banks are large bitmaps, and six of them miss
+// the frame; two cards still carry the live clock, and the rest keep the pose they just had.
 let MOTION_GEN = 0, SLOT = null;
 const CARD_CURSOR = [];
+function motionSpan(){ return Math.min(SNOW_ON ? 2 : 6, cardN); }
+function motionLive(i){
+  const span = motionSpan(), start = (MOTION_GEN * span) % Math.max(1, cardN);
+  for (let k = 0; k < span; k++) if ((start + k) % cardN === i) return true;
+  return false;
+}
 function beginCardMotion(i){
   if (SLOT && SLOT.i === i && SLOT.gen === MOTION_GEN && SLOT.play === PLAYING) return;
   if (!PLAYING){ SLOT = { i, kind: 'all', gen: MOTION_GEN, play: false }; return; }
-  const span = Math.min(6, cardN), start = (MOTION_GEN * span) % Math.max(1, cardN);
+  const span = motionSpan(), start = (MOTION_GEN * span) % Math.max(1, cardN);
   let live = false;
   for (let k = 0; k < span; k++) if ((start + k) % cardN === i) live = true;
   if (!live){ SLOT = { i, kind: 'none', gen: MOTION_GEN, play: true }; return; }
@@ -3646,11 +3704,12 @@ function paintPrecip(i){
   const active = SNOWING || nightSnow || RAINING || LEAVESW || flur > 0;
   if (!active){
     if (!c.classList.contains('off')){
-      c.classList.add('off');
+      c.classList.add('off'); c.dataset.lit = '';
       if (c.width){ const ctx = c.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, c.width, c.height); }
     }
     return;
   }
+  if (PLAYING && flur <= 0 && !RAINING && !LEAVESW && c.dataset.lit === '1' && !motionLive(i)) return;
   c.classList.remove('off');
   const w = Math.max(2, Math.round(F.vbW)), h = Math.max(2, Math.round(F.vbH));
   if (c.width !== w || c.height !== h){ c.width = w; c.height = h; }
@@ -3668,6 +3727,7 @@ function paintPrecip(i){
       const y = (hs(k, 3) * (h + 12) + drift * sp) % (h + 12), r = (0.7 + 1.5 * hs(k, 4)) * sc;
       ctx.globalAlpha = 0.5 + 0.4 * hs(k, 5); ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
     }
+    c.dataset.lit = '1';
   } else if (RAINING){
     const n = scaleN(w * h / 3200), drift = CLOCK * h * 1.5, sx = WIND[0] * 7 * sc, len = h * 0.045;
     ctx.strokeStyle = '#bcc9d6'; ctx.lineCap = 'round'; ctx.globalAlpha = 0.22; ctx.lineWidth = 0.6 * sc; ctx.beginPath();

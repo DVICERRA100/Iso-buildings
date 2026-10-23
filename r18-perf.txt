@@ -1,0 +1,6 @@
+Winter houses Play, headless SwiftShader 1600x2400, round-9 seeds, median rAF.
+
+before (dafec99)  day 49.9 ms   night 50.0 ms
+after  (round 18) day 33.3 ms   night 16.7 ms
+
+The winter overlay (snow-bank bitmaps plus the flake canvas) was repainting six lots a frame and missing the vsync. While snow is on, Play updates two lots a frame and repaints flakes on those same lots. Clear weather still updates six. Still frames paint every lot. The sprinkler reach test steps 0.45 m, then the old 0.15 m grid on the last interval, so inHull is not called on every fine step. nightSnow only adds flakes when winter is not already snowing.

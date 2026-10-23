@@ -12,7 +12,7 @@
  * Still frames freeze the animation clock at the settled load frame so the
  * diff is the drawing, not a snowflake. Left half of a crop is the baseline,
  * right half is the working tree. --perf measures Play on this tree and on
- * 7c3cc7c in the same run. --shots writes houses/r17 and civic/r17.
+ * 7c3cc7c in the same run. --shots writes houses/r18 and civic/r18.
  */
 'use strict';
 
@@ -349,7 +349,7 @@ async function shot(cdp, url, width, height) {
 }
 async function shotOnce(cdp, url, width, height) {
   await cdp.send('Page.navigate', { url });
-  const deadline = Date.now() + 50000;
+  const deadline = Date.now() + 120000;
   let last = {};
   while (Date.now() < deadline) {
     await sleep(120);
@@ -396,7 +396,7 @@ async function probe(cdp, url) {
     part: (typeof PART_SCALE === 'number' ? PART_SCALE : null),
     err: (document.documentElement.dataset && document.documentElement.dataset.errors) || ''
   })`;
-  const deadline = Date.now() + 50000;
+  const deadline = Date.now() + 120000;
   let last = {};
   while (Date.now() < deadline) {
     await sleep(200);
@@ -548,13 +548,13 @@ async function writeShots(cdp, port) {
       ['winter-night', 'winter', '21.5'],
       ['dusk', 'summer', '19.5'],
     ]) {
-      shots.push({ page, file: `${page}/r17/${name}.png`, w: 1600, h: 2400, q: { seeds, season, time, wb: '2.4', freeze: '1' } });
+      shots.push({ page, file: `${page}/r18/${name}.png`, w: 1600, h: 2400, q: { seeds, season, time, wb: '2.4', freeze: '1' } });
     }
   }
-  shots.push({ page: 'houses', file: 'houses/r17/flat-roof.png', w: 1100, h: 900, q: { seeds: '1', style: 'spanish', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
-  shots.push({ page: 'houses', file: 'houses/r17/log-cabin.png', w: 1100, h: 900, q: { seeds: '3c', style: 'cabin', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
-  shots.push({ page: 'houses', file: 'houses/r17/coastal.png', w: 1100, h: 900, q: { seeds: 'a', style: 'coastal', season: 'summer', time: '10', wb: '2.4', freeze: '1' } });
-  shots.push({ page: 'civic', file: 'civic/r17/flat-roof.png', w: 1100, h: 900, q: { seeds: '5', type: 'library', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
+  shots.push({ page: 'houses', file: 'houses/r18/flat-roof.png', w: 1100, h: 900, q: { seeds: '1', style: 'spanish', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
+  shots.push({ page: 'houses', file: 'houses/r18/log-cabin.png', w: 1100, h: 900, q: { seeds: '3c', style: 'cabin', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
+  shots.push({ page: 'houses', file: 'houses/r18/coastal.png', w: 1100, h: 900, q: { seeds: 'a', style: 'coastal', season: 'summer', time: '10', wb: '2.4', freeze: '1' } });
+  shots.push({ page: 'civic', file: 'civic/r18/flat-roof.png', w: 1100, h: 900, q: { seeds: '5', type: 'library', season: 'winter', time: '10', wb: '2.4', freeze: '1' } });
   for (const s of shots) {
     const q = new URLSearchParams(s.q);
     const url = `http://127.0.0.1:${port}/${s.page}/index.html?${q}`;

@@ -1,0 +1,7 @@
+Winter houses Play, same probe as perf-before.txt, after the round-18 motion window.
+
+winter-day   steadyMs 33.3   frameMs p90 300.0   frames 80   pageSteady 43.81   part 0.3
+winter-night steadyMs 16.7   frameMs p90 333.3   frames 72   pageSteady 33.53   part 0.3
+
+Day moved 49.9 -> 33.3 (one vsync on this machine, same band as summer).
+Night moved 50.0 -> 16.7.
