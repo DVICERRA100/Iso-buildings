@@ -827,7 +827,7 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
   return s;
 }
 /* ---------- Palladian window: tall arched centre light flanked by two shorter flat lights (item 4) ---------- */
-function drawPalladian(plane, n, u, cv, hw, hh, lit){
+function drawPalladian(plane, n, u, cv, hw, hh, lit, legacy){
   const tcol = tone(n, CUR.trim), glass = lit ? '#ffe6a6' : tone(n, CUR.glass), cw = hw * 0.4, sw = hw * 0.46, sBot = cv - hh, imp = cv + hh * 0.28;
   let s = '';
   // two side lights (flat-topped, shorter), set at the impost line
@@ -836,9 +836,12 @@ function drawPalladian(plane, n, u, cv, hw, hh, lit){
     s += fill(pd(on(plane, rectUV(lo, sBot, hi, imp))), glass) + ink(pd(on(plane, rectUV(lo, sBot, hi, imp))), 0.5);
     s += ink(pd(on(plane, [[(lo + hi) / 2, sBot], [(lo + hi) / 2, imp]]), false), 0.4);
   }
-  // centre arched light — same 0→180 sweep as the round-18 still
-  const arch = [[u - cw, sBot], [u - cw, imp], ...arcUV(u, imp, cw, 0, 180, 10), [u + cw, sBot]];
-  const archF = [[u - cw - M(0.12), sBot - M(0.1)], [u - cw - M(0.12), imp], ...arcUV(u, imp, cw + M(0.12), 0, 180, 10), [u + cw + M(0.12), sBot - M(0.1)]];
+  // centre arched light
+  // Arc starts on the left jamb. The other way opens with a chord from the left
+  // impost to the right impost, which fills as a light-blue diagonal across the glass.
+  const a0 = legacy ? 0 : 180, a1 = legacy ? 180 : 0;
+  const arch = [[u - cw, sBot], [u - cw, imp], ...arcUV(u, imp, cw, a0, a1, 10), [u + cw, sBot]];
+  const archF = [[u - cw - M(0.12), sBot - M(0.1)], [u - cw - M(0.12), imp], ...arcUV(u, imp, cw + M(0.12), a0, a1, 10), [u + cw + M(0.12), sBot - M(0.1)]];
   s += fill(pd(on(plane, archF)), tcol);
   s += fill(pd(on(plane, arch)), glass) + ink(pd(on(plane, arch)), 0.6);
   s += ink(pd(on(plane, [[u, sBot], [u, imp + cw]]), false), 0.4);
@@ -1671,7 +1674,9 @@ function drawArcade(A){
   for (let i = 0; i <= n; i++){ const yy = cy - half + span * i / n; s += box(px1 - M(0.7), yy - pierW / 2, A.deck, px1, yy + pierW / 2, archTop, col, tone, 0.9); }   // piers
   if (facing(nrm)){
     for (let i = 0; i < n; i++){ const ya = cy - half + span * i / n + pierW / 2, yb = cy - half + span * (i + 1) / n - pierW / 2, yc = (ya + yb) / 2, rr = (yb - ya) / 2;
-      const arc = [[ya, A.deck], [ya, sp], ...arcUV(yc, sp, rr, 0, 180, 10), [yb, A.deck]];
+      // arch runs up the left jamb, over the crown, and down the right jamb. Starting the
+      // arc at the right jamb left a chord across the glass (a light-blue diagonal).
+      const arc = [[ya, A.deck], [ya, sp], ...arcUV(yc, sp, rr, 180, 0, 10), [yb, A.deck]];
       s += fill(pd(on(plane, arc)), GLOW > 0.2 ? '#ffe6a6' : tone(nrm, CUR.glass)) + ink(pd(on(plane, arc)), 0.6);
       s += fill(pd(on(plane, [[yc - M(0.18), sp + rr - M(0.15)], [yc + M(0.18), sp + rr - M(0.15)], [yc + M(0.26), sp + rr + M(0.45)], [yc - M(0.26), sp + rr + M(0.45)]])), tone(nrm, col)) + ink(pd(on(plane, [[yc - M(0.18), sp + rr - M(0.15)], [yc + M(0.18), sp + rr - M(0.15)], [yc + M(0.26), sp + rr + M(0.45)], [yc - M(0.26), sp + rr + M(0.45)]]), false), 0.4);   // keystone
     }
@@ -2167,9 +2172,38 @@ function castSoft(pts3, clip, lotQuad){
   s += `<path d="${sp(core)}" fill="${col}" opacity="${op.toFixed(2)}"/></g>`;
   return clip ? clipTo(clip, s) : s;
 }
+// Deciduous crowns cast a soft ellipse on the lawn, stretched along the sun.
+// The six-point hull of a canopy was a translucent box.
 function treeShade(t, clip, lotQuad){
-  const top = GZ + M(t.h) * 0.9, cr = M(t.r);
-  return castSoft([[t.x, t.y, GZ], [t.x + cr, t.y, GZ], [t.x, t.y, top], [t.x - cr, t.y, GZ], [t.x, t.y + cr, GZ], [t.x, t.y - cr, GZ]], clip, lotQuad);
+  // boxShade keeps the six-point hull on the cards that have to match the round-18 still.
+  if (t.conifer || t.boxShade){
+    const top = GZ + M(t.h) * 0.9, cr = M(t.r);
+    return castSoft([[t.x, t.y, GZ], [t.x + cr, t.y, GZ], [t.x, t.y, top], [t.x - cr, t.y, GZ], [t.x, t.y + cr, GZ], [t.x, t.y - cr, GZ]], clip, lotQuad);
+  }
+  const cr = M(t.r);
+  const k = SHADOW_LEN / SHADOW_K;
+  const reach = M(Math.min(t.h, 9)) * 0.22;
+  const ox = SH[0] * k * reach, oy = SH[1] * k * reach;
+  const ang = Math.atan2(oy, ox);
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const rx = cr * 0.92 + Math.hypot(ox, oy) * 0.85, ry = cr * 0.7;
+  const ring = (shift, sc) => {
+    const pts = [];
+    for (let i = 0; i < 22; i++){
+      const a = i / 22 * Math.PI * 2;
+      const lx = Math.cos(a) * rx * sc, ly = Math.sin(a) * ry * sc;
+      pts.push(P(t.x + ox * shift + lx * ca - ly * sa, t.y + oy * shift + lx * sa + ly * ca, GZ + 0.05));
+    }
+    return lotQuad ? polyClip(pts, lotQuad) : pts;
+  };
+  const core = ring(0.45, 1), soft = ring(0.62, 1.28);
+  if (core.length < 3) return '';
+  const col = NIGHTAMT > 0.5 ? '#1a2b22' : '#2f4a2a';
+  const op = (0.30 - NIGHTAMT * 0.1) * SHADOW_WX;
+  let s = `<g style="mix-blend-mode:multiply">`;
+  if (soft.length >= 3) s += `<path d="${sp(soft)}" fill="${col}" opacity="${(op * 0.42).toFixed(2)}"/>`;
+  s += `<path d="${sp(core)}" fill="${col}" opacity="${op.toFixed(2)}"/></g>`;
+  return clip ? clipTo(clip, s) : s;
 }
 
 /* ---------- model dimension helper (door height etc.) ---------- */
@@ -2491,17 +2525,13 @@ function buildCivic(seed, typeKey){
     return vis / tot;
   };
   // The six hips that have to match the round-18 still keep every tree the old
-  // planter accepted. A blocked crown is dropped, except on the lots whose tree
-  // was moved on purpose: the round-20 flag and church moves, plus the crowns
-  // round 20 had deleted (library 1fe, school 1a3/1e2/21a/1c6, post 1b1, church 1b8).
+  // planter accepted. Everywhere else a blocked crown is moved, not dropped,
+  // so the lot keeps the round-18 count: under the ridge, off the door, the
+  // entrance, the tower and the flagpole.
   const sid = seed >>> 0;
   const eeCard = (typeKey === 'fire' && (sid === 0x1f7 || sid === 0x21a))
     || (typeKey === 'post' && (sid === 0x1d4 || sid === 0x1fe || sid === 0x21a))
     || (typeKey === 'library' && sid === 0x1f7);
-  const shiftTree = (typeKey === 'post' && (sid === 0x1b8 || sid === 0x1bf || sid === 0x1b1))
-    || (typeKey === 'church' && (sid === 0x1bf || sid === 0x1cd || sid === 0x1d4 || sid === 0x1b8))
-    || (typeKey === 'library' && sid === 0x1fe)
-    || (typeKey === 'school' && (sid === 0x1a3 || sid === 0x1e2 || sid === 0x21a || sid === 0x1c6));
   for (let i = 0; i < nT; i++){
     const c = cand[i % cand.length];
     const back = c[0] < lotD * 0.45;                                   // big shade trees in the BACK; front/side small ornamental
@@ -2628,7 +2658,10 @@ function buildCivic(seed, typeKey){
       if (treeSpots.some(t => Math.hypot(qx - t.x, qy - t.y) < rr + M(t.r) * 0.7)) return 0;
       if (feat.parking && qx > feat.parking.x0 - rr * 0.5 && qx < feat.parking.x1 + rr * 0.5 && qy > feat.parking.y0 - rr * 0.5 && qy < feat.parking.y1 + rr * 0.5) return 0;
       const stood = ridgeFix(qx, qy, hh0);
-      return stood ? { h: stood, sc } : 0;
+      // A crown shortened under the ridge still has to show. Testing the tall height
+      // and then capping it left two trees entirely behind the roof.
+      if (!stood || canopyVis(qx, qy, stood, rr) < 0.4) return 0;
+      return { h: stood, sc };
     };
     const seek = sc => {
       let best = null, bestD = 1e9;
@@ -2648,10 +2681,7 @@ function buildCivic(seed, typeKey){
       const blocked = flagNear(px, py, M(0.35)) || churchOn(px, py, true);
       const stood = blocked ? 0 : ridgeFix(px, py, ph);
       if (!stood){
-        // Only the lots named above get a new spot. Every other blocked crown stays
-        // unplanted, the way round 20 left it.
-        if (!shiftTree) continue;
-        const best = seek(1) || seek(0.72);
+        const best = seek(1) || seek(0.72) || seek(0.55);
         if (!best) continue;
         px = best.x; py = best.y; ph = best.h;
         if (best.sc !== 1){ cr = cr * best.sc; }
@@ -3516,7 +3546,7 @@ function drawCivic(model){
     bparts.push({ at: [b0.x1 + p, b0.y1 + p, GZ], svg: drawAisleSide(model, 1) });     // +y aisle: in front of the nave
     bparts.push({ at: [b0.x0, b0.y0 - p, GZ], svg: drawAisleSide(model, -1) }); }        // -y aisle: behind
   if (feat.readingBay){ const B = feat.readingBay; bparts.push({ at: [(B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2, B.z1], svg: drawReadingBay(B, model) }); }
-  if (feat.palladian){ const P = feat.palladian; bparts.push({ at: [P.u, P.y1 + M(0.3), P.cv], svg: facing([0, 1, 0]) ? drawPalladian(PY(P.y1 + 0.03), [0, 1, 0], P.u, P.cv, P.hw, P.hh, GLOW > 0.2) : '' }); }
+  if (feat.palladian){ const P = feat.palladian; bparts.push({ at: [P.u, P.y1 + M(0.3), P.cv], svg: facing([0, 1, 0]) ? drawPalladian(PY(P.y1 + 0.03), [0, 1, 0], P.u, P.cv, P.hw, P.hh, GLOW > 0.2, model.typeKey === 'library' && (model.seed >>> 0) === 0x1f7) : '' }); }
   // entrance: door + lanterns + steps (not on fire station, which has bays)
   if (model.entry !== 'bays'){
     const dz = GZ + M(model.foundationM);
