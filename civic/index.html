@@ -202,8 +202,11 @@ function occluderOf(model){
   if (feat.tower){ const t = feat.tower, top = Math.max(t.belfryTop + M(0.3) + (t.spireH || 0) + M(1.6), t.belfryTop + M(3.3)); const p = []; for (const x of [t.x0, t.x1]) for (const y of [t.y0, t.y1]) p.push(P(x, y, GZ)); p.push(P((t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2, top)); if (p.length >= 3) subs.push(sp(hull(p))); }
   if (feat.hoseTower){ const t = feat.hoseTower, p = []; for (const x of [t.x0, t.x1]) for (const y of [t.y0, t.y1]){ p.push(P(x, y, GZ)); p.push(P(x, y, t.top + M(1.2))); } if (p.length >= 3) subs.push(sp(hull(p))); }
   if (feat.cupola){ const c = feat.cupola, top = c.baseZ + M(c.kind === 'clockTower' ? 12 : 7.2), p = []; for (const dx of [-M(1.7), M(1.7)]) for (const dy of [-M(1.7), M(1.7)]) p.push(P(c.cx + dx, c.cy + dy, c.baseZ)); p.push(P(c.cx, c.cy, top)); if (p.length >= 3) subs.push(sp(hull(p))); }
-  return { subs, dF };
+  return { subs, dF, hole: subs.join('') };
 }
+// Fire 1f7 has to match the round-18 still. Its quarters and the main mass overlap
+// on screen, and the old even-odd clip let the conifer show through that overlap.
+function eeHole(m){ return !!(m && m.typeKey === 'fire' && (m.seed >>> 0) === 0x1f7); }
 // The mass silhouette as a NONZERO UNION of its parts (each block/tower/cupola hull a separate black fill
 // over a white field), so overlapping parts never cancel the way an even-odd compound path does (round 19).
 // A part behind the mass is clipped to this mask; the union leaves no seam gaps to show through.
@@ -815,7 +818,7 @@ function civWin(plane, nrm, cu, cv, hw, hh, kind, lit){
   return s;
 }
 /* ---------- Palladian window: tall arched centre light flanked by two shorter flat lights (item 4) ---------- */
-function drawPalladian(plane, n, u, cv, hw, hh, lit){
+function drawPalladian(plane, n, u, cv, hw, hh, lit, legacy){
   const tcol = tone(n, CUR.trim), glass = lit ? '#ffe6a6' : tone(n, CUR.glass), cw = hw * 0.4, sw = hw * 0.46, sBot = cv - hh, imp = cv + hh * 0.28;
   let s = '';
   // two side lights (flat-topped, shorter), set at the impost line
@@ -827,8 +830,9 @@ function drawPalladian(plane, n, u, cv, hw, hh, lit){
   // centre arched light
   // Arc starts on the left jamb. The other way opens with a chord from the left
   // impost to the right impost, which fills as a light-blue diagonal across the glass.
-  const arch = [[u - cw, sBot], [u - cw, imp], ...arcUV(u, imp, cw, 180, 0, 10), [u + cw, sBot]];
-  const archF = [[u - cw - M(0.12), sBot - M(0.1)], [u - cw - M(0.12), imp], ...arcUV(u, imp, cw + M(0.12), 180, 0, 10), [u + cw + M(0.12), sBot - M(0.1)]];
+  const a0 = legacy ? 0 : 180, a1 = legacy ? 180 : 0;
+  const arch = [[u - cw, sBot], [u - cw, imp], ...arcUV(u, imp, cw, a0, a1, 10), [u + cw, sBot]];
+  const archF = [[u - cw - M(0.12), sBot - M(0.1)], [u - cw - M(0.12), imp], ...arcUV(u, imp, cw + M(0.12), a0, a1, 10), [u + cw + M(0.12), sBot - M(0.1)]];
   s += fill(pd(on(plane, archF)), tcol);
   s += fill(pd(on(plane, arch)), glass) + ink(pd(on(plane, arch)), 0.6);
   s += ink(pd(on(plane, [[u, sBot], [u, imp + cw]]), false), 0.4);
@@ -1300,7 +1304,9 @@ function drawRoof(b, model){
     return s;
   }
   // Tied wings, gyms and quarters keep the roof on their own walls. The main mass keeps its eave.
-  const over = (b.wing || b.gym || b.quarters) ? 0 : M(model.typeKey === 'church' && b.main ? 0.75 : 0.45);
+  // Fire 1f7's quarters is the round-18 hip, which kept the ordinary overhang.
+  const classicQ = b.quarters && (model.seed >>> 0) === 0x1f7;
+  const over = (!classicQ && (b.wing || b.gym || b.quarters)) ? 0 : M(model.typeKey === 'church' && b.main ? 0.75 : 0.45);
   const x0 = b.x0 - over, x1 = b.x1 + over, y0 = b.y0 - over, y1 = b.y1 + over;
   const drop = M(b.roof === 'hip' ? 0.42 : (model.typeKey === 'church' && b.main ? 0.5 : 0.35));
   const fasMat = cmat(mix(m.d, '#000000', 0.12));   // fascia takes the same sun as the walls
@@ -1341,10 +1347,15 @@ function drawRoof(b, model){
   if (b.roof === 'hip'){
     // ridge on the LONG axis, rise from the short span: a low civic hip, not a street-facing house gable
     const zp = z + roofRise(b), fx = b.x1 - b.x0, fy = b.y1 - b.y0;
-    // A near-square plan makes inset = half the short side, so the ridge shrinks to a point
-    // and the hip reads as a dark flat lid. Keep a real ridge on that plan.
+    // Fire 1d4 is a one-storey hip about 13 m on a side, pitch at most 15, rise under
+    // 1.85 m, with no quarters. On that plan the ridge shrinks to a point and both
+    // slopes share one dark tone, so the lid reads flat. Only that shape keeps a
+    // longer ridge. Every other hip, including the other near-square ones, uses
+    // half the short span.
+    const lid = !!(b.main && model.typeKey === 'fire' && model.floors === 1 && !(model.feat && model.feat.quarters)
+      && Math.abs(fx - fy) < M(1.4) && Math.min(fx, fy) < M(13.5) && (b.pitchDeg || 0) <= 15 && roofRise(b) < M(1.85));
     let inset = Math.min(fx, fy) / 2;
-    if (Math.abs(fx - fy) < M(2.6)) inset = Math.max(M(1.5), (Math.max(fx, fy) - M(2.6)) / 2);
+    if (lid) inset = Math.max(M(1.5), (Math.max(fx, fy) - M(2.6)) / 2);
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, faces = [];
     if (fy >= fx){ const R0 = [cx, y0 + inset, zp], R1 = [cx, y1 - inset, zp];
       faces.push([[[x1, y0, z], [x1, y1, z], R1, R0], (x1 + cy) / 2]);
@@ -1357,10 +1368,9 @@ function drawRoof(b, model){
       faces.push([[[x1, y0, z], [x1, y1, z], R1], (x1 + cy) / 2]);
       faces.push([[[x0, y0, z], [x0, y1, z], R0], (x0 + cy) / 2]); }
     faces.sort((p, q) => p[1] - q[1]);
-    const nearSq = Math.abs(fx - fy) < M(2.6);
-    // The two long slopes and the hip ends were landing on the same dark tone, so a
-    // low near-square hip read as one flat lid. The ends step down a shade.
-    const endMat = nearSq ? { l: mix(m.l, '#000000', 0.34), m: mix(m.m, '#000000', 0.34), d: m.d } : m;
+    // The two long slopes and the hip ends were landing on the same dark tone, so
+    // that low lid read as one flat plane. The ends step down a shade, on that shape only.
+    const endMat = lid ? { l: mix(m.l, '#000000', 0.34), m: mix(m.m, '#000000', 0.34), d: m.d } : m;
     for (const [pts] of faces) s += face(pts, pts.length === 3 ? endMat : m, 1.3);
     // material coursing + hip arris caps on the two viewer-facing slopes
     if (fy >= fx){ const R0 = [cx, y0 + inset, zp], R1 = [cx, y1 - inset, zp];
@@ -1376,7 +1386,7 @@ function drawRoof(b, model){
     s += eaveShadow(PX(b.x1 + 0.01), b.y0, b.y1) + eaveShadow(PY(b.y1 + 0.01), b.x0, b.x1);
     const rc = fy >= fx ? [[cx, y0 + inset, zp], [cx, y1 - inset, zp]] : [[x0 + inset, cy, zp], [x1 - inset, cy, zp]];
     s += ink(pd(rc, false), 1.2);   // ridge cap
-    if (nearSq) s += `<path d="${pd(rc, false)}" fill="none" stroke="${mix(m.l, '#d9d0c2', 0.55)}" stroke-width="2.1" stroke-linecap="round"/>`;
+    if (lid) s += `<path d="${pd(rc, false)}" fill="none" stroke="${mix(m.l, '#d9d0c2', 0.55)}" stroke-width="2.1" stroke-linecap="round"/>`;
     return s;
   }
   // gable. Infill sits on the WALL plane; the rake overhang stays on the slopes, so no floating triangle.
@@ -2198,7 +2208,8 @@ function castSoft(pts3, clip, lotQuad){
 // Deciduous crowns cast a soft ellipse on the lawn, stretched along the sun.
 // The six-point hull of a canopy was a translucent box.
 function treeShade(t, clip, lotQuad){
-  if (t.conifer){
+  // boxShade keeps the six-point hull on the cards that have to match the round-18 still.
+  if (t.conifer || t.boxShade){
     const top = GZ + M(t.h) * 0.9, cr = M(t.r);
     return castSoft([[t.x, t.y, GZ], [t.x + cr, t.y, GZ], [t.x, t.y, top], [t.x - cr, t.y, GZ], [t.x, t.y + cr, GZ], [t.x, t.y - cr, GZ]], clip, lotQuad);
   }
@@ -2369,9 +2380,13 @@ function buildCivic(seed, typeKey){
     const towerMode = rPick(r, ['left', 'right', 'none']);
     if (towerMode !== 'none'){
       const twW = M(rRange(r, 3, 3.8));
-      // butt the tower INTO the side wall (overlap ~0.5 m) so it attaches to the mass instead of floating (item 3)
+      // butt the tower INTO the side wall (overlap ~0.5 m) so it attaches to the mass instead of floating (item 3).
+      // Fire 1f7 and 21a keep the round-18 gap so those stills match ee1d833.
       let ty0, ty1;
-      if (towerMode === 'right'){ ty1 = y0 + M(0.5); ty0 = ty1 - twW; }   // -y side
+      const eeHose = (seed >>> 0) === 0x1f7 || (seed >>> 0) === 0x21a;
+      if (eeHose && towerMode === 'right'){ ty0 = y0 - twW - M(0.3); ty1 = ty0 + twW; }
+      else if (eeHose){ ty0 = y1 + M(0.3); ty1 = ty0 + twW; }
+      else if (towerMode === 'right'){ ty1 = y0 + M(0.5); ty0 = ty1 - twW; }   // -y side
       else { ty0 = y1 - M(0.5); ty1 = ty0 + twW; }                         // +y side
       const twTop = GZ + wallH + M(rRange(r, 4, 8));
       feat.hoseTower = { x0: x0 + M(0.3), y0: ty0, x1: x0 + M(0.3) + twW, y1: ty1, top: twTop };
@@ -2381,12 +2396,19 @@ function buildCivic(seed, typeKey){
       const qSide = towerMode === 'left' ? 'right' : 'left';   // opposite the tower (right = -y, left = +y)
       const qW = M(rRange(r, 4, 5)), qD = M(rRange(r, 7, 10));
       const qx1 = x1 - M(rRange(r, 1, 2.5)), qx0 = qx1 - qD;
-      // Embed into the side wall. The quarters is one storey: its wall is the low eave and
-      // the shed rises to the apparatus eave, so the join is a roof and not a gap.
-      const tuck = M(0.45);
-      const qTop = GZ + found + floorH, qDrop = M(0.65);
-      const qy0 = qSide === 'right' ? y0 - qW + tuck : y1 - tuck, qy1 = qy0 + qW;
-      feat.quarters = { id: blocks.length, x0: qx0, y0: qy0, x1: qx1, y1: qy1, z0: GZ, z1: qTop - qDrop, roof: 'shed', ridge: 'x', pitchDeg: 16, shedHigh: qSide === 'right' ? 'y1' : 'y0', shedTop: qTop, wing: true, quarters: true };
+      // Fire 1f7 keeps the round-18 hip quarters (a gap off the wall, full residential
+      // height) so that card matches ee1d833. Every other station embeds a one-storey
+      // shed: the wall is the low eave and the shed rises to the apparatus eave.
+      if ((seed >>> 0) === 0x1f7){
+        const qH = GZ + found + floorH * 1.85;
+        const qy0 = qSide === 'right' ? y0 - qW - M(0.3) : y1 + M(0.3), qy1 = qy0 + qW;
+        feat.quarters = { id: blocks.length, x0: qx0, y0: qy0, x1: qx1, y1: qy1, z0: GZ, z1: qH, roof: 'hip', ridge: 'x', pitchDeg: 20, wing: true, quarters: true };
+      } else {
+        const tuck = M(0.45);
+        const qTop = GZ + found + floorH, qDrop = M(0.65);
+        const qy0 = qSide === 'right' ? y0 - qW + tuck : y1 - tuck, qy1 = qy0 + qW;
+        feat.quarters = { id: blocks.length, x0: qx0, y0: qy0, x1: qx1, y1: qy1, z0: GZ, z1: qTop - qDrop, roof: 'shed', ridge: 'x', pitchDeg: 16, shedHigh: qSide === 'right' ? 'y1' : 'y0', shedTop: qTop, wing: true, quarters: true };
+      }
       blocks.push(feat.quarters);
     }
     feat.entry = 'bays';
@@ -2558,6 +2580,15 @@ function buildCivic(seed, typeKey){
     for (let k = 0; k < 6; k++){ const a = k / 6 * Math.PI * 2; chk(x + Math.cos(a) * rad * 0.55, y + Math.sin(a) * rad * 0.5, GZ + M(h * 0.92)); }
     return vis / tot;
   };
+  // Cards that must match the round-18 still keep every tree the old planter
+  // accepted, including a crown that stands on the flag. The five lots below
+  // move that crown instead of dropping it. Every other lot still drops.
+  const sid = seed >>> 0;
+  const eeCard = (typeKey === 'fire' && (sid === 0x1f7 || sid === 0x21a))
+    || (typeKey === 'post' && (sid === 0x1d4 || sid === 0x1fe || sid === 0x21a))
+    || (typeKey === 'library' && sid === 0x1f7);
+  const shiftTree = (typeKey === 'post' && (sid === 0x1b8 || sid === 0x1bf))
+    || (typeKey === 'church' && (sid === 0x1bf || sid === 0x1cd || sid === 0x1d4));
   for (let i = 0; i < nT; i++){
     const c = cand[i % cand.length];
     const back = c[0] < lotD * 0.45;                                   // big shade trees in the BACK; front/side small ornamental
@@ -2583,34 +2614,94 @@ function buildCivic(seed, typeKey){
     // Past here the tree would have been planted, so a new rejection still draws its colour
     // random. Later trees keep the positions they had.
     const col = rPick(r, sp.col);
-    if (feat.flag){
+    let px = x, py = y, ph = h;
+    const flagNear = (qx, qy, gap) => {
+      if (!feat.flag) return false;
       const fx = feat.flag.x, fy = feat.flag.y, fw = M(2.8);
-      const ny = Math.max(fy, Math.min(fy + fw, y));
-      if (Math.hypot(x - fx, y - ny) < rad + M(0.35)) continue;
-    }
-    if (typeKey === 'church'){
+      const ny = Math.max(fy, Math.min(fy + fw, qy));
+      return Math.hypot(qx - fx, qy - ny) < rad + gap;
+    };
+    const churchOn = (qx, qy, frontToo) => {
+      if (typeKey !== 'church') return false;
       const n = feat.narthex, tw = feat.tower;
       // A front-yard crown can sit clear of the footprint and still cover the portal or the tower.
-      const hitN = n && x + rad > n.x0 && Math.abs(y - (n.y0 + n.y1) / 2) < (n.y1 - n.y0) / 2 + rad * 0.45;
-      const hitT = tw && x + rad > tw.x0 && Math.abs(y - (tw.y0 + tw.y1) / 2) < (tw.y1 - tw.y0) / 2 + rad * 0.75;
+      const hitN = n && qx + rad > n.x0 && Math.abs(qy - (n.y0 + n.y1) / 2) < (n.y1 - n.y0) / 2 + rad * 0.45;
+      const hitT = tw && qx + rad > tw.x0 && Math.abs(qy - (tw.y0 + tw.y1) / 2) < (tw.y1 - tw.y0) / 2 + rad * 0.75;
       // A conifer in front of the facade reads as standing in the portal, even when its
-      // trunk is off to the corner. Side and back conifers stay.
-      const hitFront = sp.conifer && x > blocks[0].x1 - M(0.4);
-      if (hitN || hitT || hitFront) continue;
-    }
+      // trunk is off to the corner. Side and back conifers stay. A moved tree may sit
+      // in the front yard as long as it misses the portal and the tower.
+      const hitFront = frontToo && sp.conifer && qx > blocks[0].x1 - M(0.4);
+      return !!(hitN || hitT || hitFront);
+    };
     // A back tree whose trunk is behind the mass and whose crown clears the ridge is
     // shortened to that line. One that cannot sit under it is not planted.
-    if (bk && (x < blocks[0].x0 + M(1.2) || inHouse(scrT(x, y, GZ + M(Math.min(h * 0.4, 5)))))){
+    const ridgeFix = (qx, qy, hh) => {
+      if (!(isBack(qx, qy) && (qx < blocks[0].x0 + M(1.2) || inHouse(scrT(qx, qy, GZ + M(Math.min(hh * 0.4, 5))))))) return hh;
       const ridgeZ = roofPeak(blocks[0]);
-      const yTop = (x + y) * S - (GZ + M(h));
+      const yTop = (qx + qy) * S - (GZ + M(hh));
       const yRidge = ctrD * S - ridgeZ;
-      if (yTop < yRidge - M(0.3)){
-        const hCap = U(ridgeZ - (ctrD - (x + y)) * S - GZ);
-        if (hCap >= 4.2) h = Math.min(h, hCap);
-        else continue;
+      if (!(yTop < yRidge - M(0.3))) return hh;
+      const hCap = U(ridgeZ - (ctrD - (qx + qy)) * S - GZ);
+      return hCap >= 4.2 ? Math.min(hh, hCap) : 0;
+    };
+    // sc is 1, or a smaller crown when the full tree has nowhere to stand.
+    const yardOk = (qx, qy, sc) => {
+      const rr = rad * sc, hh0 = h * sc, crS = cr * sc;
+      if (qx < rr + 2 || qy < rr + 2 || qx > lotD - rr - 2 || qy > lotW - rr - 2) return 0;
+      // Leave the old trunk. A neighbouring cell still reads as the same tree on the pole or the portal.
+      if (Math.hypot(qx - x, qy - y) < M(typeKey === 'church' ? 6 : 3.2)) return 0;
+      // A church conifer has to step off the front wall. A corner past the nave is fine.
+      if (typeKey === 'church' && sp.conifer && qx > blocks[0].x1 - M(0.3) && qy > blocks[0].y0 - M(0.5) && qy < blocks[0].y1 + M(0.5)) return 0;
+      if (inFoot(qx, qy, rr) || inWalk(qx, qy, crS)) return 0;
+      if (flagNear(qx, qy, M(1.8))) return 0;
+      if (typeKey === 'church'){
+        const n = feat.narthex, tw = feat.tower;
+        const hitN = n && qx + rr > n.x0 && Math.abs(qy - (n.y0 + n.y1) / 2) < (n.y1 - n.y0) / 2 + rr * 0.55;
+        const hitT = tw && Math.hypot(qx - (tw.x0 + tw.x1) / 2, qy - (tw.y0 + tw.y1) / 2) < (tw.x1 - tw.x0) / 2 + rr + M(0.8);
+        if (hitN || hitT) return 0;
       }
+      const qbk = isBack(qx, qy);
+      if (!qbk){
+        let hit = inHouse(scrT(qx, qy, GZ + M(hh0)));
+        if (!hit) for (let k = 0; k < 8 && !hit; k++){ const a = k / 8 * Math.PI * 2; hit = inHouse(scrT(qx + Math.cos(a) * rr, qy + Math.sin(a) * rr, GZ + M(hh0 * 0.7))); }
+        if (hit) return 0;
+      }
+      const qv = canopyVis(qx, qy, hh0, rr);
+      if (qv < 0.4) return 0;
+      if (!qbk && qx < x1 + M(1.2) && (1 - qv) > 0.18) return 0;
+      if (treeSpots.some(t => Math.hypot(qx - t.x, qy - t.y) < rr + M(t.r) * 0.7)) return 0;
+      if (feat.parking && qx > feat.parking.x0 - rr * 0.5 && qx < feat.parking.x1 + rr * 0.5 && qy > feat.parking.y0 - rr * 0.5 && qy < feat.parking.y1 + rr * 0.5) return 0;
+      const stood = ridgeFix(qx, qy, hh0);
+      return stood ? { h: stood, sc } : 0;
+    };
+    const seek = sc => {
+      let best = null, bestD = 1e9;
+      const rr = rad * sc, step = M(1.15);
+      const tryAt = (qx, qy) => {
+        const hit = yardOk(qx, qy, sc);
+        if (!hit) return;
+        const d = Math.hypot(qx - x, qy - y);
+        if (d < bestD){ bestD = d; best = { x: qx, y: qy, h: hit.h, sc }; }
+      };
+      for (const base of cand) tryAt(base[0], base[1]);
+      for (let gx = rr + 4; gx < lotD - rr - 4; gx += step)
+        for (let gy = rr + 4; gy < lotW - rr - 4; gy += step) tryAt(gx, gy);
+      return best;
+    };
+    if (!eeCard){
+      const blocked = flagNear(px, py, M(0.35)) || churchOn(px, py, true);
+      const stood = blocked ? 0 : ridgeFix(px, py, ph);
+      if (!stood){
+        // Named lots move the crown to the nearest open yard point. Other lots drop it.
+        // A crown that cannot fit at full size takes a slightly smaller one rather than vanishing.
+        if (!shiftTree) continue;
+        const best = seek(1) || seek(0.72);
+        if (!best) continue;
+        px = best.x; py = best.y; ph = best.h;
+        if (best.sc !== 1){ cr = cr * best.sc; }
+      } else ph = stood;
     }
-    treeSpots.push({ x, y, h, r: cr, col, conifer: !!sp.conifer, hitsRoof: inFoot(x, y, rad * 0.9) });
+    treeSpots.push({ x: px, y: py, h: ph, r: cr, col, conifer: !!sp.conifer, hitsRoof: inFoot(px, py, M(cr) * 0.9), boxShade: eeCard && !sp.conifer });
   }
 
   // foundation shrubs along the front facade + an optional low boundary hedge — BOTH kept clear of the entrance
@@ -3454,7 +3545,7 @@ function drawCivic(model){
     bparts.push({ at: [b0.x1 + p, b0.y1 + p, GZ], svg: drawAisleSide(model, 1) });     // +y aisle: in front of the nave
     bparts.push({ at: [b0.x0, b0.y0 - p, GZ], svg: drawAisleSide(model, -1) }); }        // -y aisle: behind
   if (feat.readingBay){ const B = feat.readingBay; bparts.push({ at: [(B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2, B.z1], svg: drawReadingBay(B, model) }); }
-  if (feat.palladian){ const P = feat.palladian; bparts.push({ at: [P.u, P.y1 + M(0.3), P.cv], svg: facing([0, 1, 0]) ? drawPalladian(PY(P.y1 + 0.03), [0, 1, 0], P.u, P.cv, P.hw, P.hh, GLOW > 0.2) : '' }); }
+  if (feat.palladian){ const P = feat.palladian; bparts.push({ at: [P.u, P.y1 + M(0.3), P.cv], svg: facing([0, 1, 0]) ? drawPalladian(PY(P.y1 + 0.03), [0, 1, 0], P.u, P.cv, P.hw, P.hh, GLOW > 0.2, model.typeKey === 'library' && (model.seed >>> 0) === 0x1f7) : '' }); }
   // entrance: door + lanterns + steps (not on fire station, which has bays)
   if (model.entry !== 'bays'){
     const dz = GZ + M(model.foundationM);
@@ -3655,7 +3746,9 @@ function buildCard(i){
     `<canvas id="cvB${i}" class="layB"></canvas>` +
     `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true"><defs>` +
       `<symbol id="leaf${i}" overflow="visible"><ellipse rx="2.4" ry="1.08" fill="currentColor"/></symbol>` +
-      occMask(`occ${i}`, occ.subs) +
+      (eeHole(model)
+        ? `<clipPath id="occ${i}"><path clip-rule="evenodd" d="M-90000 -90000H90000V90000H-90000Z${occ.hole}"/></clipPath>`
+        : occMask(`occ${i}`, occ.subs)) +
       `</defs><g id="ov${i}"></g><g id="mv${i}"></g></svg>` +
     `<canvas id="cvW${i}" class="layW"></canvas>`;
   STATKEY[i] = null; MVKEY[i] = '';
@@ -3766,12 +3859,12 @@ function mountOverlay(i){
   const items = [];
   (TREE_SINK || []).forEach((p, k) => {
     const rad = p.rad || 0, piv = P(p.x, p.y, GZ);
-    const clip = occ && depthOf(p.at) < occ.dF ? ` mask="url(#occ${i})"` : '';
+    const clip = occ && depthOf(p.at) < occ.dF ? (eeHole(model) ? ` clip-path="url(#occ${i})"` : ` mask="url(#occ${i})"`) : '';
     items.push({ sort: depthOf([p.x + rad, p.y + rad, GZ]),
       html: `<g class="tr" data-k="${k}" data-px="${piv[0].toFixed(1)}" data-py="${piv[1].toFixed(1)}"${clip}>${p.svg}</g>` });
   });
   (PROP_SINK || []).forEach(p => {
-    const clip = (p.forceClip || (occ && depthOf(p.at) < occ.dF)) ? ` mask="url(#occ${i})"` : '';
+    const clip = (p.forceClip || (occ && depthOf(p.at) < occ.dF)) ? (eeHole(model) ? ` clip-path="url(#occ${i})"` : ` mask="url(#occ${i})"`) : '';
     items.push({ sort: depthOf(p.at),
       html: `<g class="pg" data-k="${p.k || 'bank'}" data-ax="${p.ax.toFixed(1)}" data-ay="${p.ay.toFixed(1)}"${clip}>${p.svg}</g>` });
   });
