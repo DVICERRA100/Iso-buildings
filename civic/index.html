@@ -194,10 +194,23 @@ const clipTo = (pts3, inner) => { const id = 'k' + (++_clipN); return `<clipPath
 // the part behind it.
 function occluderOf(model){
   const feat = model.feat, rings = []; let dF = -1e30, hoseAt = -1, hoseDepth = 0;
+  // Fire clips stay on the round-21c rings. Seams close on every other type.
+  const seam = model.typeKey !== 'fire';
   const add = pts => { const h = hull(pts); if (h.length >= 3) rings.push(h); };
   for (const b of model.blocks){ const p = [];
     for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]){ p.push(P(x, y, b.z0)); p.push(P(x, y, b.z1)); dF = Math.max(dF, depthOf([x, y, GZ])); }
-    p.push(P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, roofPeak(b)));
+    const pk = roofPeak(b);
+    if (seam && b.roof !== 'shed'){
+      // The wall box stops inside the eave and under a gable ridge, so a wing
+      // junction and a roof edge leave a slot the snow shows through.
+      const o = b.roof === 'flat' ? 0 : M(model.typeKey === 'church' && b.main ? 0.75 : 0.45);
+      const zTop = b.roof === 'flat' ? pk : b.z1;
+      for (const x of [b.x0 - o, b.x1 + o]) for (const y of [b.y0 - o, b.y1 + o]) p.push(P(x, y, zTop));
+      if (b.roof !== 'flat' && b.roof !== 'hip'){
+        if (b.ridge === 'y'){ p.push(P((b.x0 + b.x1) / 2, b.y0 - o, pk)); p.push(P((b.x0 + b.x1) / 2, b.y1 + o, pk)); }
+        else { p.push(P(b.x0 - o, (b.y0 + b.y1) / 2, pk)); p.push(P(b.x1 + o, (b.y0 + b.y1) / 2, pk)); }
+      } else p.push(P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, pk));
+    } else p.push(P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, pk));
     add(p);
   }
   if (feat.tower){ const t = feat.tower, top = Math.max(t.belfryTop + M(0.3) + (t.spireH || 0) + M(1.6), t.belfryTop + M(3.3)); const p = []; for (const x of [t.x0, t.x1]) for (const y of [t.y0, t.y1]) p.push(P(x, y, GZ)); p.push(P((t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2, top)); add(p); }
@@ -211,23 +224,92 @@ function occluderOf(model){
       const inner = side > 0 ? b.y1 : b.y0, outer = inner + side * proj;
       const yLo = Math.min(inner, outer), yHi = Math.max(inner, outer), pts = [];
       for (const x of [b.x0, b.x1]) for (const y of [yLo, yHi]){ pts.push(P(x, y, GZ)); pts.push(P(x, y, aTop)); }
-      pts.push(P((b.x0 + b.x1) / 2, inner, roofHi));
+      // The shed ridge runs the whole nave wall. A centre peak leaves both ends outside the hull.
+      pts.push(P(b.x0, inner, roofHi)); pts.push(P(b.x1, inner, roofHi));
+      const yIn = inner - side * M(0.45);
+      pts.push(P(b.x0, yIn, roofHi)); pts.push(P(b.x1, yIn, aTop));
       add(pts);
     }
   }
+  // Porticos, arcades, narthexes and entry bays are not blocks. A corner of one
+  // sits outside the main hull, and snow there reads as a speck on the entrance.
+  if (seam){
+    const boxRing = (x0, y0, z0, x1, y1, z1, extra) => {
+      const p = [];
+      for (const x of [x0, x1]) for (const y of [y0, y1]){ p.push(P(x, y, z0)); p.push(P(x, y, z1)); }
+      if (extra) for (const q of extra) p.push(P(q[0], q[1], q[2]));
+      add(p);
+    };
+    if (feat.portico){
+      const F = feat.portico, px0 = F.x1 - M(0.5), px1 = F.x1 + F.proj + M(0.6);
+      const ez1 = F.colTop + M(0.28) + F.entH, top = F.pedi ? ez1 + F.half * 0.55 : ez1 + M(0.4);
+      boxRing(px0, F.cy - F.half - M(0.15), GZ, px1, F.cy + F.half + M(0.15), ez1, [[px1, F.cy, top]]);
+    }
+    if (feat.arcade){
+      const A = feat.arcade;
+      boxRing(A.x1 - M(0.5), A.cy - A.half - M(0.15), GZ, A.x1 + A.proj + M(0.45), A.cy + A.half + M(0.15), A.top + M(0.4));
+    }
+    if (feat.narthex){
+      const N = feat.narthex, zLow = N.zWall, zHigh = N.zWall + Math.min(N.rise, M(1.5));
+      boxRing(N.x0 - M(0.3), N.y0 - M(0.1), GZ, N.x1 + M(0.2), N.y1 + M(0.1), zLow, [[N.x0, N.y0, zHigh], [N.x0, N.y1, zHigh]]);
+    }
+    if (feat.entryBay){
+      const E = feat.entryBay, half = Math.max(E.half, E.canopyHalf || 0) + M(0.25);
+      boxRing(E.x1 - M(0.6), E.cy - half, GZ, E.x1 + E.proj + (E.canopyProj || 0) + M(0.25), E.cy + half, E.top + M(0.5));
+    }
+    if (feat.modernEntry){
+      const E = feat.modernEntry;
+      boxRing(E.x1 - M(0.5), E.cy - E.half - M(0.45), GZ, E.x1 + E.proj + M(0.6), E.cy + E.half + M(0.45), E.z1 + M(0.45));
+    }
+    if (feat.readingBay){
+      const B = feat.readingBay;
+      boxRing(B.x0 - M(0.25), B.y0 - M(0.25), B.z0, B.x1 + M(0.3), B.y1 + M(0.25), B.z1 + M(0.45));
+    }
+    for (let i = 0; i < rings.length; i++) rings[i] = offsetConvex(rings[i], 1.8);
+  }
   const subs = rings.map(sp);
-  const clipD = unionHole(rings.length ? rings : []);
-  const clipNoHose = hoseAt >= 0 ? unionHole(rings.filter((_, k) => k !== hoseAt)) : '';
-  return { subs, rings, dF, hole: subs.join(''), hoseAt, hoseDepth, clipD, clipNoHose };
+  const clipD = unionHole(rings.length ? rings : [], seam);
+  const clipNoHose = hoseAt >= 0 ? unionHole(rings.filter((_, k) => k !== hoseAt), seam) : '';
+  // Fire 1f7's conifer tip sits in the overlap of the hose tower and the quarters.
+  // Even-odd of the separate rings lets that tip through, which is the round-18 picture.
+  // The union stays the snow clip. Every other fire seed keeps the union it already had.
+  const clipRaw = model.typeKey === 'fire' && (model.seed >>> 0) === 0x1f7
+    ? ('M-90000 -90000H90000V90000H-90000Z' + rings.map(sp).join('')) : '';
+  return { subs, rings, dF, hole: subs.join(''), hoseAt, hoseDepth, clipD, clipNoHose, clipRaw };
 }
 // Overlapping part hulls cancel under an even-odd compound path (fire 1f7). The clip is the
 // union outline, one hole per separate mass, which is the same cheap clip-path the winter frame had.
-function unionHole(rings){
-  const loops = unionRings(rings);
+function unionHole(rings, close){
+  const loops = unionRings(rings, close);
   const holes = (loops.length ? loops : rings).map(sp).join('');
   return 'M-90000 -90000H90000V90000H-90000Z' + holes;
 }
-function unionRings(rings){
+// Push a convex ring out by a few screen pixels so two masses that only meet at a
+// wall share area. The union of that overlap is one hole; even-odd would cancel it.
+function offsetConvex(poly, dist){
+  if (!poly || poly.length < 3 || !(dist > 0)) return poly;
+  let area = 0;
+  for (let i = 0; i < poly.length; i++){ const q = poly[(i + 1) % poly.length]; area += poly[i][0] * q[1] - q[0] * poly[i][1]; }
+  const sign = area >= 0 ? 1 : -1, lines = [];
+  for (let i = 0; i < poly.length; i++){
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    let dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    dx /= len; dy /= len;
+    lines.push({ p: [a[0] + sign * dy * dist, a[1] - sign * dx * dist], d: [dx, dy] });
+  }
+  const out = [];
+  for (let i = 0; i < lines.length; i++){
+    const L = lines[(i + lines.length - 1) % lines.length], R = lines[i];
+    const den = L.d[0] * R.d[1] - L.d[1] * R.d[0];
+    if (Math.abs(den) < 1e-8){ out.push([R.p[0], R.p[1]]); continue; }
+    const t = ((R.p[0] - L.p[0]) * R.d[1] - (R.p[1] - L.p[1]) * R.d[0]) / den;
+    out.push([L.p[0] + L.d[0] * t, L.p[1] + L.d[1] * t]);
+  }
+  const h = hull(out);
+  return h.length >= 3 ? h : poly;
+}
+function unionRings(rings, close){
   if (!rings || !rings.length) return [];
   if (rings.length === 1) return [rings[0].map(p => [p[0], p[1]])];
   const snap = p => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10];
@@ -299,8 +381,49 @@ function unionRings(rings){
       adj.get(k).push({ i, e });
     }
   });
+  if (close){
+    // A crossing that snaps to two keys 0.1 apart, or a wing joint a few pixels
+    // short of overlapping, leaves an open chain. Bridging it keeps one outline.
+    // Falling back to the separate rings would cancel the overlap under even-odd.
+    const ends = [];
+    for (const [k, arr] of adj) if (arr.length === 1) ends.push(k);
+    const taken = new Set();
+    for (let i = 0; i < ends.length; i++){
+      if (taken.has(i)) continue;
+      const a = ends[i].split(',').map(Number);
+      let best = -1, bestD = 8;
+      for (let j = i + 1; j < ends.length; j++){
+        if (taken.has(j)) continue;
+        const b = ends[j].split(',').map(Number);
+        const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (d < bestD){ bestD = d; best = j; }
+      }
+      if (best < 0) continue;
+      taken.add(i); taken.add(best);
+      const b = ends[best].split(',').map(Number), s = [[a[0], a[1]], [b[0], b[1]]];
+      const idx = segs.length;
+      segs.push(s);
+      for (const e of [0, 1]){
+        const k = key(s[e]);
+        if (!adj.has(k)) adj.set(k, []);
+        adj.get(k).push({ i: idx, e });
+      }
+    }
+  }
   const used = new Array(segs.length).fill(false);
   const loops = [];
+  const turn = (prev, here, opts) => {
+    // Interior stays to the left, so the next edge is the smallest left turn.
+    const base = Math.atan2(here[1] - prev[1], here[0] - prev[0]);
+    let best = opts[0], bestA = 1e9;
+    for (const o of opts){
+      const nxt = segs[o.i][o.e === 0 ? 1 : 0];
+      let d = Math.atan2(nxt[1] - here[1], nxt[0] - here[0]) - base;
+      while (d <= 1e-8) d += Math.PI * 2;
+      if (d < bestA){ bestA = d; best = o; }
+    }
+    return best;
+  };
   for (let i = 0; i < segs.length; i++){
     if (used[i]) continue;
     used[i] = true;
@@ -310,13 +433,29 @@ function unionRings(rings){
       if (key(loop[loop.length - 1]) === key(loop[0]) && loop.length > 3){ closed = true; break; }
       const opts = (adj.get(key(loop[loop.length - 1])) || []).filter(o => !used[o.i]);
       if (!opts.length) break;
-      const o = opts[0];
+      const o = close && opts.length > 1 ? turn(loop[loop.length - 2], loop[loop.length - 1], opts) : opts[0];
       used[o.i] = true;
       loop.push(segs[o.i][o.e === 0 ? 1 : 0]);
     }
     if (closed){ loop.pop(); if (loop.length >= 3) loops.push(loop); }
   }
-  if (!loops.length || used.some(u => !u)) return rings.map(r => r.map(p => [p[0], p[1]]));
+  if (!loops.length) return rings.map(r => r.map(p => [p[0], p[1]]));
+  if (used.some(u => !u)){
+    // Fire keeps the old rule: an unused edge means the outline is not the union.
+    if (!close) return rings.map(r => r.map(p => [p[0], p[1]]));
+    // A snapped T-junction can leave a spur. The outline is good when every
+    // ring still sits inside it; the spur is not a second hole.
+    const pip = (poly, p) => {
+      let c = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++){
+        const a = poly[i], b = poly[j];
+        if (((a[1] > p[1]) !== (b[1] > p[1])) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / ((b[1] - a[1]) || 1e-9) + a[0]) c = !c;
+      }
+      return c;
+    };
+    const cent = poly => poly.reduce((s, p) => [s[0] + p[0], s[1] + p[1]], [0, 0]).map(v => v / poly.length);
+    if (rings.some(r => !loops.some(lp => pip(lp, cent(r))))) return rings.map(r => r.map(p => [p[0], p[1]]));
+  }
   return loops;
 }
 function occClip(id, d){
@@ -2633,7 +2772,7 @@ function buildCivic(seed, typeKey){
   // Library 1fe's back crown sits above the ridge and cannot be shortened in place.
   // Post 1e2, 1d4, 1fe and 21a each have a conifer on the flag. Those four move;
   // the rest of an ee card stays where the round-18 planter left it.
-  const underRidge = typeKey === 'library' && sid === 0x1fe;
+  const underRidge = (typeKey === 'library' || typeKey === 'post') && sid === 0x1fe;
   const flagCard = typeKey === 'post' && (sid === 0x1e2 || sid === 0x1d4 || sid === 0x1fe || sid === 0x21a);
   const crownAbove = (qx, qy, hh) => {
     if (!(hh > 0)) return true;
@@ -2702,7 +2841,8 @@ function buildCivic(seed, typeKey){
     const crownClearsPole = (qx, qy, hh, sc) => {
       if (!feat.flag) return true;
       const rr = rad * sc, fx = feat.flag.x, fy = feat.flag.y, top = feat.flag.top;
-      if (Math.hypot(qx - fx, qy - fy) > rr + M(hh) + M(3)) return true;
+      // A flag-card crown can clear the pole in plan and still cover the cloth on screen.
+      if (!flagCard && Math.hypot(qx - fx, qy - fy) > rr + M(hh) + M(3)) return true;
       const CC = Math.cos(Math.PI / 6), SS = Math.sin(Math.PI / 6);
       const scr = (x, y, z) => [(x - y) * CC, (x + y) * SS - z];
       const pts = [];
@@ -2738,6 +2878,30 @@ function buildCivic(seed, typeKey){
       };
       const need = flagCard ? 12 : 6;
       for (let i = 0; i <= 16; i++){ if (edgeD(scr(fx, fy, GZ + (top - GZ) * i / 16)) < need) return false; }
+      // Steps and the ramp sit in front of the door. A crown that clears the pole
+      // can still stand on that approach. Only the four post lots move for it.
+      if (flagCard){
+        const solids = [];
+        if (feat.modernEntry){
+          const E = feat.modernEntry, hx = E.x1 + E.proj, half = E.half + M(0.3), run = 3 * M(0.34);
+          solids.push([hx - M(0.2), E.cy - half - M(0.4), GZ, hx + run + M(0.8), E.cy + half + M(0.4), GZ + M(0.6)]);
+        } else if (!feat.narthex && !feat.entryBay){
+          const xW = blocks[0].x1, half = M(1.8), run = 4 * M(0.34);
+          solids.push([xW - M(0.2), feat.doorU - half - M(0.4), GZ, xW + run + M(0.8), feat.doorU + half + M(0.4), GZ + M(0.7)]);
+        }
+        if (feat.ramp){
+          const R = feat.ramp;
+          solids.push([R.xN - M(0.3), R.y0 - M(0.45), GZ, R.xF + M(1.15), R.y1 + M(0.45), Math.max(GZ, R.zTop)]);
+        }
+        for (const s of solids){
+          const xs = [s[0], s[3]], ys = [s[1], s[4]], zs = [s[2], s[5]];
+          for (const xx of xs) for (const yy of ys) for (const zz of zs){
+            if (edgeD(scr(xx, yy, zz)) < 12) return false;
+          }
+          // The flight and the ramp run between those corners. Sample the middle too.
+          if (edgeD(scr((s[0] + s[3]) / 2, (s[1] + s[4]) / 2, (s[2] + s[5]) / 2)) < 12) return false;
+        }
+      }
       // The cloth flies +y from the pole. A crown can clear the pole line and still cover the flag.
       if (flagCard){
         const fz = top - M(0.5), fw = M(2.8), fh = M(1.6);
@@ -2755,6 +2919,23 @@ function buildCivic(seed, typeKey){
     const yardOk = (qx, qy, sc) => {
       const rr = rad * sc, hh0 = h * sc, crS = cr * sc;
       if (qx < rr + 2 || qy < rr + 2 || qx > lotD - rr - 2 || qy > lotW - rr - 2) return 0;
+      // The four post conifers that left the flag now stand on the steps and the ramp.
+      // The crown has to clear that approach, in plan, before a screen test is worth running.
+      if (flagCard && sp.conifer){
+        const hit = (x0, y0, x1, y1) => qx + rr > x0 && qx - rr < x1 && qy + rr > y0 && qy - rr < y1;
+        let x0 = blocks[0].x1, y0 = feat.doorU - M(2.2), x1 = blocks[0].x1 + M(2.2), y1 = feat.doorU + M(2.2);
+        if (feat.modernEntry){
+          const E = feat.modernEntry, hx = E.x1 + E.proj, half = E.half + M(0.3), run = 3 * M(0.34);
+          x0 = hx - M(0.4); x1 = hx + run + M(1.1); y0 = E.cy - half - M(0.9); y1 = E.cy + half + M(0.9);
+        }
+        if (feat.ramp){
+          const R = feat.ramp;
+          x0 = Math.min(x0, R.xN - M(0.4)); x1 = Math.max(x1, R.xF + M(1.3));
+          y0 = Math.min(y0, R.y0 - M(0.8)); y1 = Math.max(y1, R.y1 + M(0.8));
+        }
+        // In front of the flight, out to the street, the canopy still covers the entrance.
+        if (hit(x0, y0, lotD - rr * 0.15, y1)) return 0;
+      }
       // Leave the old trunk. A neighbouring cell still reads as the same tree on the pole or the portal.
       if (Math.hypot(qx - x, qy - y) < M(typeKey === 'church' ? 6 : 3.2)) return 0;
       // A church conifer has to step off the front wall. A corner past the nave is fine.
@@ -2811,7 +2992,7 @@ function buildCivic(seed, typeKey){
         px = best.x; py = best.y; ph = best.h;
         if (best.sc !== 1){ cr = cr * best.sc; }
       } else ph = stood;
-    } else if (flagTouch){
+    } else if (flagTouch || overRidge){
       const best = seek(1) || seek(0.72) || seek(0.55);
       if (!best) continue;
       px = best.x; py = best.y; ph = best.h;
@@ -3879,6 +4060,7 @@ function buildCard(i){
       `<symbol id="leaf${i}" overflow="visible"><ellipse rx="2.4" ry="1.08" fill="currentColor"/></symbol>` +
       occClip(`occ${i}`, occ.clipD) +
       (occ.clipNoHose ? occClip(`occH${i}`, occ.clipNoHose) : '') +
+      (occ.clipRaw ? occClip(`occR${i}`, occ.clipRaw) : '') +
       `</defs><g id="ov${i}"></g><g id="mv${i}"></g></svg>` +
     `<canvas id="cvW${i}" class="layW"></canvas>`;
   STATKEY[i] = null; MVKEY[i] = '';
@@ -3993,7 +4175,8 @@ function mountOverlay(i){
     // The hose tower sorts with the static mass. A crown whose near corner is in front of that
     // tower paints over it; the rest of the building still clips a trunk that sits behind the mass.
     const overHose = occ && occ.hoseAt >= 0 && near > occ.hoseDepth;
-    const clip = occ && depthOf(p.at) < occ.dF ? ` clip-path="url(#${overHose ? 'occH' : 'occ'}${i})"` : '';
+    const clipId = occ && occ.clipRaw ? 'occR' : (overHose ? 'occH' : 'occ');
+    const clip = occ && depthOf(p.at) < occ.dF ? ` clip-path="url(#${clipId}${i})"` : '';
     items.push({ sort: depthOf([p.x + rad, p.y + rad, GZ]),
       html: `<g class="tr" data-k="${k}" data-px="${piv[0].toFixed(1)}" data-py="${piv[1].toFixed(1)}"${clip}>${p.svg}</g>` });
   });
