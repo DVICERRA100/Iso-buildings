@@ -202,15 +202,23 @@ function occluderOf(model){
   if (feat.tower){ const t = feat.tower, top = Math.max(t.belfryTop + M(0.3) + (t.spireH || 0) + M(1.6), t.belfryTop + M(3.3)); const p = []; for (const x of [t.x0, t.x1]) for (const y of [t.y0, t.y1]) p.push(P(x, y, GZ)); p.push(P((t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2, top)); if (p.length >= 3) subs.push(sp(hull(p))); }
   if (feat.hoseTower){ const t = feat.hoseTower, p = []; for (const x of [t.x0, t.x1]) for (const y of [t.y0, t.y1]){ p.push(P(x, y, GZ)); p.push(P(x, y, t.top + M(1.2))); } if (p.length >= 3) subs.push(sp(hull(p))); }
   if (feat.cupola){ const c = feat.cupola, top = c.baseZ + M(c.kind === 'clockTower' ? 12 : 7.2), p = []; for (const dx of [-M(1.7), M(1.7)]) for (const dy of [-M(1.7), M(1.7)]) p.push(P(c.cx + dx, c.cy + dy, c.baseZ)); p.push(P(c.cx, c.cy, top)); if (p.length >= 3) subs.push(sp(hull(p))); }
-  return { hole: subs.join(''), dF };
+  return { subs, dF };
 }
-const occludeBehind = (hole, inner) => { if (!hole || !inner) return inner; const id = 'oc' + (++_clipN);
-  return `<clipPath id="${id}"><path clip-rule="evenodd" d="M-90000 -90000H90000V90000H-90000Z${hole}"/></clipPath><g clip-path="url(#${id})">${inner}</g>`; };
+// The mass silhouette as a NONZERO UNION of its parts (each block/tower/cupola hull a separate black fill
+// over a white field), so overlapping parts never cancel the way an even-odd compound path does (round 19).
+// A part behind the mass is clipped to this mask; the union leaves no seam gaps to show through.
+function occMask(id, subs){
+  return `<mask id="${id}" maskUnits="userSpaceOnUse" x="-90000" y="-90000" width="180000" height="180000">`
+    + `<rect x="-90000" y="-90000" width="180000" height="180000" fill="#fff"/>`
+    + subs.map(d => `<path d="${d}" fill="#000"/>`).join('') + `</mask>`;
+}
+const occludeBehind = (subs, inner) => { if (!subs || !subs.length || !inner) return inner; const id = 'oc' + (++_clipN);
+  return occMask(id, subs) + `<g mask="url(#${id})">${inner}</g>`; };
 // One visibility path for anything drawn over the baked building: depth order, then the
 // building silhouette hides a part whose anchor is behind the mass. forceClip is for a part
 // whose anchor sits in the yard while its geometry (a rake handle, a spray arc) crosses the roof.
 const byDepthOcc = (parts, occ) => parts.filter(Boolean).sort((p, q) => depthOf(p.at) - depthOf(q.at))
-  .map(p => (p.forceClip || depthOf(p.at) < occ.dF) ? occludeBehind(occ.hole, p.svg) : p.svg).join('');
+  .map(p => (p.forceClip || depthOf(p.at) < occ.dF) ? occludeBehind(occ.subs, p.svg) : p.svg).join('');
 
 /* ---------- constant on-screen line weight ----------
    Stroke widths are written in model units, and each figure is zoomed to fill the frame, so a small
@@ -1786,7 +1794,7 @@ function hedgePart(F){
   for (const [yA, yB] of F.segs){
     const A = on(PZ(GZ), rrUV(F.x - w, yA, F.x + w, yB, M(0.3))), B = on(PZ(GZ + h), rrUV(F.x - w, yA, F.x + w, yB, M(0.3)));
     svg += loft(A, B, nr => tone(nr, m)) + fill(pd(B), SNOW_ON ? tone([0, 0, 1], SNOWMAT) : tone([0, 0, 1], m)) + hullInk([...A, ...B], 1.4);
-    svg += `<path d="${sp(on(PZ(GZ + 0.03), rrUV(F.x - w * 1.35, yA, F.x + w * 1.5, yB, M(0.4))))}" fill="#2f4a2a" opacity="0.2" style="mix-blend-mode:multiply"/>`;
+    svg += `<path d="${pd(on(PZ(GZ + 0.03), rrUV(F.x - w * 1.35, yA, F.x + w * 1.5, yB, M(0.4))))}" fill="#2f4a2a" opacity="0.2" style="mix-blend-mode:multiply"/>`;
     if (SNOW_ON) svg += fill(pd(on(PZ(GZ + h - M(0.11)), rrUV(F.x - w - M(0.04), yA - M(0.04), F.x + w + M(0.04), yB + M(0.04), M(0.3)))), SNOWMAT.m, 'opacity="0.6"');
   }
   return { at: [F.x, F.gapCy, GZ + h], svg };
@@ -2161,7 +2169,10 @@ function buildCivic(seed, typeKey){
     const towerMode = rPick(r, ['left', 'right', 'none']);
     if (towerMode !== 'none'){
       const twW = M(rRange(r, 3, 3.8));
-      const ty0 = towerMode === 'right' ? y0 - twW - M(0.3) : y1 + M(0.3), ty1 = ty0 + twW;
+      // butt the tower INTO the side wall (overlap ~0.5 m) so it attaches to the mass instead of floating (item 3)
+      let ty0, ty1;
+      if (towerMode === 'right'){ ty1 = y0 + M(0.5); ty0 = ty1 - twW; }   // -y side
+      else { ty0 = y1 - M(0.5); ty1 = ty0 + twW; }                         // +y side
       const twTop = GZ + wallH + M(rRange(r, 4, 8));
       feat.hoseTower = { x0: x0 + M(0.3), y0: ty0, x1: x0 + M(0.3) + twW, y1: ty1, top: twTop };
     }
@@ -2823,18 +2834,30 @@ function fallClump(x, y, z0, t, scale){
   return s;
 }
 // winter upright props (drifts, piles, snowman, events) as depth-sorted lot parts — civic lot geometry.
+// is the +x1 / +y1 face of block bb buried against a neighbouring block (an interior junction, not an
+// exposed exterior wall)? A drift there lands on the composite roof, not open ground (round 19 item 2).
+function faceAbuts(bb, ax, blocks){
+  for (const o of blocks){
+    if (o === bb) continue;
+    if (ax === 'x'){ const yov = Math.min(bb.y1, o.y1) - Math.max(bb.y0, o.y0);
+      if (yov > M(0.6) && o.x0 < bb.x1 + M(0.1) && o.x1 > bb.x1 + M(0.1)) return true; }
+    else { const xov = Math.min(bb.x1, o.x1) - Math.max(bb.x0, o.x0);
+      if (xov > M(0.6) && o.y0 < bb.y1 + M(0.1) && o.y1 > bb.y1 + M(0.1)) return true; }
+  }
+  return false;
+}
 function winterParts(model){
   const out = [];
   if (!SNOW_ON) return out;
   const feat = model.feat, b0 = model.mainBox;
   const push = (x0, y0, x1, y1, svg, k) => { if (svg) out.push({ at: [Math.min(x0, x1), Math.min(y0, y1), GZ], svg, phase: 'lot', k: k || 'bank' }); };
-  // drifts banked against the viewer-facing main walls, only where that face is the DOWNWIND side, with a clear
-  // gap where the entrance walk meets the front wall (item 3)
+  // drifts banked against the viewer-facing main walls, only where that face is the DOWNWIND side AND an
+  // exposed exterior wall (never an interior block junction), with a clear gap at the entrance walk (item 3)
   const downX = WIND[0] > 0.05, downY = WIND[1] > 0.05;
   const entryGapY = [[feat.doorU - M(2.6), feat.doorU + M(2.6)]];
   for (const bb of model.blocks){
-    if (downX) push(bb.x1, bb.y0, bb.x1 + M(1.6), bb.y1, snowBank('x', bb.x1, bb.y0 + M(0.2), bb.y1 - M(0.2), 1, M(0.5), entryGapY));
-    if (downY) push(bb.x0, bb.y1, bb.x1, bb.y1 + M(1.6), snowBank('y', bb.y1, bb.x0 + M(0.2), bb.x1 - M(0.2), 1, M(0.45)));
+    if (downX && !faceAbuts(bb, 'x', model.blocks)) push(bb.x1, bb.y0, bb.x1 + M(1.6), bb.y1, snowBank('x', bb.x1, bb.y0 + M(0.2), bb.y1 - M(0.2), 1, M(0.5), entryGapY));
+    if (downY && !faceAbuts(bb, 'y', model.blocks)) push(bb.x0, bb.y1, bb.x1, bb.y1 + M(1.6), snowBank('y', bb.y1, bb.x0 + M(0.2), bb.x1 - M(0.2), 1, M(0.45)));
   }
   const fdir = WIND[0] > 0 ? 1 : -1;
   if (feat.fence && feat.fence.present) for (const [y0, y1] of feat.fence.segs)
@@ -2937,7 +2960,7 @@ function blowingLeaves(model, clip, occ){
     const g = `<g transform="translate(${f(c[0])} ${f(c[1])}) rotate(${rot.toFixed(0)})"><ellipse rx="${w}" ry="${(w * 0.45).toFixed(1)}" fill="${LEAFCOLS[i % LEAFCOLS.length]}" opacity="0.85"/></g>`;
     if (occ && depthOf([x, y, GZ]) < occ.dF) behind += g; else front += g;   // leaves behind the building are hidden by it (item 1)
   }
-  return clipTo(clip, occludeBehind(occ && occ.hole, behind) + front);
+  return clipTo(clip, occludeBehind(occ && occ.subs, behind) + front);
 }
 function springPuddles(model, clip){
   if (CSEASON !== 'spring') return '';
@@ -3023,7 +3046,7 @@ function sprinklerMount(sp, k, card){
   }
   const stand = `<path d="M${f(base[0])} ${f(base[1])} L${f(head[0])} ${f(head[1])}" stroke="#2f3c2f" stroke-width="2.2" stroke-linecap="round"/>`
     + `<circle cx="${f(head[0])}" cy="${f(head[1])}" r="2.3" fill="#3a4a3a" stroke="${INK}" stroke-width="0.6"/>`;
-  const clip = card == null ? '' : ` clip-path="url(#occ${card})"`;
+  const clip = card == null ? '' : ` mask="url(#occ${card})"`;
   return `<g class="sp" data-k="${k}" data-ph="${sp.phase.toFixed(4)}" data-hx="${f(head[0])}" data-hy="${f(head[1])}">${stand}<g${clip}><g class="spray">${spray}</g></g></g>`;
 }
 function firefliesSvg(model, occ){
@@ -3038,7 +3061,7 @@ function firefliesSvg(model, occ){
       + `<circle cx="${f(c[0])}" cy="${f(c[1])}" r="0.9" fill="#f4ffcf" opacity="${op.toFixed(2)}"/>`;
     if (occ && depthOf([x, y, GZ]) < occ.dF) behind += g; else front += g;   // fireflies behind the building are hidden by it (item 1)
   }
-  return occludeBehind(occ && occ.hole, behind) + front;
+  return occludeBehind(occ && occ.subs, behind) + front;
 }
 function blossoms(x, y, rad, z0, z1){
   if (CSEASON !== 'spring') return '';
@@ -3395,7 +3418,7 @@ function buildCard(i){
     `<canvas id="cvB${i}" class="layB"></canvas>` +
     `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true"><defs>` +
       `<symbol id="leaf${i}" overflow="visible"><ellipse rx="2.4" ry="1.08" fill="currentColor"/></symbol>` +
-      `<clipPath id="occ${i}"><path clip-rule="evenodd" d="M-90000 -90000H90000V90000H-90000Z${occ.hole}"/></clipPath>` +
+      occMask(`occ${i}`, occ.subs) +
       `</defs><g id="ov${i}"></g><g id="mv${i}"></g></svg>` +
     `<canvas id="cvW${i}" class="layW"></canvas>`;
   STATKEY[i] = null; MVKEY[i] = '';
@@ -3506,12 +3529,12 @@ function mountOverlay(i){
   const items = [];
   (TREE_SINK || []).forEach((p, k) => {
     const rad = p.rad || 0, piv = P(p.x, p.y, GZ);
-    const clip = occ && depthOf(p.at) < occ.dF ? ` clip-path="url(#occ${i})"` : '';
+    const clip = occ && depthOf(p.at) < occ.dF ? ` mask="url(#occ${i})"` : '';
     items.push({ sort: depthOf([p.x + rad, p.y + rad, GZ]),
       html: `<g class="tr" data-k="${k}" data-px="${piv[0].toFixed(1)}" data-py="${piv[1].toFixed(1)}"${clip}>${p.svg}</g>` });
   });
   (PROP_SINK || []).forEach(p => {
-    const clip = (p.forceClip || (occ && depthOf(p.at) < occ.dF)) ? ` clip-path="url(#occ${i})"` : '';
+    const clip = (p.forceClip || (occ && depthOf(p.at) < occ.dF)) ? ` mask="url(#occ${i})"` : '';
     items.push({ sort: depthOf(p.at),
       html: `<g class="pg" data-k="${p.k || 'bank'}" data-ax="${p.ax.toFixed(1)}" data-ay="${p.ay.toFixed(1)}"${clip}>${p.svg}</g>` });
   });
@@ -3659,7 +3682,7 @@ function tickMovers(i){
     const c = P(x, y, z), rot = (CLOCK * 150 + k * 70) % 360;
     el.setAttribute('transform', `translate(${f(c[0])} ${f(c[1])}) rotate(${rot.toFixed(0)})`);
     el.setAttribute('opacity', '0.85');
-    if (occ && depthOf([x, y, GZ]) < occ.dF) el.setAttribute('clip-path', 'url(#occ' + i + ')'); else el.removeAttribute('clip-path');
+    if (occ && depthOf([x, y, GZ]) < occ.dF) el.setAttribute('mask', 'url(#occ' + i + ')'); else el.removeAttribute('mask');
   }
   if (slotHas(i, 'bird')) root.querySelectorAll('.bd').forEach(el => { const p = birdPart((m.birds || [])[+el.dataset.k]); el.innerHTML = p ? p.svg : ''; });
   for (const el of root.querySelectorAll('.sp')){
@@ -3685,7 +3708,7 @@ function tickMovers(i){
     const c = P(x, y, z), op = (blink - 0.35) / 0.65 * clamp01((NIGHTAMT - 0.4) / 0.3);
     el.setAttribute('transform', `translate(${f(c[0])} ${f(c[1])})`);
     el.setAttribute('opacity', op.toFixed(2));
-    if (occ && depthOf([x, y, GZ]) < occ.dF) el.setAttribute('clip-path', 'url(#occ' + i + ')'); else el.removeAttribute('clip-path');
+    if (occ && depthOf([x, y, GZ]) < occ.dF) el.setAttribute('mask', 'url(#occ' + i + ')'); else el.removeAttribute('mask');
   });
   if (SNOW_ON && slotHas(i, 'event')){
     const evs = winterEvents(m);
