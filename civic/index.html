@@ -275,7 +275,10 @@ function occluderOf(model){
   // The union stays the snow clip. Every other fire seed keeps the union it already had.
   const clipRaw = model.typeKey === 'fire' && (model.seed >>> 0) === 0x1f7
     ? ('M-90000 -90000H90000V90000H-90000Z' + rings.map(sp).join('')) : '';
-  return { subs, rings, dF, hole: subs.join(''), hoseAt, hoseDepth, clipD, clipNoHose, clipRaw };
+  // Fire keeps one clip. Every other type clips ground snow to the piece it is
+  // behind, so a berm in front of the entry is not covered by the entry's union tangent.
+  const clipG = model.typeKey === 'fire' ? '' : groundClip(model);
+  return { subs, rings, dF, hole: subs.join(''), hoseAt, hoseDepth, clipD, clipNoHose, clipRaw, clipG };
 }
 // Overlapping part hulls cancel under an even-odd compound path (fire 1f7). The clip is the
 // union outline, one hole per separate mass, which is the same cheap clip-path the winter frame had.
@@ -460,6 +463,121 @@ function unionRings(rings, close){
 }
 function occClip(id, d){
   return `<clipPath id="${id}"><path clip-rule="evenodd" d="${d}"/></clipPath>`;
+}
+// Grow every edge except the ones that face the viewer. A front edge pushed downhill
+// covers the foot of the wall and the walk berms; a side or roof edge still has to
+// overlap its neighbour so the union stays one hole.
+function offsetKeepFront(poly, dist){
+  const grown = offsetConvex(poly, dist);
+  if (!grown || grown.length < 3) return poly;
+  let area = 0;
+  for (let i = 0; i < poly.length; i++){ const q = poly[(i + 1) % poly.length]; area += poly[i][0] * q[1] - q[0] * poly[i][1]; }
+  const ccw = area >= 0;
+  const outside = (p, a, nx, ny) => (p[0] - a[0]) * nx + (p[1] - a[1]) * ny > 0.35;
+  let out = grown.map(p => [p[0], p[1]]);
+  for (let i = 0; i < poly.length; i++){
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    let dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    if (len < 1e-6) continue;
+    dx /= len; dy /= len;
+    const nx = ccw ? dy : -dy, ny = ccw ? -dx : dx;
+    if (ny <= 0.2) continue;
+    const nxt = [];
+    for (let k = 0; k < out.length; k++){
+      const c = out[k], d = out[(k + 1) % out.length];
+      const kc = !outside(c, a, nx, ny), kd = !outside(d, a, nx, ny);
+      if (kc && kd) nxt.push(d);
+      else if (kc !== kd){
+        const dc = (c[0] - a[0]) * nx + (c[1] - a[1]) * ny;
+        const dd = (d[0] - a[0]) * nx + (d[1] - a[1]) * ny;
+        const t = dc / ((dc - dd) || 1e-9);
+        nxt.push([c[0] + (d[0] - c[0]) * t, c[1] + (d[1] - c[1]) * t]);
+        if (kd) nxt.push(d);
+      }
+    }
+    out = nxt;
+    if (out.length < 3) return poly;
+  }
+  const h = hull(out);
+  return h.length >= 3 ? h : poly;
+}
+// Snow clip. The tree clip is the full union, eave and entry included, so a wing
+// junction stays closed. That same outline runs downhill of the real front face and
+// hides the walk berms and the foot of the wall. Ground snow is clipped only by
+// the piece it is actually behind: each ring stops on that piece's own front, the
+// roof lip does not reach the ground, and a front edge is not grown toward the yard.
+function groundClip(model){
+  const feat = model.feat, rings = [];
+  const add = pts => { const h = hull(pts); if (h.length >= 3) rings.push(offsetKeepFront(h, 1.8)); };
+  for (const b of model.blocks){
+    const p = [];
+    for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]){ p.push(P(x, y, b.z0)); p.push(P(x, y, b.z1)); }
+    const pk = roofPeak(b);
+    p.push(P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, pk));
+    add(p);
+    if (b.roof === 'shed') continue;
+    const lip = [];
+    for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]) lip.push(P(x, y, b.z1));
+    if (b.roof === 'flat'){
+      for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]) lip.push(P(x, y, pk));
+    } else {
+      const o = M(model.typeKey === 'church' && b.main ? 0.75 : 0.45);
+      for (const x of [b.x0 - o, b.x1 + o]) for (const y of [b.y0 - o, b.y1 + o]) lip.push(P(x, y, b.z1));
+      if (b.roof !== 'hip'){
+        if (b.ridge === 'y'){ lip.push(P((b.x0 + b.x1) / 2, b.y0 - o, pk)); lip.push(P((b.x0 + b.x1) / 2, b.y1 + o, pk)); }
+        else { lip.push(P(b.x0 - o, (b.y0 + b.y1) / 2, pk)); lip.push(P(b.x1 + o, (b.y0 + b.y1) / 2, pk)); }
+      } else lip.push(P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, pk));
+    }
+    add(lip);
+  }
+  if (feat.tower){ const t = feat.tower, top = Math.max(t.belfryTop + M(0.3) + (t.spireH || 0) + M(1.6), t.belfryTop + M(3.3)); const p = []; for (const x of [t.x0, t.x1]) for (const y of [t.y0, t.y1]) p.push(P(x, y, GZ)); p.push(P((t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2, top)); add(p); }
+  if (feat.hoseTower){ const t = feat.hoseTower, p = []; for (const x of [t.x0, t.x1]) for (const y of [t.y0, t.y1]){ p.push(P(x, y, GZ)); p.push(P(x, y, t.top + M(1.2))); } add(p); }
+  if (feat.cupola){ const c = feat.cupola, top = c.baseZ + M(c.kind === 'clockTower' ? 12 : 7.2), p = []; for (const dx of [-M(1.7), M(1.7)]) for (const dy of [-M(1.7), M(1.7)]) p.push(P(c.cx + dx, c.cy + dy, c.baseZ)); p.push(P(c.cx, c.cy, top)); add(p); }
+  if (feat.aisle && model.blocks && model.blocks[0]){
+    const b = model.blocks[0], proj = feat.aisle.proj, found = M(model.foundationM || 0.4);
+    const aTop = GZ + found + (b.z1 - GZ - found) * feat.aisle.hRatio, roofHi = aTop + M(1.3);
+    for (const side of [1, -1]){
+      const inner = side > 0 ? b.y1 : b.y0, outer = inner + side * proj;
+      const yLo = Math.min(inner, outer), yHi = Math.max(inner, outer), pts = [];
+      for (const x of [b.x0, b.x1]) for (const y of [yLo, yHi]){ pts.push(P(x, y, GZ)); pts.push(P(x, y, aTop)); }
+      pts.push(P(b.x0, inner, roofHi)); pts.push(P(b.x1, inner, roofHi));
+      const yIn = inner - side * M(0.45);
+      pts.push(P(b.x0, yIn, roofHi)); pts.push(P(b.x1, yIn, aTop));
+      add(pts);
+    }
+  }
+  const lipOnly = (pts) => add(pts.map(q => P(q[0], q[1], q[2])));
+  // Entries, porticoes and narthexes project past the wall. A ground box there, unioned
+  // with the wall, covers the walk berm and the foot of the wall. The clip keeps only
+  // the roof of that piece, up off the ground, so yard snow in front of it stays drawn.
+  if (feat.portico){
+    const F = feat.portico, px0 = F.x1 - M(0.5), px1 = F.x1 + F.proj + M(0.15);
+    const ez1 = F.colTop + M(0.28) + F.entH, top = F.pedi ? ez1 + F.half * 0.55 : ez1 + M(0.4);
+    lipOnly([[px0, F.cy - F.half, ez1], [px1, F.cy - F.half, ez1], [px0, F.cy + F.half, ez1], [px1, F.cy + F.half, ez1], [px0, F.cy, top], [px1, F.cy, top]]);
+  }
+  if (feat.arcade){
+    const A = feat.arcade, z0 = A.top, z1 = A.top + M(0.35);
+    const x0 = A.x1 - M(0.5), x1 = A.x1 + A.proj + M(0.15), y0 = A.cy - A.half, y1 = A.cy + A.half;
+    lipOnly([[x0, y0, z0], [x1, y0, z0], [x0, y1, z0], [x1, y1, z0], [x0, y0, z1], [x1, y1, z1]]);
+  }
+  if (feat.narthex){
+    const N = feat.narthex, zLow = N.zWall, zHigh = N.zWall + Math.min(N.rise, M(1.5));
+    lipOnly([[N.x0, N.y0, zLow], [N.x1, N.y0, zLow], [N.x0, N.y1, zLow], [N.x1, N.y1, zLow], [N.x0, N.y0, zHigh], [N.x1, N.y1, zHigh]]);
+  }
+  if (feat.entryBay){
+    const E = feat.entryBay, xF = E.x1 + E.proj, half = E.half;
+    const cyh = E.canopyHalf || (half + M(0.5)), cxF = xF + (E.canopyProj || M(1.6)), canZ = (E.deckZ || GZ) + M(3.4);
+    lipOnly([[xF, E.cy - cyh, canZ], [xF, E.cy + cyh, canZ], [cxF, E.cy - cyh, canZ], [cxF, E.cy + cyh, canZ], [xF, E.cy - cyh, canZ + M(0.35)], [cxF, E.cy + cyh, canZ + M(0.35)]]);
+  }
+  if (feat.modernEntry){
+    const E = feat.modernEntry, xF = E.x1 + E.proj;
+    lipOnly([[E.x1, E.cy - E.half - M(0.25), E.z1], [E.x1, E.cy + E.half + M(0.25), E.z1], [xF + M(0.4), E.cy - E.half - M(0.25), E.z1 + M(0.35)], [xF + M(0.4), E.cy + E.half + M(0.25), E.z1 + M(0.35)], [xF, E.cy - E.half, E.z1]]);
+  }
+  if (feat.readingBay){
+    const B = feat.readingBay;
+    lipOnly([[B.x0, B.y0, B.z1], [B.x1, B.y1, B.z1], [B.x1 + M(0.12), B.y0 - M(0.1), B.z1 + M(0.35)], [B.x1 + M(0.12), B.y1 + M(0.1), B.z1 + M(0.35)]]);
+  }
+  return unionHole(rings, true);
 }
 const occludeBehind = (occ, inner) => { if (!occ || !occ.clipD || !inner) return inner; const id = 'oc' + (++_clipN);
   return occClip(id, occ.clipD) + `<g clip-path="url(#${id})">${inner}</g>`; };
@@ -4059,6 +4177,7 @@ function buildCard(i){
     `<svg id="svgD${i}" class="layD" viewBox="${vb}" aria-hidden="true"><defs>` +
       `<symbol id="leaf${i}" overflow="visible"><ellipse rx="2.4" ry="1.08" fill="currentColor"/></symbol>` +
       occClip(`occ${i}`, occ.clipD) +
+      (occ.clipG ? occClip(`occG${i}`, occ.clipG) : '') +
       (occ.clipNoHose ? occClip(`occH${i}`, occ.clipNoHose) : '') +
       (occ.clipRaw ? occClip(`occR${i}`, occ.clipRaw) : '') +
       `</defs><g id="ov${i}"></g><g id="mv${i}"></g></svg>` +
@@ -4181,7 +4300,10 @@ function mountOverlay(i){
       html: `<g class="tr" data-k="${k}" data-px="${piv[0].toFixed(1)}" data-py="${piv[1].toFixed(1)}"${clip}>${p.svg}</g>` });
   });
   (PROP_SINK || []).forEach(p => {
-    const clip = (p.forceClip || (occ && depthOf(p.at) < occ.dF)) ? ` clip-path="url(#occ${i})"` : '';
+    // Banks and berms use the ground clip: a part in front of a piece is not
+    // covered by that piece. Trees and the other props keep the full union.
+    const snow = occ && occ.clipG && (p.k === 'bank' || p.k === 'pile');
+    const clip = (p.forceClip || (occ && depthOf(p.at) < occ.dF)) ? ` clip-path="url(#${snow ? 'occG' : 'occ'}${i})"` : '';
     items.push({ sort: depthOf(p.at),
       html: `<g class="pg" data-k="${p.k || 'bank'}" data-ax="${p.ax.toFixed(1)}" data-ay="${p.ay.toFixed(1)}"${clip}>${p.svg}</g>` });
   });
