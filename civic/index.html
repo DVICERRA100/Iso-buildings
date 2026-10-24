@@ -544,6 +544,7 @@ const seededName = seed => NAME_WORDS[(seed >>> 0) % NAME_WORDS.length];
 function roofRise(b){
   const t = Math.tan((b.pitchDeg || 20) * PI / 180);
   if (b.roof === 'flat') return M(0.6);                                   // parapet height
+  if (b.roof === 'shed') return 0;                                        // the high edge is the wall plate; the fall is downward
   if (b.roof === 'hip')  return (Math.min(b.x1 - b.x0, b.y1 - b.y0) / 2) * t;
   return ((b.ridge === 'y' ? (b.x1 - b.x0) : (b.y1 - b.y0)) / 2) * t;     // gable
 }
@@ -824,8 +825,10 @@ function drawPalladian(plane, n, u, cv, hw, hh, lit){
     s += ink(pd(on(plane, [[(lo + hi) / 2, sBot], [(lo + hi) / 2, imp]]), false), 0.4);
   }
   // centre arched light
-  const arch = [[u - cw, sBot], [u - cw, imp], ...arcUV(u, imp, cw, 0, 180, 10), [u + cw, sBot]];
-  const archF = [[u - cw - M(0.12), sBot - M(0.1)], [u - cw - M(0.12), imp], ...arcUV(u, imp, cw + M(0.12), 0, 180, 10), [u + cw + M(0.12), sBot - M(0.1)]];
+  // Arc starts on the left jamb. The other way opens with a chord from the left
+  // impost to the right impost, which fills as a light-blue diagonal across the glass.
+  const arch = [[u - cw, sBot], [u - cw, imp], ...arcUV(u, imp, cw, 180, 0, 10), [u + cw, sBot]];
+  const archF = [[u - cw - M(0.12), sBot - M(0.1)], [u - cw - M(0.12), imp], ...arcUV(u, imp, cw + M(0.12), 180, 0, 10), [u + cw + M(0.12), sBot - M(0.1)]];
   s += fill(pd(on(plane, archF)), tcol);
   s += fill(pd(on(plane, arch)), glass) + ink(pd(on(plane, arch)), 0.6);
   s += ink(pd(on(plane, [[u, sBot], [u, imp + cw]]), false), 0.4);
@@ -892,8 +895,40 @@ function roofCuts(b, blocks){
     if (yOv > M(0.3) && b.x1 <= o.x0 + M(0.08) && o.x0 - b.x1 <= near) cuts.push({ axis: 0, lim: o.x0, keepGE: false });
     if (b.wing && yOv > M(0.3) && b.x0 < o.x1 - M(0.05) && b.x1 > o.x1) cuts.push({ axis: 0, lim: o.x1, keepGE: true });
     if (b.wing && xOv > M(0.3) && b.y0 < o.y1 - M(0.05) && b.y1 > o.y1) cuts.push({ axis: 1, lim: o.y1, keepGE: true });
+    // A tied wing, gym or quarters stops its roof at the host face, on every side it
+    // crosses, so the slope meets the main wall and does not run through the main roof.
+    const tied = b.wing || b.gym || b.quarters;
+    if (tied && o.main){
+      if (yOv > M(0.15) && b.x0 < o.x1 && b.x1 > o.x1) cuts.push({ axis: 0, lim: o.x1, keepGE: true });
+      if (yOv > M(0.15) && b.x1 > o.x0 && b.x0 < o.x0) cuts.push({ axis: 0, lim: o.x0, keepGE: false });
+      if (xOv > M(0.15) && b.y0 < o.y1 && b.y1 > o.y1) cuts.push({ axis: 1, lim: o.y1, keepGE: true });
+      if (xOv > M(0.15) && b.y1 > o.y0 && b.y0 < o.y0) cuts.push({ axis: 1, lim: o.y0, keepGE: false });
+    }
+    // A taller tied mass standing on the main footprint: the main roof stops at that
+    // wall. The free eaves stay. A same-height wing does not notch the main edge.
+    if (b.main && (o.wing || o.gym || o.quarters) && o.z1 > b.z1 + M(0.2)){
+      if (yOv > M(0.15) && o.x0 < b.x0 + M(0.05) && o.x1 > b.x0 && o.x1 < b.x1) cuts.push({ axis: 0, lim: o.x1, keepGE: true });
+      if (yOv > M(0.15) && o.x1 > b.x1 - M(0.05) && o.x0 < b.x1 && o.x0 > b.x0) cuts.push({ axis: 0, lim: o.x0, keepGE: false });
+      if (xOv > M(0.15) && o.y0 < b.y0 + M(0.05) && o.y1 > b.y0 && o.y1 < b.y1) cuts.push({ axis: 1, lim: o.y1, keepGE: true });
+      if (xOv > M(0.15) && o.y1 > b.y1 - M(0.05) && o.y0 < b.y1 && o.y0 > b.y0) cuts.push({ axis: 1, lim: o.y0, keepGE: false });
+    }
   }
   return cuts;
+}
+// Roof footprint of a tied block: the part of the wing that sits outside the main mass.
+// The wall box still embeds a little, so the join has no gap; the roof itself stops at the host face.
+function roofFoot(b, blocks){
+  let x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1;
+  for (const o of blocks || []){
+    if (!o.main || o === b) continue;
+    const yOv = Math.min(y1, o.y1) - Math.max(y0, o.y0);
+    const xOv = Math.min(x1, o.x1) - Math.max(x0, o.x0);
+    if (yOv > M(0.15) && x0 < o.x1 && x1 > o.x1) x0 = Math.max(x0, o.x1);
+    if (yOv > M(0.15) && x1 > o.x0 && x0 < o.x0) x1 = Math.min(x1, o.x0);
+    if (xOv > M(0.15) && y0 < o.y1 && y1 > o.y1) y0 = Math.max(y0, o.y1);
+    if (xOv > M(0.15) && y1 > o.y0 && y0 < o.y0) y1 = Math.min(y1, o.y0);
+  }
+  return { x0, y0, x1, y1 };
 }
 function applyCuts(pts, cuts){
   let p = pts;
@@ -944,6 +979,67 @@ function outsideBox(pts, box){
   const lo = applyCuts(front, [{ axis: 1, lim: box.y0, keepGE: false }]);
   const out = [back, hi, lo].filter(p => p.length >= 3);
   return out.length ? out : [pts];
+}
+// Drop a rectangle out of a roof polygon. The pieces that remain keep their own edges,
+// so a wing can meet the host wall without the host roof running through it.
+function punchBox(pts, box){
+  if (!box || !pts || pts.length < 3) return pts && pts.length ? [pts] : [];
+  if (box.x1 - box.x0 < 0.2 || box.y1 - box.y0 < 0.2) return [pts];
+  const left = applyCuts(pts, [{ axis: 0, lim: box.x0, keepGE: false }]);
+  const right = applyCuts(pts, [{ axis: 0, lim: box.x1, keepGE: true }]);
+  const mid = applyCuts(applyCuts(pts, [{ axis: 0, lim: box.x0, keepGE: true }]), [{ axis: 0, lim: box.x1, keepGE: false }]);
+  const midLo = applyCuts(mid, [{ axis: 1, lim: box.y0, keepGE: false }]);
+  const midHi = applyCuts(mid, [{ axis: 1, lim: box.y1, keepGE: true }]);
+  const out = [left, right, midLo, midHi].filter(p => p.length >= 3);
+  return out.length ? out : [pts];
+}
+// Overhang ribbon where a shed wing or quarters ties into this eave. The slope
+// stops at the host wall over that span; the rest of the eave stays.
+function eavePunches(b, blocks, over){
+  if (!b.main || over <= 0) return [];
+  const boxes = [];
+  for (const o of blocks || []){
+    if (o === b || o.shedTop == null || !(o.wing || o.quarters)) continue;
+    if (Math.abs(o.shedTop - b.z1) > M(0.35)) continue;
+    const yOv = Math.min(b.y1, o.y1) - Math.max(b.y0, o.y0);
+    const xOv = Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0);
+    const y0 = Math.max(b.y0, o.y0) - M(0.04), y1 = Math.min(b.y1, o.y1) + M(0.04);
+    const x0 = Math.max(b.x0, o.x0) - M(0.04), x1 = Math.min(b.x1, o.x1) + M(0.04);
+    if (o.x1 > b.x1 - M(0.05) && yOv > M(0.3)) boxes.push({ x0: b.x1 - M(0.02), x1: b.x1 + over + M(0.25), y0, y1 });
+    if (o.x0 < b.x0 + M(0.05) && yOv > M(0.3)) boxes.push({ x0: b.x0 - over - M(0.25), x1: b.x0 + M(0.02), y0, y1 });
+    if (o.y1 > b.y1 - M(0.05) && xOv > M(0.3)) boxes.push({ x0, x1, y0: b.y1 - M(0.02), y1: b.y1 + over + M(0.25) });
+    if (o.y0 < b.y0 + M(0.05) && xOv > M(0.3)) boxes.push({ x0, x1, y0: b.y0 - over - M(0.25), y1: b.y0 + M(0.02) });
+  }
+  return boxes;
+}
+// Break an eave segment where a tied wing takes the overhang.
+function cutEdge(a, b, boxes){
+  if (!boxes || !boxes.length) return [[a, b]];
+  const varyY = Math.abs(b[1] - a[1]) >= Math.abs(b[0] - a[0]);
+  let ts = [[0, 1]];
+  for (const box of boxes){
+    const next = [];
+    for (const [t0, t1] of ts){
+      const at = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      const A = at(t0), B = at(t1);
+      const fixed = varyY ? A[0] : A[1];
+      const along = varyY ? fixed > box.x0 - M(0.3) && fixed < box.x1 + M(0.3) : fixed > box.y0 - M(0.3) && fixed < box.y1 + M(0.3);
+      const u0 = varyY ? A[1] : A[0], u1 = varyY ? B[1] : B[0];
+      const c0 = varyY ? box.y0 : box.x0, c1 = varyY ? box.y1 : box.x1;
+      const lo = Math.min(u0, u1), hi = Math.max(u0, u1);
+      if (!along || hi < c0 || lo > c1){ next.push([t0, t1]); continue; }
+      const span = (u1 - u0) || 1e-9;
+      const cut = u => t0 + (t1 - t0) * ((u - u0) / span);
+      if (lo < c0) next.push(u0 < u1 ? [t0, cut(c0)] : [cut(c0), t1]);
+      if (hi > c1) next.push(u0 < u1 ? [cut(c1), t1] : [t0, cut(c1)]);
+    }
+    ts = next.filter(([p, q]) => Math.abs(q - p) > 0.03);
+  }
+  return ts.map(([t0, t1]) => {
+    const s0 = Math.min(t0, t1), s1 = Math.max(t0, t1);
+    const P = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    return [P(s0), P(s1)];
+  });
 }
 function valleyStrips(pts, cuts){
   // Snow covers the valley the way it covers shingle courses. The raised flashing
@@ -1120,19 +1216,37 @@ function snowTop(x0, y0, x1, y1, z){ return SNOW_ON ? emitSnow(fill(pd([[x0, y0,
 function drawRoof(b, model){
   const m = CUR.roof, z = b.z1, ref = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, z];
   let s = '';
+  // A tied roof is drawn on the part that sits outside the main mass, so its parapet
+  // does not land on the main deck. The wall box still embeds, so the join has no gap.
+  const clipRoof = b.gym || b.quarters || (b.wing && b.roof === 'flat');
+  const foot = clipRoof ? roofFoot(b, model.blocks || [b]) : null;
+  const bx0 = foot ? foot.x0 : b.x0, by0 = foot ? foot.y0 : b.y0, bx1 = foot ? foot.x1 : b.x1, by1 = foot ? foot.y1 : b.y1;
   if (b.roof === 'flat'){
     const parH = M(0.6), cz = z + parH, t = M(0.25);
     const cWall = CUR.wall, cTop = tone([0, 0, 1], CUR.trim);
     const deckCol = nightHex(mix('#6b6c68', m.d, 0.3));
-    s += fill(pd([[b.x0, b.y0, z], [b.x1, b.y0, z], [b.x1, b.y1, z], [b.x0, b.y1, z]]), deckCol);   // clean membrane deck (no smudge blobs)
+    if (bx1 - bx0 < M(0.4) || by1 - by0 < M(0.4)) return s;
+    // A taller gym or wing standing in the footprint: the membrane stops at that wall.
+    let decks = [[[bx0, by0, z], [bx1, by0, z], [bx1, by1, z], [bx0, by1, z]]];
+    if (b.main){
+      for (const o of model.blocks || []){
+        if (o === b || !(o.gym || o.wing || o.quarters) || o.z1 <= z + M(0.2)) continue;
+        const box = { x0: Math.max(bx0, o.x0) - M(0.02), x1: Math.min(bx1, o.x1) + M(0.02), y0: Math.max(by0, o.y0) - M(0.02), y1: Math.min(by1, o.y1) + M(0.02) };
+        if (box.x1 - box.x0 < M(0.2) || box.y1 - box.y0 < M(0.2)) continue;
+        decks = decks.flatMap(p => punchBox(p, box));
+      }
+    }
+    for (const deck of decks) if (deck.length >= 3) s += fill(pd(deck), deckCol);
     if (SNOW_ON){
       // One sheet out to the parapet, mounds with no stroked rim, so a flat deck
       // does not show a seam between the snow and the coping.
-      const dx0 = b.x0 + M(0.02), dy0 = b.y0 + M(0.02), dx1 = b.x1 - M(0.02), dy1 = b.y1 - M(0.02);
-      const ix0 = b.x0 + t, iy0 = b.y0 + t, ix1 = b.x1 - t, iy1 = b.y1 - t;
+      const dx0 = bx0 + M(0.02), dy0 = by0 + M(0.02), dx1 = bx1 - M(0.02), dy1 = by1 - M(0.02);
+      const ix0 = bx0 + t, iy0 = by0 + t, ix1 = bx1 - t, iy1 = by1 - t;
       const mr = mulberry32((Math.round(b.x0 * 7 + b.y0 * 13) ^ 0x5e0f) >>> 0), g = SPLIT_PROPS ? 1 : clamp01(WGROW);
       const nM = Math.max(2, Math.min(7, Math.round((ix1 - ix0) * (iy1 - iy0) / (M(3.5) * M(3.5)))));
-      let sn = fill(pd([[dx0, dy0, z + .04], [dx1, dy0, z + .04], [dx1, dy1, z + .04], [dx0, dy1, z + .04]]), tone([0, 0, 1], SNOWMAT), 'opacity="0.96"');
+      let snowDecks = [[[dx0, dy0, z + .04], [dx1, dy0, z + .04], [dx1, dy1, z + .04], [dx0, dy1, z + .04]]];
+      if (decks.length !== 1) snowDecks = decks.map(p => p.map(q => [q[0], q[1], z + .04]));
+      let sn = snowDecks.filter(p => p.length >= 3).map(p => fill(pd(p), tone([0, 0, 1], SNOWMAT), 'opacity="0.96"')).join('');
       for (let k = 0; k < nM; k++){ const R = M(0.55 + mr() * 0.75), mx = ix0 + R + mr() * Math.max(0.01, ix1 - ix0 - 2 * R), my = iy0 + R + mr() * Math.max(0.01, iy1 - iy0 - 2 * R);
         const hh = Math.min(M(0.34), R * 0.42) * (0.4 + 0.6 * g), seed = Math.round(mx * 3 + my * 5);
         sn += snowMoundSvg(mx, my, z + .05, R, hh, seed, false); }
@@ -1141,27 +1255,63 @@ function drawRoof(b, model){
     // Rooftop cabinets sit inside the parapet on every flat roof, including the school.
     // The round vent stack is omitted on a school: that cylinder reads as a grey column.
     s += rooftopUnits(b, model.typeKey === 'school');
-    if (facing([1, 0, 0])) s += fill(pd([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x1, b.y0, cz]]), tone([1, 0, 0], cWall));
-    if (facing([0, 1, 0])) s += fill(pd([[b.x0, b.y1, z], [b.x1, b.y1, z], [b.x1, b.y1, cz], [b.x0, b.y1, cz]]), tone([0, 1, 0], cWall));
-    const outer = [[b.x0, b.y0, cz], [b.x1, b.y0, cz], [b.x1, b.y1, cz], [b.x0, b.y1, cz]];
-    const inner = [[b.x0 + t, b.y0 + t, cz], [b.x1 - t, b.y0 + t, cz], [b.x1 - t, b.y1 - t, cz], [b.x0 + t, b.y1 - t, cz]];
+    if (facing([1, 0, 0])) s += fill(pd([[bx1, by0, z], [bx1, by1, z], [bx1, by1, cz], [bx1, by0, cz]]), tone([1, 0, 0], cWall));
+    if (facing([0, 1, 0])) s += fill(pd([[bx0, by1, z], [bx1, by1, z], [bx1, by1, cz], [bx0, by1, cz]]), tone([0, 1, 0], cWall));
+    const outer = [[bx0, by0, cz], [bx1, by0, cz], [bx1, by1, cz], [bx0, by1, cz]];
+    const inner = [[bx0 + t, by0 + t, cz], [bx1 - t, by0 + t, cz], [bx1 - t, by1 - t, cz], [bx0 + t, by1 - t, cz]];
     s += `<path d="${pd(outer)}${pd(inner)}" fill="${cTop}" fill-rule="evenodd"/>` + ink(pd(outer), 1.0) + ink(pd(inner), 0.7);
     // wear = vertical scupper stains streaking down the wall from the parapet (no deck smudges)
     const streak = (plane, u) => `<path d="${pd(on(plane, [[u, z], [u, z - M(1.8)]]), false)}" fill="none" stroke="#2c2a24" stroke-width="1.3" stroke-linecap="round" opacity="0.13"/>`;
-    if (facing([1, 0, 0])) for (const fr of [0.26, 0.72]) s += streak(PX(b.x1 + 0.02), b.y0 + (b.y1 - b.y0) * fr);
-    if (facing([0, 1, 0])) s += streak(PY(b.y1 + 0.02), b.x0 + (b.x1 - b.x0) * 0.4);
+    if (facing([1, 0, 0])) for (const fr of [0.26, 0.72]) s += streak(PX(bx1 + 0.02), by0 + (by1 - by0) * fr);
+    if (facing([0, 1, 0])) s += streak(PY(by1 + 0.02), bx0 + (bx1 - bx0) * 0.4);
     return s;
   }
-  const over = M(model.typeKey === 'church' && b.main ? 0.75 : 0.45);   // churches get a real, deep eave overhang
+  // A shallow wing cannot carry its own hip: the rise collapses and the eave either
+  // gaps the main wall or cuts the main roof. A shed is high on the host and low outside.
+  if (b.roof === 'shed'){
+    const f = roofFoot(b, model.blocks || [b]);
+    const x0 = f.x0, y0 = f.y0, x1 = f.x1, y1 = f.y1;
+    if (x1 - x0 < M(0.4) || y1 - y0 < M(0.4)) return s;
+    const span = (b.shedHigh === 'y0' || b.shedHigh === 'y1') ? (y1 - y0) : (x1 - x0);
+    const drop = Math.max(M(0.5), Math.min(M(1.8), span * Math.tan((b.pitchDeg || 18) * PI / 180)));
+    // shedTop is the plate on the host wall; the wall box is already the low eave.
+    const zH = b.shedTop != null ? b.shedTop : z, zL = b.shedTop != null ? z : z - drop, edge = b.shedHigh || 'x0';
+    let slope, sideA, sideB, fasciaA, fasciaB;
+    if (edge === 'x0'){
+      slope = [[x0, y0, zH], [x0, y1, zH], [x1, y1, zL], [x1, y0, zL]];
+      sideA = [[x0, y1, zL], [x0, y1, zH], [x1, y1, zL]];
+      sideB = [[x0, y0, zL], [x0, y0, zH], [x1, y0, zL]];
+      fasciaA = [x1, y0, zL]; fasciaB = [x1, y1, zL];
+    } else if (edge === 'y0'){
+      slope = [[x0, y0, zH], [x1, y0, zH], [x1, y1, zL], [x0, y1, zL]];
+      sideA = [[x1, y0, zL], [x1, y0, zH], [x1, y1, zL]];
+      sideB = [[x0, y0, zL], [x0, y0, zH], [x0, y1, zL]];
+      fasciaA = [x0, y1, zL]; fasciaB = [x1, y1, zL];
+    } else {
+      slope = [[x0, y1, zH], [x1, y1, zH], [x1, y0, zL], [x0, y0, zL]];
+      sideA = [[x1, y1, zL], [x1, y1, zH], [x1, y0, zL]];
+      sideB = [[x0, y1, zL], [x0, y1, zH], [x0, y0, zL]];
+      fasciaA = [x0, y0, zL]; fasciaB = [x1, y0, zL];
+    }
+    s += roofP(slope, 1.15, ref);
+    s += poly3(sideA, CUR.wall, 1.0, ref) + poly3(sideB, CUR.wall, 1.0, ref);
+    const fasMat = cmat(mix(m.d, '#000000', 0.12));
+    s += poly3([fasciaA, fasciaB, [fasciaB[0], fasciaB[1], fasciaB[2] - M(0.28)], [fasciaA[0], fasciaA[1], fasciaA[2] - M(0.28)]], fasMat, 0.9, ref);
+    return s;
+  }
+  // Tied wings, gyms and quarters keep the roof on their own walls. The main mass keeps its eave.
+  const over = (b.wing || b.gym || b.quarters) ? 0 : M(model.typeKey === 'church' && b.main ? 0.75 : 0.45);
   const x0 = b.x0 - over, x1 = b.x1 + over, y0 = b.y0 - over, y1 = b.y1 + over;
   const drop = M(b.roof === 'hip' ? 0.42 : (model.typeKey === 'church' && b.main ? 0.5 : 0.35));
   const fasMat = cmat(mix(m.d, '#000000', 0.12));   // fascia takes the same sun as the walls
   const fascia = (a, bb) => poly3([a, bb, [bb[0], bb[1], bb[2] - drop], [a[0], a[1], a[2] - drop]], fasMat, 1.0, ref);
   const cuts = roofCuts(b, model.blocks || [b]);
+  const eaveBoxes = eavePunches(b, model.blocks || [], over);
   const T = b.main && model.feat && model.feat.tower;
   const towerCut = T && (Math.min(b.x1 + M(0.8), T.x1) - Math.max(b.x0, T.x0) > M(0.25)) && (Math.min(b.y1, T.y1) - Math.max(b.y0, T.y0) > M(0.25));
   const face = (pts, mat, w) => {
-    const pieces = towerCut ? outsideBox(pts, T) : [pts];
+    let pieces = towerCut ? outsideBox(pts, T) : [pts];
+    for (const box of eaveBoxes) pieces = pieces.flatMap(p => punchBox(p, box));
     let o = '';
     for (const p0 of pieces){
       const c = applyCuts(p0, cuts);
@@ -1190,7 +1340,11 @@ function drawRoof(b, model){
     return t; };
   if (b.roof === 'hip'){
     // ridge on the LONG axis, rise from the short span: a low civic hip, not a street-facing house gable
-    const zp = z + roofRise(b), fx = b.x1 - b.x0, fy = b.y1 - b.y0, inset = Math.min(fx, fy) / 2;
+    const zp = z + roofRise(b), fx = b.x1 - b.x0, fy = b.y1 - b.y0;
+    // A near-square plan makes inset = half the short side, so the ridge shrinks to a point
+    // and the hip reads as a dark flat lid. Keep a real ridge on that plan.
+    let inset = Math.min(fx, fy) / 2;
+    if (Math.abs(fx - fy) < M(2.6)) inset = Math.max(M(1.5), (Math.max(fx, fy) - M(2.6)) / 2);
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, faces = [];
     if (fy >= fx){ const R0 = [cx, y0 + inset, zp], R1 = [cx, y1 - inset, zp];
       faces.push([[[x1, y0, z], [x1, y1, z], R1, R0], (x1 + cy) / 2]);
@@ -1203,7 +1357,11 @@ function drawRoof(b, model){
       faces.push([[[x1, y0, z], [x1, y1, z], R1], (x1 + cy) / 2]);
       faces.push([[[x0, y0, z], [x0, y1, z], R0], (x0 + cy) / 2]); }
     faces.sort((p, q) => p[1] - q[1]);
-    for (const [pts] of faces) s += face(pts, m, 1.3);
+    const nearSq = Math.abs(fx - fy) < M(2.6);
+    // The two long slopes and the hip ends were landing on the same dark tone, so a
+    // low near-square hip read as one flat lid. The ends step down a shade.
+    const endMat = nearSq ? { l: mix(m.l, '#000000', 0.34), m: mix(m.m, '#000000', 0.34), d: m.d } : m;
+    for (const [pts] of faces) s += face(pts, pts.length === 3 ? endMat : m, 1.3);
     // material coursing + hip arris caps on the two viewer-facing slopes
     if (fy >= fx){ const R0 = [cx, y0 + inset, zp], R1 = [cx, y1 - inset, zp];
       s += rtx([x1, y0, z], [x1, y1, z], R0, R1) + rtx([x0, y1, z], [x1, y1, z], R1, R1);
@@ -1213,10 +1371,12 @@ function drawRoof(b, model){
       s += rtx([x0, y1, z], [x1, y1, z], R0, R1) + rtx([x1, y0, z], [x1, y1, z], R1, R1);
       s += mossBand([x0, y1, z], [x1, y1, z], R0, R1);
       s += ink(pd([[x1, y1, z], R1], false), 0.8) + ink(pd([[x0, y1, z], R0], false), 0.8); }
-    s += fascia([x1, y0, z], [x1, y1, z]) + fascia([x0, y1, z], [x1, y1, z]);
+    const fasciaRun = (a, bb) => cutEdge(a, bb, eaveBoxes).map(([p, q]) => fascia(p, q)).join('');
+    s += fasciaRun([x1, y0, z], [x1, y1, z]) + fasciaRun([x0, y1, z], [x1, y1, z]);
     s += eaveShadow(PX(b.x1 + 0.01), b.y0, b.y1) + eaveShadow(PY(b.y1 + 0.01), b.x0, b.x1);
     const rc = fy >= fx ? [[cx, y0 + inset, zp], [cx, y1 - inset, zp]] : [[x0 + inset, cy, zp], [x1 - inset, cy, zp]];
     s += ink(pd(rc, false), 1.2);   // ridge cap
+    if (nearSq) s += `<path d="${pd(rc, false)}" fill="none" stroke="${mix(m.l, '#d9d0c2', 0.55)}" stroke-width="2.1" stroke-linecap="round"/>`;
     return s;
   }
   // gable. Infill sits on the WALL plane; the rake overhang stays on the slopes, so no floating triangle.
@@ -1227,7 +1387,7 @@ function drawRoof(b, model){
     s += rtx([x1, y0, z], [x1, y1, z], [xm, y0, zp], [xm, y1, zp]);
     s += poly3([[b.x0, b.y1, z], [b.x1, b.y1, z], [xmW, b.y1, zp]], CUR.wall, 1.1, ref);
     s += poly3([[b.x0, b.y0, z], [b.x1, b.y0, z], [xmW, b.y0, zp]], CUR.wall, 1.1, ref);
-    s += fascia([x1, y0, z], [x1, y1, z]);
+    s += cutEdge([x1, y0, z], [x1, y1, z], eaveBoxes).map(([p, q]) => fascia(p, q)).join('');
     s += eaveShadow(PX(b.x1 + 0.01), b.y0, b.y1);
     s += ink(pd([[xm, y0, zp], [xm, y1, zp]], false), 1.2);
   } else {
@@ -1243,7 +1403,7 @@ function drawRoof(b, model){
       if (T.y1 < b.y1 - M(0.15)) s += poly3([[b.x1, b.y1, z], [b.x1, T.y1, z], [b.x1, T.y1, zAtY(T.y1)]], CUR.wall, 1.1, ref);
     } else s += poly3([[b.x1, b.y0, z], [b.x1, b.y1, z], [b.x1, ymW, zp]], CUR.wall, 1.1, ref);
     s += poly3([[b.x0, b.y0, z], [b.x0, b.y1, z], [b.x0, ymW, zp]], CUR.wall, 1.1, ref);
-    s += fascia([x0, y1, z], [x1, y1, z]);
+    s += cutEdge([x0, y1, z], [x1, y1, z], eaveBoxes).map(([p, q]) => fascia(p, q)).join('');
     s += eaveShadow(PY(b.y1 + 0.01), b.x0, b.x1);
     if (towerCut && ym > T.y0 && ym < T.y1){
       const xStop = Math.max(x0, Math.min(x1, T.x0));
@@ -1286,6 +1446,8 @@ function drawBlock(b, model, opt){
   const planeF = PX(b.x1 + 0.02), planeL = PY(b.y1 + 0.02), nF = [1, 0, 0], nL = [0, 1, 0];
   for (const w of model.wins){
     if (w.block !== b.id) continue;
+    // A row planned for a taller mass must not float above a lower wing or quarters wall.
+    if (w.cv - w.hh * 0.15 > b.z1) continue;
     const plane = w.face === 'front' ? planeF : planeL, nrm = w.face === 'front' ? nF : nL;
     if (!facing(nrm)) continue;
     s += civWin(plane, nrm, w.u, w.cv, w.hw, w.hh, w.kind, litNow(w));
@@ -1535,7 +1697,9 @@ function drawArcade(A){
   for (let i = 0; i <= n; i++){ const yy = cy - half + span * i / n; s += box(px1 - M(0.7), yy - pierW / 2, A.deck, px1, yy + pierW / 2, archTop, col, tone, 0.9); }   // piers
   if (facing(nrm)){
     for (let i = 0; i < n; i++){ const ya = cy - half + span * i / n + pierW / 2, yb = cy - half + span * (i + 1) / n - pierW / 2, yc = (ya + yb) / 2, rr = (yb - ya) / 2;
-      const arc = [[ya, A.deck], [ya, sp], ...arcUV(yc, sp, rr, 0, 180, 10), [yb, A.deck]];
+      // arch runs up the left jamb, over the crown, and down the right jamb. Starting the
+      // arc at the right jamb left a chord across the glass (a light-blue diagonal).
+      const arc = [[ya, A.deck], [ya, sp], ...arcUV(yc, sp, rr, 180, 0, 10), [yb, A.deck]];
       s += fill(pd(on(plane, arc)), GLOW > 0.2 ? '#ffe6a6' : tone(nrm, CUR.glass)) + ink(pd(on(plane, arc)), 0.6);
       s += fill(pd(on(plane, [[yc - M(0.18), sp + rr - M(0.15)], [yc + M(0.18), sp + rr - M(0.15)], [yc + M(0.26), sp + rr + M(0.45)], [yc - M(0.26), sp + rr + M(0.45)]])), tone(nrm, col)) + ink(pd(on(plane, [[yc - M(0.18), sp + rr - M(0.15)], [yc + M(0.18), sp + rr - M(0.15)], [yc + M(0.26), sp + rr + M(0.45)], [yc - M(0.26), sp + rr + M(0.45)]]), false), 0.4);   // keystone
     }
@@ -2031,6 +2195,38 @@ function castSoft(pts3, clip, lotQuad){
   s += `<path d="${sp(core)}" fill="${col}" opacity="${op.toFixed(2)}"/></g>`;
   return clip ? clipTo(clip, s) : s;
 }
+// Deciduous crowns cast a soft ellipse on the lawn, stretched along the sun.
+// The six-point hull of a canopy was a translucent box.
+function treeShade(t, clip, lotQuad){
+  if (t.conifer){
+    const top = GZ + M(t.h) * 0.9, cr = M(t.r);
+    return castSoft([[t.x, t.y, GZ], [t.x + cr, t.y, GZ], [t.x, t.y, top], [t.x - cr, t.y, GZ], [t.x, t.y + cr, GZ], [t.x, t.y - cr, GZ]], clip, lotQuad);
+  }
+  const cr = M(t.r);
+  const k = SHADOW_LEN / SHADOW_K;
+  const reach = M(Math.min(t.h, 9)) * 0.22;
+  const ox = SH[0] * k * reach, oy = SH[1] * k * reach;
+  const ang = Math.atan2(oy, ox);
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const rx = cr * 0.92 + Math.hypot(ox, oy) * 0.85, ry = cr * 0.7;
+  const ring = (shift, sc) => {
+    const pts = [];
+    for (let i = 0; i < 22; i++){
+      const a = i / 22 * Math.PI * 2;
+      const lx = Math.cos(a) * rx * sc, ly = Math.sin(a) * ry * sc;
+      pts.push(P(t.x + ox * shift + lx * ca - ly * sa, t.y + oy * shift + lx * sa + ly * ca, GZ + 0.05));
+    }
+    return lotQuad ? polyClip(pts, lotQuad) : pts;
+  };
+  const core = ring(0.45, 1), soft = ring(0.62, 1.28);
+  if (core.length < 3) return '';
+  const col = NIGHTAMT > 0.5 ? '#1a2b22' : '#2f4a2a';
+  const op = (0.30 - NIGHTAMT * 0.1) * SHADOW_WX;
+  let s = `<g style="mix-blend-mode:multiply">`;
+  if (soft.length >= 3) s += `<path d="${sp(soft)}" fill="${col}" opacity="${(op * 0.42).toFixed(2)}"/>`;
+  s += `<path d="${sp(core)}" fill="${col}" opacity="${op.toFixed(2)}"/></g>`;
+  return clip ? clipTo(clip, s) : s;
+}
 
 /* ---------- model dimension helper (door height etc.) ---------- */
 const model_H = { doorH: 2.2 };
@@ -2119,8 +2315,12 @@ function buildCivic(seed, typeKey){
     // classroom wings set back behind the projecting central entry; plan seeded bar / L / U (item 2).
     const plan = rPick(r, ['bar', 'L', 'U', 'U']);
     const wingD = M(rRange(r, 1.8, 2.8)), wingW = M(rRange(r, 6, 9));
-    const wingH = GZ + floorH * Math.min(floors, 2) + found - M(0.3);
-    const mkWing = (id, a, b) => ({ id, x0: x1 - M(0.4), y0: a, x1: x1 - M(0.4) + wingD, y1: b, z0: GZ, z1: wingH, roof, ridge: 'y', pitchDeg: pitch, noString: floors === 1, wing: true });
+    // Same plate as the main mass. A pitched main cannot take a second hip on a 2 m
+    // projection, so that wing is a shed: wall at the low eave, roof high on the host wall.
+    const wingTop = GZ + wallH;
+    const pitchedWing = roof === 'hip' || roof === 'gable';
+    const wingDrop = pitchedWing ? Math.max(M(0.55), Math.min(M(1.5), wingD * Math.tan(pitch * PI / 180))) : 0;
+    const mkWing = (id, a, b) => ({ id, x0: x1 - M(0.4), y0: a, x1: x1 - M(0.4) + wingD, y1: b, z0: GZ, z1: wingTop - wingDrop, roof: pitchedWing ? 'shed' : roof, ridge: 'y', pitchDeg: pitch, shedHigh: 'x0', shedTop: pitchedWing ? wingTop : null, noString: floors === 1, wing: true });
     if (plan === 'L') blocks.push(mkWing(1, y0, y0 + wingW));
     else if (plan === 'U') blocks.push(mkWing(1, y0, y0 + wingW), mkWing(2, y1 - wingW, y1));
     feat.wings = plan === 'U' ? 2 : plan === 'L' ? 1 : 0;
@@ -2179,10 +2379,14 @@ function buildCivic(seed, typeKey){
     // living-quarters wing: a 2-storey residential block beside the bays, on the side away from the hose tower (item 2)
     if (rChance(r, 0.5)){
       const qSide = towerMode === 'left' ? 'right' : 'left';   // opposite the tower (right = -y, left = +y)
-      const qW = M(rRange(r, 4, 5)), qD = M(rRange(r, 7, 10)), qH = GZ + found + floorH * 1.85;
+      const qW = M(rRange(r, 4, 5)), qD = M(rRange(r, 7, 10));
       const qx1 = x1 - M(rRange(r, 1, 2.5)), qx0 = qx1 - qD;
-      const qy0 = qSide === 'right' ? y0 - qW - M(0.3) : y1 + M(0.3), qy1 = qy0 + qW;
-      feat.quarters = { id: blocks.length, x0: qx0, y0: qy0, x1: qx1, y1: qy1, z0: GZ, z1: qH, roof: 'hip', ridge: 'x', pitchDeg: 20, wing: true, quarters: true };
+      // Embed into the side wall. The quarters is one storey: its wall is the low eave and
+      // the shed rises to the apparatus eave, so the join is a roof and not a gap.
+      const tuck = M(0.45);
+      const qTop = GZ + found + floorH, qDrop = M(0.65);
+      const qy0 = qSide === 'right' ? y0 - qW + tuck : y1 - tuck, qy1 = qy0 + qW;
+      feat.quarters = { id: blocks.length, x0: qx0, y0: qy0, x1: qx1, y1: qy1, z0: GZ, z1: qTop - qDrop, roof: 'shed', ridge: 'x', pitchDeg: 16, shedHigh: qSide === 'right' ? 'y1' : 'y0', shedTop: qTop, wing: true, quarters: true };
       blocks.push(feat.quarters);
     }
     feat.entry = 'bays';
@@ -2304,9 +2508,12 @@ function buildCivic(seed, typeKey){
   }
 
   // ---- validator: roof intersections must be 0 ----
+  // Wings, gyms and quarters keep the height they were built at. Dropping the wall to
+  // dodge a roof intersection left a storey of windows above the parapet and a gap at the join.
+  // The roof is cut at the host face instead (roofCuts / roofFoot).
   let rerolls = 0;
   let inter = roofIntersections(blocks);
-  if (inter > 0){ rerolls = 1; for (let i = 1; i < blocks.length; i++){ const B = blocks[i]; B.z1 = Math.max(GZ + M(2.5), blocks[0].z1 - M(1) - roofRise(B)); } inter = roofIntersections(blocks); }
+  if (inter > 0){ rerolls = 1; for (let i = 1; i < blocks.length; i++){ const B = blocks[i]; if (B.wing || B.gym || B.quarters) continue; B.z1 = Math.max(GZ + M(2.5), blocks[0].z1 - M(1) - roofRise(B)); } inter = roofIntersections(blocks); }
 
   // trees in the yard, scaled by species, kept OUTSIDE every footprint, clear of the lot edge AND the entrance walk
   const treeSpots = [];
@@ -2356,7 +2563,7 @@ function buildCivic(seed, typeKey){
     const back = c[0] < lotD * 0.45;                                   // big shade trees in the BACK; front/side small ornamental
     const pool = back ? [0, 1, 2, 3] : [0, 3];
     const sp = TREE_SPECIES[pool[Math.floor(r() * pool.length)]];
-    const h = Math.min(r2(rRange(r, sp.h[0], sp.h[1])), eaveHm * 1.2), cr = rRange(r, sp.r[0], sp.r[1]);
+    let h = Math.min(r2(rRange(r, sp.h[0], sp.h[1])), eaveHm * 1.2), cr = rRange(r, sp.r[0], sp.r[1]);
     const rad = M(cr);
     const x = clamp(c[0] + rRange(r, -3, 3), rad + 2, lotD - rad - 2), y = clamp(c[1] + rRange(r, -3, 3), rad + 2, lotW - rad - 2);
     if (inFoot(x, y, rad) || inWalk(x, y, cr)) continue;
@@ -2373,7 +2580,37 @@ function buildCivic(seed, typeKey){
     const vis = canopyVis(x, y, h, rad);
     if (vis < 0.4) continue;
     if (!bk && x < x1 + M(1.2) && (1 - vis) > 0.18) continue;
-    treeSpots.push({ x, y, h, r: cr, col: rPick(r, sp.col), conifer: !!sp.conifer, hitsRoof: inFoot(x, y, rad * 0.9) });
+    // Past here the tree would have been planted, so a new rejection still draws its colour
+    // random. Later trees keep the positions they had.
+    const col = rPick(r, sp.col);
+    if (feat.flag){
+      const fx = feat.flag.x, fy = feat.flag.y, fw = M(2.8);
+      const ny = Math.max(fy, Math.min(fy + fw, y));
+      if (Math.hypot(x - fx, y - ny) < rad + M(0.35)) continue;
+    }
+    if (typeKey === 'church'){
+      const n = feat.narthex, tw = feat.tower;
+      // A front-yard crown can sit clear of the footprint and still cover the portal or the tower.
+      const hitN = n && x + rad > n.x0 && Math.abs(y - (n.y0 + n.y1) / 2) < (n.y1 - n.y0) / 2 + rad * 0.45;
+      const hitT = tw && x + rad > tw.x0 && Math.abs(y - (tw.y0 + tw.y1) / 2) < (tw.y1 - tw.y0) / 2 + rad * 0.75;
+      // A conifer in front of the facade reads as standing in the portal, even when its
+      // trunk is off to the corner. Side and back conifers stay.
+      const hitFront = sp.conifer && x > blocks[0].x1 - M(0.4);
+      if (hitN || hitT || hitFront) continue;
+    }
+    // A back tree whose trunk is behind the mass and whose crown clears the ridge is
+    // shortened to that line. One that cannot sit under it is not planted.
+    if (bk && (x < blocks[0].x0 + M(1.2) || inHouse(scrT(x, y, GZ + M(Math.min(h * 0.4, 5)))))){
+      const ridgeZ = roofPeak(blocks[0]);
+      const yTop = (x + y) * S - (GZ + M(h));
+      const yRidge = ctrD * S - ridgeZ;
+      if (yTop < yRidge - M(0.3)){
+        const hCap = U(ridgeZ - (ctrD - (x + y)) * S - GZ);
+        if (hCap >= 4.2) h = Math.min(h, hCap);
+        else continue;
+      }
+    }
+    treeSpots.push({ x, y, h, r: cr, col, conifer: !!sp.conifer, hitsRoof: inFoot(x, y, rad * 0.9) });
   }
 
   // foundation shrubs along the front facade + an optional low boundary hedge — BOTH kept clear of the entrance
@@ -3179,7 +3416,7 @@ function drawCivic(model){
   if (feat.hoseTower){ const t = feat.hoseTower; for (const x of [t.x0, t.x1]) for (const y of [t.y0, t.y1]) shPts.push([x, y, t.top]); }
   const lotQuad = [[0, 0], [model.lotD, 0], [model.lotD, model.lotW], [0, model.lotW]].map(([x, y]) => P(x, y, GZ));
   s += castSoft(shPts, clip, lotQuad);
-  for (const t of treeSpots){ const top = GZ + M(t.h) * 0.9, cr = M(t.r); s += castSoft([[t.x, t.y, GZ], [t.x + cr, t.y, GZ], [t.x, t.y, top], [t.x - cr, t.y, GZ], [t.x, t.y + cr, GZ], [t.x, t.y - cr, GZ]], clip, lotQuad); }
+  for (const t of treeSpots) s += treeShade(t, clip, lotQuad);
   s += groundWeather(model, clip);                   // rain sheen + puddles, or fallen leaves
   s += cloudShadows(model, clip);                    // drifting cloud shade on the lot (CLOCK + seed)
   // snow angels dropped (r14 item 1)
